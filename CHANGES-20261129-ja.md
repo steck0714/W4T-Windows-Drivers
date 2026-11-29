@@ -17,3 +17,9 @@
 ## 入れていない／要確認
 - ブランチの `snapshot/NintendoSwitchPkg/Drivers/a` は1バイトの空ファイル（ゴミ）。削除してよいはず。
 - 実機・WinPE での動作は未確認。
+
+## 追加（GitHub Actions）
+- `.github/workflows/build.yml` — push（winx）/ PR / 手動実行で `./build.sh` を走らせ、`bl33.bin`・SHA256・取得コミット・WinPE インストーラー・ビルドログを artifact に出す。
+  手動実行では EfiFs 入り/なしを選べる。毎回全部取り直す（キャッシュなし）。
+- 確認: ブランチにこの zip を重ねた状態で `build.sh` を空の環境から実行し、成功・静的検証 OK・XUSB 非混入を確認。
+  workflow は YAML 構文のみ検査（GitHub 上での実行は未確認）。
