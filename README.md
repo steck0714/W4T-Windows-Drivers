@@ -42,3 +42,45 @@ OSの自動インストールは入れていません。失敗したときに手
   のどれかがあるボリュームの Windows 系ローダーを「WinPE installer (manual) - <パス>」という別項目で出します。
   選んで起動するのは常に手動です。インストール済みの Windows と混ざりません。
 - WinPE インストーラー自体は、Windows / WinPE / 実機で未実行（同梱の文書のとおり）。
+
+## クレジット / ライセンス
+このビルダーは、下の先行プロジェクトの成果の上にある。各権利者の著作権と許諾条件を尊重すること。
+抜けや誤りは Issue / PR で直してほしい。ライセンスの要約は `NOTICE.winx.md`（steck0714/winx、`snapshot/` には含めていない）と、
+ブランチの `LICENSE`（GPL-2.0）・`CREDITS.md`（W4T の全クレジット）を参照。これは法的助言ではない。
+
+### ビルドで取得・使う物
+| 出典 | 権利者 | 使った部分 | ライセンス |
+|---|---|---|---|
+| [steck0714/winx](https://github.com/steck0714/winx) | steck0714 ほか | ビルドの土台（NintendoSwitchPkg の fork 一式、`Tools/make-bl33.py`、`Tools/Bl33/bl33_stub.S`、同梱の EfiFs v1.13 事前ビルド済みバイナリ） | GPL-2.0-only（ファイルごとの SPDX 表記に従う） |
+| NintendoSwitchPkg（Ben (Bingxing) Wang / imbushuo、2019–2021） | Ben (Bingxing) Wang、各ポート作者 | UEFI プラットフォームパッケージの原作 | GPL-2.0、ファイルごとに GPL-2.0+ / BSD-2-Clause-Patent ほか |
+| [ruje0504-2/winx](https://github.com/ruje0504-2/winx) | ruje0504-2 | 毎回取得する参照元。上流 winx の直近の修正・Lite 向け構成の出どころ | GPL-2.0 |
+| [hayato41200/Windows-for-Switch](https://github.com/hayato41200/Windows-for-Switch) / [-Drivers](https://github.com/hayato41200/Windows-for-Switch-Drivers) | hayato41200 | 毎回取得する参照元。SWOA デバイス（DSDT）、UsbPowerAudit、SwitchPatcher の安全の決まり、`kits/Switch-Sd`（SDLOADAA64）の方式 | GPL-2.0 |
+| [TianoCore EDK II](https://github.com/tianocore/edk2)（`edk2-stable202611`） | TianoCore、Intel ほか | ファームウェアのコア・ライブラリ・ビルド系 | BSD-2-Clause-Patent（一部は各ファイルに従う） |
+| [pbatard/EfiFs](https://github.com/pbatard/efifs) v1.13（`0f1b63b9…`） | Pete Batard | NTFS / exFAT / ext4 / XFS / Btrfs / F2FS / EroFS などの読み取りドライバ | GPL-3.0-or-later |
+| GRUB（`f10ad08f…`、[rhboot/grub2](https://github.com/rhboot/grub2) から取得） | GNU GRUB 開発者 | EfiFs が使うファイルシステムコード | GPL-3.0-or-later |
+| [gnu-efi](https://github.com/ncroxon/gnu-efi)（`3cf072ac…`） | gnu-efi 開発者 | EfiFs のビルド依存 | ファイルごとに従う（BSD 系） |
+
+### 技術の出どころ（コードまたは仕様）
+| 出典 | 権利者 | 使った部分 | ライセンス |
+|---|---|---|---|
+| [CTCaer/hekate](https://github.com/CTCaer/hekate) | CTCaer、naehrwert、shchmue、Billy Laws ほか | bl33 の読み込み規約（`0xAA000000`、EL2t）、`Include/Device/T210.h` ほか Tegra210 のレジスタ・初期化の移植 | GPL-2.0-only |
+| [Switchroot](https://switchroot.org) / L4T | Switchroot チーム、NVIDIA | BL31 と hekate → BL31 → bl33 のブート連鎖 | 各プロジェクトに従う |
+| [DanilKhmyrov/windows-switch](https://github.com/DanilKhmyrov/windows-switch) | DanilKhmyrov | EL2 shim・UEFI パッチ方式の参考（winx 経由） | GPL-2.0 |
+| [brunostjohn/ios-on-switch-lmao](https://github.com/brunostjohn/ios-on-switch-lmao) | brunostjohn | ハードウェア初期化の参考（winx 経由） | GPL-2.0 |
+| Linux カーネル / coreboot | 各開発者 | bm92t36 の挙動、アドレスマップなど（コメント・仕様の参照のみ） | GPL-2.0 |
+
+### WinPE 手動インストーラー（`extras/`）の出どころ
+| 出典 | 使った部分 |
+|---|---|
+| steck0714/winx、ruje0504-2/winx の `docs/hdh001-home`（Stage 6、`Install-LiteSystem.cmd`） | 展開 → 証明書 → ドライバー → 起動サービス → BCDBoot → テスト署名の手順 |
+| 同 `docs/hdh001-lab/startnet.cmd`、`winpe/startnet.cmd` | 目印ファイルと rescan の待ちループ |
+| hayato41200/Windows-for-Switch-Drivers（SwitchPatcher、`kits/Switch-Sd`） | 安全の決まり、BCD のバックアップ、`bootaa64.efi` のローダー |
+| steck0714/W4T-Windows-Drivers | ドライブ文字を固定しない方針、BCD のテスト署名（`Set-SwitchTestSigning.ps1`） |
+| Microsoft Windows ADK / WinPE、DISM、BCDBoot | インストーラーが呼び出す道具（このリポジトリには含めない。Microsoft の許諾に従う） |
+
+### このリポジトリで追加した物
+`build.sh`、`tools/`、`patches/`（タッチ時カーソル非表示・スクリーンショット保存先フォールバック・OS 自動検出と WinPE 手動項目）、
+`.github/workflows/`。パッチは GPL-2.0-only のツリーへの変更なので、同じ GPL-2.0-only とする（ブランチの `LICENSE`）。
+AI（Claude）の支援を受けて作成した。
+
+Nintendo、Nintendo Switch は任天堂の商標。このプロジェクトは任天堂とは無関係。
