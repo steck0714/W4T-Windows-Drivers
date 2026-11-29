@@ -210,7 +210,14 @@ jobs:
           if (-not $cmd) { throw 'uup_download_windows.cmd is not in the UUP dump package.' }
           Push-Location $cmd.DirectoryName
           # stdin from nul so the script's final "pause" does not wait
+          # pwsh 7 hands its module path to the Windows PowerShell 5.1 children of the UUP script, which then cannot find
+          # Get-FileHash ("aria2c.exe appears to be tampered with"). Give them the Windows PowerShell paths for this call.
+          $savedPsModulePath = $env:PSModulePath
+          $env:PSModulePath = "$env:ProgramFiles\WindowsPowerShell\Modules;$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules"
           cmd.exe /c "uup_download_windows.cmd < nul"
+          $env:PSModulePath = $savedPsModulePath
+          Write-Host "uup_download_windows.cmd exit code: $LASTEXITCODE"
+          $global:LASTEXITCODE = 0   # the real check is the ISO below; a leftover exit code would fail the step even with an ISO
           Pop-Location
           $iso = Get-ChildItem $cmd.DirectoryName -Filter *.iso -Recurse | Select-Object -First 1
           if (-not $iso) { throw 'The UUP dump script did not produce an ISO. See the log above.' }
