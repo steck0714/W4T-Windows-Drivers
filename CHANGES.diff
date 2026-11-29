@@ -1,440 +1,384 @@
-diff --git a/extras/winpe/installer/Build-WinxPE.ps1 b/extras/winpe/installer/Build-WinxPE.ps1
-index 9570dab..03c64d6 100644
---- a/extras/winpe/installer/Build-WinxPE.ps1
-+++ b/extras/winpe/installer/Build-WinxPE.ps1
-@@ -13,6 +13,12 @@
-   6. optionally write an ISO (-IsoPath) or a USB / SD media (-MediaDrive)
+--- a/./extras/docs/rescue-setup-ja.md
++++ b/./extras/docs/rescue-setup-ja.md
+@@ -0,0 +1,145 @@
++# Rescue（WinPE）のセットアップ手順
++
++作成 2026-11-29 ／ 対象: winx ブランチの Make-RescueBoot.ps1、Build-WinxPE.ps1 -Rescue、test ブランチの SwitchPatcher
++
++**状態: 実機で動かしていない。** この文書を書いた場所には Windows も bcdedit も Switch も無く、スクリプトは一度も実行していない。BCD の作り方は、ruje の Lite WinPE の記録（reference/ruje-0504-2/winx/docs/hdh001-lab と hdh001-winarm-r3）にある手順に合わせた。「確認済み」はソースと記録を読んで確かめたこと、「未確認」は実機が要ること。
++
++## 0. 全体の順番
++
++| 手順 | 何をする | 使うもの |
++| --- | --- | --- |
++| A | Rescue 用の WinPE（boot.wim）を作る | Build-WinxPE.ps1 -Rescue（-DataDrive は付けない） |
++| B | カードの FAT32 側に、起動ファイル・専用 BCD・rescue.sdi・rescue.wim・bl31/bl33・目印・SHA-256 の一覧を置く | Make-RescueBoot.ps1 |
++| C | hekate のメニューに「Rescue (WinPE)」を足す | SwitchPatcher、または手で hekate_ipl.ini |
++| D | 機種ごとに実機で確かめる | §5 のチェックリスト |
++
++A と B は PC（Windows）で行う。管理者の PowerShell が要る。
++
++## 1. 要るもの
++
++- Windows PC（ARM64 でも x64 でもよい。bcdedit が動けばよい）
++- Windows ADK と、その WinPE アドオン。**ARM64 の WinPE は Windows 10、または Windows 11 の 22000 / 22621 / 22631 を使う。** 24H2 以降は Switch の CPU（Cortex-A57、ARMv8.0）で起動しない（Build-WinxPE.ps1 の説明どおり）
++- SD ホストのドライバ（署名済みのパッケージ）。**これが無いと WinPE が起動しても SD が見えず、ログも残らない。** Lite は ruje の Stage6Kit の nvtsdhc 系。Erista は nvtsdhc（README では未実機）
++- カード（FAT32 側が hekate の領域）。カードのバックアップ
++- bl31.bin と bl33.bin（§3 の B で、今動いているものをコピーするか、ファイルを指定する）
++
++## 2. 手順 A: Rescue の WinPE を作る
++
++```powershell
++cd <winx ブランチ>\extras\winpe\installer
++.\Build-WinxPE.ps1 -OutDir C:\WinPE_arm64_rescue -Rescue -Drivers D:\Stage6Kit\nvtsdhc
++```
++
++- OutDir は新しいフォルダ（既にあると止まる）。
++- 終わると `C:\WinPE_arm64_rescue\media\sources\boot.wim` ができる。これが rescue.wim になる。
++- テスト署名のドライバなら、証明書の投入が要る（tools/testsign、add-cert-offline.ps1。ruje の記録では WinPE の Root と TrustedPublisher に公開証明書を入れている）。
++- **-DataDrive は付けない。** 付けると、BCD などがまだ無い状態で SHA-256 の一覧が作られ、不完全になる。
++
++## 3. 手順 B: カードに起動ファイルを置く
++
++カードを PC に挿す（FAT32 側が F: とする）。
++
++```powershell
++.\Make-RescueBoot.ps1 -DataDrive F: -Media C:\WinPE_arm64_rescue\media -UseCurrentBl31Bl33
++```
++
++bl31 / bl33 を自分で指定するなら、`-UseCurrentBl31Bl33` の代わりに `-Bl31 <パス> -Bl33 <パス>`。
++
++### 何が作られるか
++
++| 場所（カードのルートから） | 中身 |
++| --- | --- |
++| EFI\SwitchRescue\bootmgfw.efi と、フォント・リソース | ADK のメディアから。EFI\Microsoft と EFI\Boot には**触らない** |
++| EFI\SwitchRescue\BCD | ADK メディアの BCD を写して、下の 4 つを設定したもの |
++| boot\rescue.sdi | ADK の boot.sdi を、名前を変えて写したもの。boot\boot.sdi には触らない |
++| sources\rescue.wim | media\sources\boot.wim の写し |
++| switchroot\switchwoa-rescue\ | bl31.bin、bl33.bin、MEDIA.ID（内容は `SWITCH-RESCUE-R1` と改行） |
++| SwitchRescue\ | RESCUE.ID、Rescue-Menu.cmd、MANIFEST.sha256、BCD-REPORT.txt |
++| winx-install\logs, backup, checkpoints | 空のフォルダ（Rescue が診断を書く先） |
++
++### BCD に設定される内容
++
++ruje の Lite WinPE と同じ作りにしている（専用の BCD を、boot manager と同じ専用フォルダに置く）。
++
++1. `device` と `osdevice` を `ramdisk=[boot]\sources\rescue.wim,{ramdiskoptions}` にする
++2. `{ramdiskoptions}` の `ramdisksdidevice` を `boot`、`ramdisksdipath` を `\boot\rescue.sdi` にする
++3. `testsigning` を `on` にする（テスト署名の SD ドライバを読むため。署名済みだけなら `-NoTestSigning`）
++4. 表示名を `Switch Rescue (WinPE)` にする
++
++`[boot]` は「boot manager の置いてあるボリューム」を指す。カードの FAT32 側なので、sources と boot がそこにあればよい。実行後は **SwitchRescue\BCD-REPORT.txt を目で読む**（device・osdevice・ramdisksdipath・testsigning・loader が `\windows\system32\boot\winload.efi`）。スクリプトも同じ点を調べ、違えば警告を出す。
++
++### 注意
++
++- **MANIFEST.sha256 ができたら、その Rescue は凍結。** 2 回目の実行は止まる。やり直すときは、凍結を外す作業（昇格）として、手で SwitchRescue\MANIFEST.sha256 を消し、中身を確認してから行う。
++- 今動いている bl33 をコピーした場合は通常のビルドなので、電源投入のあと**メニューが出る**。そこで「Rescue (WinPE)」を選ぶ（winx ブランチの bl33 には、EFI\SwitchRescue\bootmgfw.efi を自動で項目にするパッチが入っている）。メニュー無しで直行させるには §6。
++- 凍結した bl33 が winx ブランチより古いと、自動検出に Rescue が無い。その場合は §4 の (c) で bootloader\res\winx\entries.ini に 1 行足す。
++
++## 4. 手順 C: hekate の項目を作る
++
++hekate のメニューの項目は、`hekate_ipl.ini` の「`[名前]` と、その下のキー」でできている。Rescue はこの 3 行。
++
++```ini
++[Rescue (WinPE)]
++l4t=1
++boot_prefixes=switchroot/switchwoa-rescue/
++id=SWOARSC
++```
++
++| キー | 意味 |
++| --- | --- |
++| `[Rescue (WinPE)]` | メニューに出る名前 |
++| `l4t=1` | Linux for Tegra の起動経路を使う。bl31.bin と bl33.bin を読んで UEFI を起動する。sc7entry.bin、sc7exit.bin、bpmpfw.bin は bootloader\sys\l4t にあるものが使われる（通常の Windows 項目と共通） |
++| `boot_prefixes` | bl31.bin と bl33.bin のあるフォルダ。**末尾の `/` が要る** |
++| `id` | 再起動先の指定に使う名前。**7 文字以内**（SWOARSC は 7 文字） |
++
++通常の Windows の項目（SWOAHKT）と**フォルダだけが違う**。
++
++### (a) SwitchPatcher で足す（test ブランチの Hekate.cs）
++
++SwitchPatcher の hekate の手順を実行すると、ESP の switchroot\switchwoa-rescue に **bl31.bin と bl33.bin が両方あるときだけ**、上の項目を hekate_ipl.ini の末尾に足す。元のファイルは `hekate_ipl.ini.bak-<日時>-rsc` に残る。同じ項目が既にあれば何もしない。switchwoa-rescue の中身は**書かない、消さない**。順番は、**手順 B のあとに** SwitchPatcher を実行すること。
++
++### (b) 手で足す
++
++1. カードの FAT32 側を PC で開く。
++2. bootloader\hekate_ipl.ini を、UTF-8 を保てるエディタで開く（メモ帳でもよい）。**改行は CRLF のまま。**
++3. 末尾に空行を 1 つ入れて、上の 4 行を貼る。保存する。
++4. Switch を hekate で起動し、メニューの「Launch」に **Rescue (WinPE)** が出ることを確認する。
++
++hekate_ipl.ini に触りたくないときは、別のファイル bootloader\ini\switchwoa-rescue.ini に同じ 4 行を書いてもよい（hekate は bootloader\ini\ のファイルを「More configs」に出す。ruje の Lite の記録もこの置き方）。この場合、メニューの場所は「More configs」になる。
++
++### (c) bl33 のメニューに足す（hekate を経由しない補助）
++
++bl33 は、bootloader\res\winx\entries.ini の 1 行 1 項目（`名前|カテゴリ|パス.efi`）を読む。カテゴリは windows linux android other。
++
++```
++Rescue (WinPE)|other|\EFI\SwitchRescue\bootmgfw.efi
++```
++
++ファイルが無い項目は出ない。最大 64 件。
++
++## 5. 手順 D: 実機で確かめる（機種ごと）
++
++| 確認 | 期待 |
++| --- | --- |
++| hekate のメニューから Rescue (WinPE) を選ぶ | bl33 が起動し、WinPE が起動して cmd（または Rescue のメニュー）まで来る |
++| Rescue のメニューの診断 | カードの winx-install\logs\<日時>\ にログができる |
++| SD の書き込み | ログが書ける。電源を切って入れ直しても、書いた内容が読み戻せる（ruje の R3 は Lite 1 台でここまで通った記録） |
++| 通常の Windows 項目 | Rescue を置く前と同じに起動する（EFI\Microsoft と switchwoa には触っていないはず） |
++
++**Erista と OLED は未実証。** nvtsdhc は README に「未実機」、インストーラーの文書に「Windows のロゴで止まる」とある。cmd まで来ない機種では、Rescue は役に立たない。先にここを通す。
++
++うまく行かないとき、画面に出る文言で段階が分かる。
++
++- 「Rescue marker ... not found」: switchroot\switchwoa-rescue\MEDIA.ID が読めない（直行ビルドの場合）
++- WinPE のロゴで止まる: BCD の device / osdevice、rescue.sdi、rescue.wim の場所を BCD-REPORT.txt で確かめる
++- WinPE は起動するが SD が見えない: -Drivers のドライバと、署名・testsigning
++
++## 6. メニュー無しで直行するビルド（任意）
++
++RescueSdBoot.c は、通常の bl33 のメニューの代わりに、Rescue を直接起動する bl33 用のソース（`PlatformBootManagerAfterConsole` を持つ）。**PlatformBootManagerLib.inf にも build.sh にも組み込んでいない。** 組み込むなら、Rescue 専用のビルドで、.inf の `[Sources]` の `LiteHomeBoot.c` を `RescueSdBoot.c` に差し替える（同じ関数を持つ別のファイルと衝突しないか、ビルドで確かめる。未確認）。作った bl33 は、実機で通ったあとに、SHA-256 つきで switchroot\switchwoa-rescue\bl33.bin に凍結する。Erista で `BeginWinPeGptView ()` が使えるかは分かっていない。
++
++## 7. まだ作っていないもの
++
++- メニュー 7（ドライバの削除）と 9（再起動先の指定）。9 には WinPE に SwitchPowerButton を入れる作業が要る
++- 凍結した Rescue の入れ替え（昇格）の手順
++- 実機での確認（§5）。この文書の手順は、どれも実機では動かしていない
+--- a/./extras/winpe/installer/Build-WinxPE.ps1
++++ b/./extras/winpe/installer/Build-WinxPE.ps1
+@@ -14,10 +14,11 @@
    7. optionally prepare the card data folder (-DataDrive): marker file, sample ini
  
-+  -Rescue builds the Rescue WinPE instead: rescue-startnet.cmd becomes startnet.cmd and Rescue-Menu.cmd
-+  goes under System32\winx. With -DataDrive it also places rescue.wim, RESCUE.ID, Rescue-Menu.cmd, MEDIA.ID
-+  and MANIFEST.sha256 on the card. A card that already has a MANIFEST.sha256 is FROZEN: nothing is overwritten
-+  and the script stops. Not scripted (still manual): the Rescue BCD (EFI\SwitchRescue\BCD, a RAM-disk BCD that
-+  points at sources\rescue.wim), boot\rescue.sdi, bootmgfw.efi and the frozen bl31/bl33.
-+
+   -Rescue builds the Rescue WinPE instead: rescue-startnet.cmd becomes startnet.cmd and Rescue-Menu.cmd
+-  goes under System32\winx. With -DataDrive it also places rescue.wim, RESCUE.ID, Rescue-Menu.cmd, MEDIA.ID
+-  and MANIFEST.sha256 on the card. A card that already has a MANIFEST.sha256 is FROZEN: nothing is overwritten
+-  and the script stops. Not scripted (still manual): the Rescue BCD (EFI\SwitchRescue\BCD, a RAM-disk BCD that
+-  points at sources\rescue.wim), boot\rescue.sdi, bootmgfw.efi and the frozen bl31/bl33.
++  goes under System32\winx. Recommended: run it WITHOUT -DataDrive, then run Make-RescueBoot.ps1 -Media <OutDir>\media
++  to write the card (boot manager, private RAM-disk BCD, rescue.sdi, rescue.wim, markers, bl31/bl33, manifest).
++  With -DataDrive it still places rescue.wim, RESCUE.ID, Rescue-Menu.cmd, MEDIA.ID and MANIFEST.sha256, but the
++  BCD, boot manager and sdi are not there yet at that point, so the manifest comes out incomplete.
++  A card that already has a MANIFEST.sha256 is FROZEN: nothing is overwritten and the script stops.
+ 
    Use ADK/WinPE for Windows 10 ARM64 or an older Windows 11 build (22000 / 22621 / 22631).
    24H2 and newer do not boot on the Cortex-A57 (ARMv8.0) of the Switch.
- 
-@@ -29,6 +35,7 @@ param(
-     [Parameter(Mandatory = $true)][string]$OutDir,
-     [string[]]$Drivers = @(),
-     [switch]$ForceUnsigned,
-+    [switch]$Rescue,
-     [string[]]$Package = @(),
-     [string]$IsoPath,
-     [string]$MediaDrive,
-@@ -51,7 +58,9 @@ if (-not (Test-Path $dandi)) { throw "ADK Deployment and Imaging Tools not found
- $ocRoot = Join-Path $AdkRoot 'Windows Preinstallation Environment\arm64\WinPE_OCs'
- if (-not (Test-Path (Split-Path $ocRoot))) { throw 'The ADK WinPE add-on (arm64) is not installed.' }
- 
--foreach ($f in 'startnet-install.cmd', 'Winx-Install.cmd', 'winx-install.sample.ini') {
-+$need = @('startnet-install.cmd', 'Winx-Install.cmd', 'winx-install.sample.ini', 'SwitchWOA-unattend.xml', 'SwitchWOA-SetupComplete.cmd')
-+if ($Rescue) { $need = @('rescue-startnet.cmd', 'Rescue-Menu.cmd') }
-+foreach ($f in $need) {
-     if (-not (Test-Path (Join-Path $here $f))) { throw "Missing installer file next to this script: $f" }
- }
- if (Test-Path $OutDir) { throw "$OutDir already exists. copype needs a new folder." }
-@@ -100,12 +109,20 @@ try {
-     if ((Test-Path $orig) -and -not (Test-Path (Join-Path $winxDir 'startnet-adk-original.cmd'))) {
-         Copy-Item $orig (Join-Path $winxDir 'startnet-adk-original.cmd')
-     }
--    Copy-Item (Join-Path $here 'startnet-install.cmd') $orig -Force
--    Copy-Item (Join-Path $here 'Winx-Install.cmd') $winxDir -Force
--    Copy-Item (Join-Path $here 'winx-install.sample.ini') $winxDir -Force
--    # The USB / controller report from the earlier test plan, kept as a separate script.
--    $usbTest = Join-Path $here '..\startnet.cmd'
--    if (Test-Path $usbTest) { Copy-Item $usbTest (Join-Path $winxDir 'startnet-usbtest.cmd') -Force }
-+    if ($Rescue) {
-+        Copy-Item (Join-Path $here 'rescue-startnet.cmd') $orig -Force
-+        Copy-Item (Join-Path $here 'Rescue-Menu.cmd') $winxDir -Force
-+    } else {
-+        Copy-Item (Join-Path $here 'startnet-install.cmd') $orig -Force
-+        Copy-Item (Join-Path $here 'Winx-Install.cmd') $winxDir -Force
-+        Copy-Item (Join-Path $here 'winx-install.sample.ini') $winxDir -Force
-+        # First-boot files that installer item H copies into the installed Windows.
-+        Copy-Item (Join-Path $here 'SwitchWOA-unattend.xml') $winxDir -Force
-+        Copy-Item (Join-Path $here 'SwitchWOA-SetupComplete.cmd') $winxDir -Force
-+        # The USB / controller report from the earlier test plan, kept as a separate script.
-+        $usbTest = Join-Path $here '..\startnet.cmd'
-+        if (Test-Path $usbTest) { Copy-Item $usbTest (Join-Path $winxDir 'startnet-usbtest.cmd') -Force }
-+    }
- 
-     Write-Host '== unmount (commit)'
-     & dism.exe /Unmount-Image /MountDir:"$mount" /Commit
-@@ -130,7 +147,30 @@ if ($MediaDrive) {
-     if ($answer.TrimEnd('\', ':') + ':' -ne $drv) { throw 'Letter mismatch. Media not written.' }
-     Invoke-Adk "MakeWinPEMedia /UFD `"$OutDir`" $drv"
- }
--if ($DataDrive) {
-+if ($DataDrive -and $Rescue) {
-+    $drv = $DataDrive.TrimEnd('\', ':') + ':'
-+    if (-not (Test-Path "$drv\")) { throw "Data drive $drv not found." }
-+    $rdir = "$drv\SwitchRescue"
-+    if (Test-Path "$rdir\MANIFEST.sha256") { throw "$rdir\MANIFEST.sha256 exists: this Rescue is frozen. Use the promote step, not this script." }
-+    Write-Host "== place the Rescue on $drv"
-+    New-Item -ItemType Directory -Force $rdir, "$drv\sources", "$drv\switchroot\switchwoa-rescue", "$drv\winx-install\logs", "$drv\winx-install\backup", "$drv\winx-install\checkpoints" | Out-Null
-+    Copy-Item $wim "$drv\sources\rescue.wim" -Force
-+    Copy-Item (Join-Path $here 'Rescue-Menu.cmd') $rdir -Force
-+    [IO.File]::WriteAllText("$rdir\RESCUE.ID", "SWITCH-RESCUE-R1`n")
-+    [IO.File]::WriteAllText("$drv\switchroot\switchwoa-rescue\MEDIA.ID", "SWITCH-RESCUE-R1`n")
-+    # SHA-256 of every file the Rescue starts from. Files that are not on the card yet are listed as a warning.
-+    $want = 'EFI\SwitchRescue\bootmgfw.efi', 'EFI\SwitchRescue\BCD', 'boot\rescue.sdi', 'sources\rescue.wim',
-+            'switchroot\switchwoa-rescue\bl31.bin', 'switchroot\switchwoa-rescue\bl33.bin', 'switchroot\switchwoa-rescue\MEDIA.ID'
-+    $lines = @('# SHA-256  path (relative to the card root). Written ' + (Get-Date -Format s))
-+    foreach ($rel in $want) {
-+        $full = Join-Path $drv $rel
-+        if (Test-Path $full) { $lines += ((Get-FileHash $full -Algorithm SHA256).Hash.ToLower() + '  ' + ($rel -replace '\\', '/')) }
-+        else { Write-Warning "Not on the card yet, not in the manifest: $rel" }
-+    }
-+    [IO.File]::WriteAllLines("$rdir\MANIFEST.sha256", $lines)
-+    Write-Host "   MANIFEST.sha256 written with $($lines.Count - 1) file(s). Missing files must be added, then the manifest rebuilt BEFORE it is relied on."
+--- a/./extras/winpe/installer/Make-RescueBoot.ps1
++++ b/./extras/winpe/installer/Make-RescueBoot.ps1
+@@ -0,0 +1,215 @@
++﻿<#
++.SYNOPSIS
++  Rescue (WinPE) の起動ファイルを SD カードの FAT32 側に作る。
++  Make the Rescue boot files on the FAT32 side of the card: boot manager, a private RAM-disk BCD, rescue.sdi,
++  and (optionally) the frozen bl31 / bl33.
++
++.DESCRIPTION
++  Run this on a Windows PC (elevated PowerShell) AFTER  Build-WinxPE.ps1 -OutDir <dir> -Rescue -Drivers <SD driver>
++  (without -DataDrive). That run makes <dir>\media with the serviced boot.wim; this script puts everything on
++  the card, so it is the single step that writes the card and the manifest.
++
++  What it does (all on the card, nothing on the PC):
++    1. EFI\SwitchRescue\      boot manager (bootmgfw.efi), fonts and resources copied from the ADK media
++    2. EFI\SwitchRescue\BCD   the ADK media's BCD, copied, then edited with bcdedit /store:
++                                device / osdevice = ramdisk=[boot]\sources\rescue.wim,{ramdiskoptions}
++                                {ramdiskoptions} ramdisksdidevice = boot, ramdisksdipath = \boot\rescue.sdi
++                                testsigning on (the Rescue WinPE carries a test-signed SD driver)
++    3. boot\rescue.sdi        a copy of the ADK boot.sdi, under a new name
++    4. switchroot\switchwoa-rescue\bl31.bin and bl33.bin   (only with -Bl31/-Bl33 or -UseCurrentBl31Bl33)
++    5. sources\rescue.wim (a copy of <Media>\sources\boot.wim), SwitchRescue\RESCUE.ID, Rescue-Menu.cmd,
++       switchroot\switchwoa-rescue\MEDIA.ID, and the folders winx-install\logs, backup, checkpoints
++    6. SwitchRescue\MANIFEST.sha256 (SHA-256 of every file the Rescue starts from). After this the Rescue is FROZEN.
++    7. a report: SwitchRescue\BCD-REPORT.txt (the bcdedit /enum output of the finished BCD)
++
++  It NEVER writes to EFI\Microsoft, EFI\Boot, boot\boot.sdi, or anything under switchroot\switchwoa*\ except
++  switchwoa-rescue. If SwitchRescue\MANIFEST.sha256 exists the Rescue is FROZEN and the script stops.
++
++  This recipe follows the Lite WinPE that ruje's lab documented (a private BCD next to the boot manager in its
++  own EFI folder, device and osdevice on a RAM disk backed by [boot]\sources\*.wim, the SDI's RAM-disk options
++  kept, testsigning on). It was NOT run here: there was no Windows, no bcdedit and no Switch in the place where
++  this was written. Read BCD-REPORT.txt after the run and check it by eye.
++
++.PARAMETER DataDrive
++  The card's FAT32 volume (hekate / ESP), e.g. F:
++
++.PARAMETER Media
++  The WinPE media folder from copype / Build-WinxPE.ps1 (the one that holds sources\boot.wim), e.g.
++  C:\WinPE_arm64_winx\media. Use ADK WinPE for Windows 10 ARM64 or Windows 11 22000 / 22621 / 22631.
++
++.PARAMETER Bl31 / Bl33
++  Frozen BL31 / BL33 to place in switchroot\switchwoa-rescue\.
++
++.PARAMETER UseCurrentBl31Bl33
++  Copy the card's current switchroot\switchwoa\bl31.bin and bl33.bin instead (a snapshot of what runs today).
++
++.PARAMETER NoTestSigning
++  Do not turn testsigning on. Only if every driver in your Rescue WIM is production-signed.
++
++.EXAMPLE
++  .\Make-RescueBoot.ps1 -DataDrive F: -Media C:\WinPE_arm64_winx\media -UseCurrentBl31Bl33
++#>
++[CmdletBinding()]
++param(
++    [Parameter(Mandatory = $true)][string]$DataDrive,
++    [Parameter(Mandatory = $true)][string]$Media,
++    [string]$Bl31,
++    [string]$Bl33,
++    [switch]$UseCurrentBl31Bl33,
++    [switch]$NoTestSigning
++)
++
++$ErrorActionPreference = 'Stop'
++
++function Assert-Native([string]$what) {
++    if ($LASTEXITCODE -ne 0) { throw "$what failed (exit code $LASTEXITCODE)." }
 +}
-+elseif ($DataDrive) {
-     $drv = $DataDrive.TrimEnd('\', ':') + ':'
-     if (-not (Test-Path "$drv\")) { throw "Data drive $drv not found." }
-     Write-Host "== prepare $drv\winx-install"
-diff --git a/extras/winpe/installer/Winx-Install.cmd b/extras/winpe/installer/Winx-Install.cmd
-index 55186d2..f037860 100644
---- a/extras/winpe/installer/Winx-Install.cmd
-+++ b/extras/winpe/installer/Winx-Install.cmd
-@@ -44,13 +44,15 @@ set "ALLOW_FORMAT=0"
- set "AUTO=0"
- set "CONFIRM=1"
- set "SD_LOADER="
-+set "REQUIRE_RESCUE=0"
-+set "RESCUE_VOL="
- 
- if not defined WINX_DATA call :find_data
- set "INI=%SELF%\winx-install.ini"
- if defined WINX_DATA if exist "%WINX_DATA%\winx-install.ini" set "INI=%WINX_DATA%\winx-install.ini"
- if exist "%INI%" (
-     for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%INI%") do (
--        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED ALLOW_FORMAT AUTO CONFIRM SD_LOADER) do (
-+        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED ALLOW_FORMAT AUTO CONFIRM SD_LOADER REQUIRE_RESCUE) do (
-             if /i "%%A"=="%%K" set "%%K=%%B"
-         )
-     )
-@@ -86,7 +88,8 @@ echo   7  Add drivers with DISM
- echo   8  Set boot storage services to Start=0
- echo   9  Create boot files with BCDBoot and set test signing
- echo   A  Verify the result
--echo   R  Run 5 to 9 and A in order
-+echo   H  Finish: checkpoint, first-boot state flags, deployed.flag  (after A passes)
-+echo   R  Run 5 to 9, A and H in order
- echo   F  Format the target  - only when ALLOW_FORMAT=1
- echo   S  Save the log to the WINX_INSTALL_HERE volume
- echo   C  Command prompt     T  Restart     Q  Leave this menu
-@@ -104,6 +107,7 @@ if /i "!ans!"=="7" (call :s_drivers & goto menu_pause)
- if /i "!ans!"=="8" (call :s_services & goto menu_pause)
- if /i "!ans!"=="9" (call :s_boot & goto menu_pause)
- if /i "!ans!"=="A" (call :s_verify & goto menu_pause)
-+if /i "!ans!"=="H" (call :s_final & goto menu_pause)
- if /i "!ans!"=="R" (call :run_all & goto menu_pause)
- if /i "!ans!"=="F" (call :s_format & goto menu_pause)
- if /i "!ans!"=="S" (call :s_savelog & goto menu_pause)
-@@ -664,13 +668,28 @@ echo The Switch UEFI loads \EFI\Microsoft\Boot\bootmgfw.efi. Boot files go to !_
- echo Run this in the same partition view the Switch uses, or the BCD will point at the wrong volume.
- call :confirm "Create boot files on !_bv!" || exit /b 1
- set "_bcd=!_bv!\EFI\Microsoft\Boot\BCD"
--if exist "!_bcd!" if not exist "!_bcd!.winx-bak" copy /y "!_bcd!" "!_bcd!.winx-bak" >nul
-+rem Every run keeps its own numbered copy (.winx-bak = the very first one, .winx-bak.N = each run).
-+call :bak_file "!_bcd!"
-+call :bak_file "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi"
-+call :bak_file "!_bv!\EFI\Boot\bootaa64.efi"
-+rem The Rescue files must come out of this step exactly as they went in.
-+call :rescue_find
-+call :rescue_snap "%LOGDIR%\rescue-before.txt"
- call :log "bcdboot !TARGET!\Windows /s !_bv! /f UEFI"
- bcdboot !TARGET!\Windows /s !_bv! /f UEFI
- if errorlevel 1 (
-     echo BCDBoot failed.
-     exit /b 1
- )
-+call :rescue_snap "%LOGDIR%\rescue-after.txt"
-+if defined RESCUE_VOL (
-+    fc "%LOGDIR%\rescue-before.txt" "%LOGDIR%\rescue-after.txt" >nul 2>&1
-+    if errorlevel 1 (
-+        echo ERROR: the Rescue files on !RESCUE_VOL! changed during this step. Restore them before you go on.
-+        call :log "RESCUE FILES CHANGED during item 9"
-+        exit /b 1
-+    )
-+)
- if "!TESTSIGNING!"=="1" (
-     bcdedit /store "!_bcd!" /set {default} testsigning on
-     if errorlevel 1 (
-@@ -684,7 +703,6 @@ if defined SD_LOADER (
-         exit /b 1
-     )
-     if not exist "!_bv!\EFI\Boot\" mkdir "!_bv!\EFI\Boot"
--    if exist "!_bv!\EFI\Boot\bootaa64.efi" if not exist "!_bv!\EFI\Boot\bootaa64.efi.winx-bak" copy /y "!_bv!\EFI\Boot\bootaa64.efi" "!_bv!\EFI\Boot\bootaa64.efi.winx-bak" >nul
-     copy /y "!SD_LOADER!" "!_bv!\EFI\Boot\bootaa64.efi" >nul
-     if errorlevel 1 (
-         echo Could not copy the SD loader.
-@@ -726,6 +744,10 @@ call :chk_file "!TARGET!\Windows\System32\config\SOFTWARE"
- call :chk_file "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi"
- call :chk_file "!_bv!\EFI\Microsoft\Boot\BCD"
- if defined SD_LOADER call :chk_file "!_bv!\EFI\Boot\bootaa64.efi"
-+call :rescue_check
-+set "_rc2=!errorlevel!"
-+if "!_rc2!"=="1" set "_bad=1"
-+if "!_rc2!"=="2" if "!REQUIRE_RESCUE!"=="1" set "_bad=1"
- if "!TESTSIGNING!"=="1" (
-     bcdedit /store "!_bv!\EFI\Microsoft\Boot\BCD" /enum {default} 2>nul | findstr /i /c:"testsigning" | findstr /i /c:"Yes" >nul
-     if errorlevel 1 (
-@@ -772,6 +794,8 @@ set "_step=9 boot files"
- call :s_boot || goto run_fail
- set "_step=A verify"
- call :s_verify || goto run_fail
-+set "_step=H finish"
-+call :s_final || goto run_fail
- echo.
- echo All steps finished. Shut WinPE down cleanly before removing the card.
- exit /b 0
-@@ -797,4 +821,156 @@ if errorlevel 1 (
-     exit /b 1
- )
- echo Log copied to %WINX_VOL%\winx-install.log
-+rem A numbered copy that later sessions never overwrite.
-+if not exist "%WINX_VOL%\winx-install\logs\" mkdir "%WINX_VOL%\winx-install\logs" >nul 2>&1
-+set "_ln=1"
-+:savelog_next
-+if exist "%WINX_VOL%\winx-install\logs\install-!_ln!.log" (
-+    set /a _ln+=1
-+    goto savelog_next
-+)
-+copy /y "%LOG%" "%WINX_VOL%\winx-install\logs\install-!_ln!.log" >nul 2>&1
-+if not errorlevel 1 echo Also saved as %WINX_VOL%\winx-install\logs\install-!_ln!.log
-+exit /b 0
 +
-+rem ============================================================================
-+rem Rescue protection helpers
-+rem ============================================================================
-+:bak_file
-+rem %1 = file. .winx-bak keeps the first copy; .winx-bak.N is a new copy on every run.
-+if not exist "%~1" exit /b 0
-+if not exist "%~1.winx-bak" copy /y "%~1" "%~1.winx-bak" >nul
-+set "_bn=1"
-+:bak_next
-+if exist "%~1.winx-bak.!_bn!" (
-+    set /a _bn+=1
-+    goto bak_next
-+)
-+copy /y "%~1" "%~1.winx-bak.!_bn!" >nul
-+call :log "backup %~1 -> .winx-bak.!_bn!"
-+exit /b 0
++$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
++if (-not $isAdmin) { throw 'Run this from an elevated (Administrator) PowerShell. bcdedit needs it.' }
++if (-not (Get-Command bcdedit.exe -ErrorAction SilentlyContinue)) { throw 'bcdedit.exe not found.' }
 +
-+:rescue_find
-+rem Sets RESCUE_VOL to the volume that holds \SwitchRescue\RESCUE.ID (empty when none).
-+set "RESCUE_VOL="
-+for %%D in (D E F G H I J K L M N O P Q R S T U V W Y Z C) do (
-+    if not defined RESCUE_VOL if exist "%%D:\SwitchRescue\RESCUE.ID" set "RESCUE_VOL=%%D:"
-+)
-+exit /b 0
++$drv = $DataDrive.TrimEnd('\', ':') + ':'
++if (-not (Test-Path "$drv\")) { throw "Data drive $drv not found." }
++$Media = $Media.TrimEnd('\')
++if (-not (Test-Path "$Media\sources\boot.wim")) { throw "$Media\sources\boot.wim not found. -Media must be the WinPE media folder (copype ... \media)." }
 +
-+:rescue_snap
-+rem %1 = output file. Size and time of every Rescue file. Cheap change detector for item 9.
-+> "%~1" echo snapshot
-+if not defined RESCUE_VOL exit /b 0
-+for %%P in ("EFI\SwitchRescue" "SwitchRescue" "switchroot\switchwoa-rescue" "sources" "boot") do (
-+    if exist "!RESCUE_VOL!\%%~P\" dir /s /a-d /-c /o:n "!RESCUE_VOL!\%%~P" 2>nul | findstr /v /i /c:"Volume" /c:"Directory of" /c:"bytes free" /c:"Dir(s)" >> "%~1"
-+)
-+exit /b 0
++# The card must be the hekate FAT32 volume, not the Windows partition.
++if (-not (Test-Path "$drv\bootloader")) {
++    Write-Warning "$drv\bootloader does not exist. Is $drv the FAT32 (hekate) volume?"
++    $a = Read-Host "Type YES to continue anyway"
++    if ($a -ne 'YES') { throw 'Stopped.' }
++}
 +
-+:rescue_check
-+rem Returns 0 = ok, 1 = a Rescue file is missing or differs from MANIFEST.sha256, 2 = no Rescue on the card.
-+call :rescue_find
-+if not defined RESCUE_VOL (
-+    echo [none]    no Rescue volume found - set REQUIRE_RESCUE=1 to make this a failure
-+    exit /b 2
-+)
-+echo [ok]      Rescue volume !RESCUE_VOL!
-+set "_rbad=0"
-+for %%F in ("SwitchRescue\MANIFEST.sha256" "EFI\SwitchRescue\bootmgfw.efi" "switchroot\switchwoa-rescue\MEDIA.ID") do (
-+    if exist "!RESCUE_VOL!\%%~F" (echo [ok]      !RESCUE_VOL!\%%~F) else (echo [MISSING] !RESCUE_VOL!\%%~F& set "_rbad=1")
-+)
-+where certutil >nul 2>&1
-+if errorlevel 1 (
-+    echo [WARN]    certutil is not in this WinPE - Rescue hashes were not checked
-+    exit /b !_rbad!
-+)
-+if not exist "!RESCUE_VOL!\SwitchRescue\MANIFEST.sha256" exit /b 1
-+for /f "usebackq eol=# tokens=1,*" %%A in ("!RESCUE_VOL!\SwitchRescue\MANIFEST.sha256") do (
-+    set "_p=%%B"
-+    if "!_p:~0,1!"=="*" set "_p=!_p:~1!"
-+    set "_p=!_p:/=\!"
-+    if not exist "!RESCUE_VOL!\!_p!" (
-+        echo [MISSING] !_p!
-+        set "_rbad=1"
-+    ) else (
-+        set "_h="
-+        for /f "skip=1 tokens=* delims=" %%H in ('certutil -hashfile "!RESCUE_VOL!\!_p!" SHA256 ^| findstr /v /i "certutil"') do if not defined _h set "_h=%%H"
-+        set "_h=!_h: =!"
-+        if /i "!_h!"=="%%A" (echo [ok]      sha256 !_p!) else (echo [DIFFERS] sha256 !_p!& set "_rbad=1")
-+    )
-+)
-+exit /b !_rbad!
++$rdir = "$drv\SwitchRescue"
++if (Test-Path "$rdir\MANIFEST.sha256") { throw "$rdir\MANIFEST.sha256 exists: this Rescue is frozen. Use the promote step, not this script." }
 +
-+rem ============================================================================
-+rem H  finish: checkpoint + first-boot state flags + deployed.flag
-+rem ============================================================================
-+:s_final
-+call :chk_target || exit /b 1
-+if not defined WINX_DATA call :find_data
-+if not defined WINX_DATA (
-+    echo H needs the card data folder (winx-install\ next to WINX_INSTALL_HERE.txt) for the checkpoint.
-+    exit /b 1
-+)
-+echo H runs A first. It only writes deployed.flag when A passes.
-+call :s_verify || (echo A did not pass. Nothing was written.& exit /b 1)
-+set "_bv=!BOOT_VOL!"
-+if not defined _bv set "_bv=!TARGET!"
-+set "_bv=!_bv:~0,1!:"
-+set "_cn=1"
-+:ckpt_next
-+if exist "!WINX_DATA!\checkpoints\!_cn!\" (
-+    set /a _cn+=1
-+    goto ckpt_next
-+)
-+set "_ck=!WINX_DATA!\checkpoints\!_cn!"
-+mkdir "!_ck!" >nul 2>&1
-+copy /y "!TARGET!\Windows\System32\config\SYSTEM" "!_ck!\SYSTEM" >nul || (echo Could not copy SYSTEM.& exit /b 1)
-+copy /y "!TARGET!\Windows\System32\config\SOFTWARE" "!_ck!\SOFTWARE" >nul || (echo Could not copy SOFTWARE.& exit /b 1)
-+copy /y "!_bv!\EFI\Microsoft\Boot\BCD" "!_ck!\BCD" >nul || (echo Could not copy BCD.& exit /b 1)
-+bcdedit /store "!_ck!\BCD" /enum all /v >"!_ck!\bcd-enum.txt" 2>&1
-+(echo checkpoint !_cn!& echo target=!TARGET!& echo bootvol=!_bv!& echo time=%date% %time%)>"!_ck!\INFO.txt"
-+call :log "checkpoint !_cn! -> !_ck!"
-+echo Checkpoint !_cn! saved in !_ck!
++$efiDir = "$drv\EFI\SwitchRescue"
++$bcd    = "$efiDir\BCD"
++$sdiDst = "$drv\boot\rescue.sdi"
 +
-+rem State flags. Older flags belong to an earlier deployment, so they go.
-+set "_st=!TARGET!\SwitchWOA\state"
-+if not exist "!_st!\" mkdir "!_st!" >nul 2>&1
-+del /q "!_st!\*.flag" "!_st!\*.start" "!_st!\*.done" >nul 2>&1
++# ---- 1. find the pieces in the ADK media
++$srcBootDir = "$Media\EFI\Microsoft\Boot"
++$srcBcd     = "$srcBootDir\BCD"
++if (-not (Test-Path $srcBcd)) { throw "BCD not found: $srcBcd" }
 +
-+rem First-boot hooks. Existing files are never overwritten.
-+if exist "!TARGET!\Windows\Panther\unattend.xml" (
-+    echo [WARN] !TARGET!\Windows\Panther\unattend.xml exists - specialize flags were NOT added.
-+    call :log "unattend exists, specialize flags skipped"
-+) else (
-+    if not exist "!TARGET!\Windows\Panther\" mkdir "!TARGET!\Windows\Panther" >nul 2>&1
-+    call :find_tpl SwitchWOA-unattend.xml _tpl
-+    if defined _tpl (
-+        copy /y "!_tpl!" "!TARGET!\Windows\Panther\unattend.xml" >nul && echo unattend.xml written: specialize.start / specialize.done
-+    ) else (
-+        echo [WARN] SwitchWOA-unattend.xml was not found next to the installer.
-+    )
-+)
-+if exist "!TARGET!\Windows\Setup\Scripts\SetupComplete.cmd" (
-+    echo [WARN] SetupComplete.cmd exists - oobe.done and the healthy task were NOT added.
-+    call :log "SetupComplete exists, skipped"
-+) else (
-+    if not exist "!TARGET!\Windows\Setup\Scripts\" mkdir "!TARGET!\Windows\Setup\Scripts" >nul 2>&1
-+    call :find_tpl SwitchWOA-SetupComplete.cmd _tpl
-+    if defined _tpl (
-+        copy /y "!_tpl!" "!TARGET!\Windows\Setup\Scripts\SetupComplete.cmd" >nul && echo SetupComplete.cmd written: oobe.done + healthy task
-+    ) else (
-+        echo [WARN] SwitchWOA-SetupComplete.cmd was not found next to the installer.
-+    )
-+)
-+(echo deployed %date% %time%)>"!_st!\deployed.flag"
-+call :log "deployed.flag written"
-+echo deployed.flag written in !_st!
-+exit /b 0
++$bootmgr = $null
++foreach ($c in "$srcBootDir\bootmgfw.efi", "$Media\EFI\Boot\bootaa64.efi", "$Media\bootmgr.efi") {
++    if (Test-Path $c) { $bootmgr = $c; break }
++}
++if (-not $bootmgr) { throw "No ARM64 boot manager found in $Media (looked for EFI\Microsoft\Boot\bootmgfw.efi, EFI\Boot\bootaa64.efi, bootmgr.efi)." }
 +
-+:find_tpl
-+rem %1 = template file name, %2 = variable that receives its path (card data folder first)
-+set "%~2="
-+if defined WINX_DATA if exist "!WINX_DATA!\%~1" set "%~2=!WINX_DATA!\%~1"
-+if not defined %~2 if exist "%SELF%\%~1" set "%~2=%SELF%\%~1"
-+if not defined %~2 if exist "%WINX_BUILTIN%\%~1" set "%~2=%WINX_BUILTIN%\%~1"
- exit /b 0
-diff --git a/extras/winpe/installer/winx-install.sample.ini b/extras/winpe/installer/winx-install.sample.ini
-index 7faef24..0e962d5 100644
---- a/extras/winpe/installer/winx-install.sample.ini
-+++ b/extras/winpe/installer/winx-install.sample.ini
-@@ -59,3 +59,8 @@ CONFIRM=1
- # 1 = enable menu item F (format). Formatting changes the NTFS serial number, which
- #     breaks card-specific BL33 / nvtsdhc builds. Prefer item 4 (empty the volume).
- ALLOW_FORMAT=0
++$srcSdi = $null
++foreach ($c in "$Media\Boot\boot.sdi", "$Media\boot\boot.sdi", "$srcBootDir\boot.sdi") {
++    if (Test-Path $c) { $srcSdi = $c; break }
++}
++if (-not $srcSdi) { throw "boot.sdi not found under $Media\Boot." }
 +
-+# --- Rescue -------------------------------------------------------------------
-+# 1 = item A fails when no Rescue (SwitchRescue\RESCUE.ID) is on the card, or when a file differs from
-+#     SwitchRescue\MANIFEST.sha256. 0 (default) = a missing Rescue is only reported.
-+REQUIRE_RESCUE=0
-diff --git a/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/SwitchBootEntries.c b/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/SwitchBootEntries.c
-index c56a382..c7c9d95 100644
---- a/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/SwitchBootEntries.c
-+++ b/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/SwitchBootEntries.c
-@@ -398,6 +398,15 @@ STATIC CONST WINX_AUTO_LOADER  mAutoLoaders[] = {
-   { L"Android",              WinxBootCategoryAndroid, L"\\EFI\\android\\bootaa64.efi"          },
- };
- 
-+// Loaders that ARE WinPE, named by their own path. These never depend on what else the volume holds,
-+// so an installed Windows next to installer files is no longer mistaken for WinPE (and the other way
-+// round). EFI\\SwitchRescue is the frozen Rescue; LiteNV / LiteWR are the Lite WinPE paths.
-+STATIC CONST WINX_AUTO_LOADER  mWinPeLoaders[] = {
-+  { L"Rescue (WinPE)",       WinxBootCategoryOther,   L"\\EFI\\SwitchRescue\\bootmgfw.efi"        },
-+  { L"WinPE (Lite NV)",      WinxBootCategoryOther,   L"\\EFI\\LiteNV\\bootmgfw.efi"              },
-+  { L"WinPE (Lite WR)",      WinxBootCategoryOther,   L"\\EFI\\LiteWR\\bootmgfw.efi"              },
-+};
++# bl31 / bl33
++$srcBl31 = $Bl31; $srcBl33 = $Bl33
++if ($UseCurrentBl31Bl33) {
++    if (-not $srcBl31) { $srcBl31 = "$drv\switchroot\switchwoa\bl31.bin" }
++    if (-not $srcBl33) { $srcBl33 = "$drv\switchroot\switchwoa\bl33.bin" }
++}
++foreach ($p in $srcBl31, $srcBl33) {
++    if ($p -and -not (Test-Path $p)) { throw "Not found: $p" }
++}
 +
- STATIC
- BOOLEAN
- LoaderIsRegularFile (
-@@ -495,6 +504,7 @@ AutoDetectOnVolume (
-   BOOLEAN                   IsPe;
-   CHAR16                    PeName[64];
-   CONST CHAR16              *Name;
-+  CONST WINX_AUTO_LOADER    *Loader;
- 
-   Root = NULL;
-   Status = FileSystem->OpenVolume (FileSystem, &Root);
-@@ -505,16 +515,20 @@ AutoDetectOnVolume (
-   // WinPE install media (see winpe/installer/): a volume carrying the marker, the installer folder or a
-   // boot.wim is an installer, not an installed OS. It is listed as its own manual entry; nothing is ever
-   // booted or installed automatically.
--  IsPe = PathExists (Root, L"\\WINX_INSTALL_HERE.txt") ||
--         PathExists (Root, L"\\winx-install\\Winx-Install.cmd") ||
--         PathExists (Root, L"\\sources\\boot.wim");
--
--  for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
--    if (!LoaderIsRegularFile (Root, mAutoLoaders[Index].Path)) {
-+  // Only a boot.wim marks a volume as WinPE media. The marker file and the winx-install folder are
-+  // installer DATA: they sit on the same card volume as an installed Windows' boot files, and treating
-+  // them as proof of WinPE labelled that Windows "WinPE installer" (while the real WinPE paths, which
-+  // are listed separately by mWinPeLoaders, were not found at all).
-+  IsPe = PathExists (Root, L"\\sources\\boot.wim");
++Write-Host "== Rescue boot files on $drv"
++Write-Host "   boot manager : $bootmgr"
++Write-Host "   BCD (source) : $srcBcd"
++Write-Host "   SDI          : $srcSdi"
 +
-+  // The list is mAutoLoaders followed by mWinPeLoaders.
-+  for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders) + ARRAY_SIZE (mWinPeLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
-+    Loader = (Index < ARRAY_SIZE (mAutoLoaders)) ? &mAutoLoaders[Index] : &mWinPeLoaders[Index - ARRAY_SIZE (mAutoLoaders)];
-+    if (!LoaderIsRegularFile (Root, Loader->Path)) {
-       continue;
-     }
- 
--    DevicePath = FileDevicePath (Volume, mAutoLoaders[Index].Path);
-+    DevicePath = FileDevicePath (Volume, Loader->Path);
-     if (DevicePath == NULL) {
-       continue;
-     }
-@@ -524,9 +538,9 @@ AutoDetectOnVolume (
-       continue;
-     }
- 
--    Name = mAutoLoaders[Index].Name;
--    if (IsPe && (mAutoLoaders[Index].Category == WinxBootCategoryWindows)) {
--      UnicodeSPrint (PeName, sizeof (PeName), L"WinPE installer (manual) - %s", mAutoLoaders[Index].Path);
-+    Name = Loader->Name;
-+    if (IsPe && (Loader->Category == WinxBootCategoryWindows)) {
-+      UnicodeSPrint (PeName, sizeof (PeName), L"WinPE installer (manual) - %s", Loader->Path);
-       Name = PeName;
-     }
- 
-@@ -546,7 +560,7 @@ AutoDetectOnVolume (
-       continue;
-     }
- 
--    Entries[*EntryCount].Category = mAutoLoaders[Index].Category;
-+    Entries[*EntryCount].Category = Loader->Category;
-     ++*EntryCount;
-   }
- 
++# ---- 2. copy (only into EFI\SwitchRescue, boot\rescue.sdi, switchroot\switchwoa-rescue)
++New-Item -ItemType Directory -Force $efiDir, "$drv\boot", $rdir | Out-Null
++foreach ($item in Get-ChildItem $srcBootDir -Force) {
++    if ($item.Name -ieq 'BCD' -or $item.Name -ieq 'BCD.LOG' -or $item.Name -like 'BCD.LOG*' -or $item.Name -ieq 'bootmgfw.efi') { continue }
++    Copy-Item $item.FullName $efiDir -Recurse -Force
++}
++Copy-Item $bootmgr "$efiDir\bootmgfw.efi" -Force
++Copy-Item $srcBcd $bcd -Force
++Get-Item $bcd -Force | ForEach-Object { $_.Attributes = 'Normal' }
++Copy-Item $srcSdi $sdiDst -Force
++
++# ---- 3. edit the private BCD
++Write-Host "== bcdedit /store $bcd"
++$existing = & bcdedit.exe /store $bcd /enum all 2>&1 | Out-String
++if ($LASTEXITCODE -ne 0) { throw "bcdedit cannot read $bcd :`n$existing" }
++if ($existing -notmatch '(?i)ramdiskoptions') {
++    # An ADK media BCD has this object. If it is missing, make it.
++    & bcdedit.exe /store $bcd /create '{ramdiskoptions}' /d 'Ramdisk Options' | Out-Null
++    Assert-Native 'bcdedit /create {ramdiskoptions}'
++}
++& bcdedit.exe /store $bcd /set '{ramdiskoptions}' ramdisksdidevice boot | Out-Null;           Assert-Native 'set ramdisksdidevice'
++& bcdedit.exe /store $bcd /set '{ramdiskoptions}' ramdisksdipath '\boot\rescue.sdi' | Out-Null; Assert-Native 'set ramdisksdipath'
++
++$dev = 'ramdisk=[boot]\sources\rescue.wim,{ramdiskoptions}'
++& bcdedit.exe /store $bcd /set '{default}' device $dev | Out-Null;   Assert-Native 'set {default} device'
++& bcdedit.exe /store $bcd /set '{default}' osdevice $dev | Out-Null; Assert-Native 'set {default} osdevice'
++& bcdedit.exe /store $bcd /set '{default}' description 'Switch Rescue (WinPE)' | Out-Null; Assert-Native 'set description'
++if (-not $NoTestSigning) {
++    & bcdedit.exe /store $bcd /set '{default}' testsigning on | Out-Null; Assert-Native 'set testsigning'
++}
++
++# ---- 4. check what is in the BCD now
++$report = & bcdedit.exe /store $bcd /enum all 2>&1 | Out-String
++[IO.File]::WriteAllText("$rdir\BCD-REPORT.txt", "# bcdedit /store $bcd /enum all  ($(Get-Date -Format s))`r`n$report")
++$problems = @()
++if ($report -notmatch '(?i)ramdisk=\[boot\]\\sources\\rescue\.wim') { $problems += 'device/osdevice does not point at [boot]\sources\rescue.wim' }
++if ($report -notmatch '(?i)\\boot\\rescue\.sdi')                    { $problems += 'ramdisksdipath is not \boot\rescue.sdi' }
++if (-not $NoTestSigning -and $report -notmatch '(?i)testsigning\s+Yes') { $problems += 'testsigning is not Yes' }
++if ($report -notmatch '(?i)\\windows\\system32\\boot\\winload\.efi') { $problems += 'the loader path is not \windows\system32\boot\winload.efi (the ADK media BCD normally has it; check the report)' }
++if ($problems.Count) {
++    $problems | ForEach-Object { Write-Warning $_ }
++    Write-Warning "Read $rdir\BCD-REPORT.txt before you trust this BCD."
++}
++else {
++    Write-Host '   BCD looks right (device, osdevice, SDI path, testsigning, loader). Still read BCD-REPORT.txt.'
++}
++
++# ---- 5. frozen bl31 / bl33
++if ($srcBl31 -or $srcBl33) {
++    $bdir = "$drv\switchroot\switchwoa-rescue"
++    New-Item -ItemType Directory -Force $bdir | Out-Null
++    if ($srcBl31) { Copy-Item $srcBl31 "$bdir\bl31.bin" -Force }
++    if ($srcBl33) { Copy-Item $srcBl33 "$bdir\bl33.bin" -Force }
++    Write-Host "   bl31 / bl33 placed in $bdir"
++    if ($UseCurrentBl31Bl33) {
++        Write-Host '   NOTE: the current bl33 is the normal build, not the Rescue direct-boot build. It shows its menu;'
++        Write-Host '         pick "Rescue (WinPE)" there. See the setup guide for freezing the direct-boot bl33 later.'
++    }
++}
++else {
++    Write-Warning 'No bl31 / bl33 placed. Put them in switchroot\switchwoa-rescue\ yourself (or run again with -UseCurrentBl31Bl33).'
++}
++
++# ---- 6. WIM, markers, menu script, folders
++Write-Host '== rescue.wim, markers, manifest'
++$here = Split-Path -Parent $MyInvocation.MyCommand.Path
++New-Item -ItemType Directory -Force "$drv\sources", "$drv\switchroot\switchwoa-rescue", "$drv\winx-install\logs", "$drv\winx-install\backup", "$drv\winx-install\checkpoints" | Out-Null
++Copy-Item "$Media\sources\boot.wim" "$drv\sources\rescue.wim" -Force
++if (Test-Path (Join-Path $here 'Rescue-Menu.cmd')) { Copy-Item (Join-Path $here 'Rescue-Menu.cmd') $rdir -Force }
++else { Write-Warning 'Rescue-Menu.cmd is not next to this script; it was not copied to SwitchRescue\.' }
++[IO.File]::WriteAllText("$rdir\RESCUE.ID", "SWITCH-RESCUE-R1`n")
++[IO.File]::WriteAllText("$drv\switchroot\switchwoa-rescue\MEDIA.ID", "SWITCH-RESCUE-R1`n")
++
++# ---- 7. manifest (same list as Build-WinxPE.ps1 -Rescue -DataDrive)
++$want = 'EFI\SwitchRescue\bootmgfw.efi', 'EFI\SwitchRescue\BCD', 'boot\rescue.sdi', 'sources\rescue.wim',
++        'switchroot\switchwoa-rescue\bl31.bin', 'switchroot\switchwoa-rescue\bl33.bin', 'switchroot\switchwoa-rescue\MEDIA.ID'
++$lines = @('# SHA-256  path (relative to the card root). Written ' + (Get-Date -Format s))
++$missing = @()
++foreach ($rel in $want) {
++    $full = Join-Path $drv $rel
++    if (Test-Path $full) { $lines += ((Get-FileHash $full -Algorithm SHA256).Hash.ToLower() + '  ' + ($rel -replace '\\', '/')) }
++    else { $missing += $rel; Write-Warning "Not on the card, not in the manifest: $rel" }
++}
++if ($missing.Count) {
++    Write-Warning 'The manifest was NOT written, because files are missing. Add them and run this script again.'
++}
++else {
++    [IO.File]::WriteAllLines("$rdir\MANIFEST.sha256", $lines)
++    Write-Host "   MANIFEST.sha256 written with $($lines.Count - 1) file(s). The Rescue is now frozen."
++}
++
++Write-Host ''
++Write-Host 'Next: add the hekate entry (id=SWOARSC) and check on the device. See extras/docs/rescue-setup-ja.md.'

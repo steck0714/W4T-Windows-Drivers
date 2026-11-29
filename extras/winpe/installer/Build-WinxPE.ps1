@@ -14,10 +14,11 @@
   7. optionally prepare the card data folder (-DataDrive): marker file, sample ini
 
   -Rescue builds the Rescue WinPE instead: rescue-startnet.cmd becomes startnet.cmd and Rescue-Menu.cmd
-  goes under System32\winx. With -DataDrive it also places rescue.wim, RESCUE.ID, Rescue-Menu.cmd, MEDIA.ID
-  and MANIFEST.sha256 on the card. A card that already has a MANIFEST.sha256 is FROZEN: nothing is overwritten
-  and the script stops. Not scripted (still manual): the Rescue BCD (EFI\SwitchRescue\BCD, a RAM-disk BCD that
-  points at sources\rescue.wim), boot\rescue.sdi, bootmgfw.efi and the frozen bl31/bl33.
+  goes under System32\winx. Recommended: run it WITHOUT -DataDrive, then run Make-RescueBoot.ps1 -Media <OutDir>\media
+  to write the card (boot manager, private RAM-disk BCD, rescue.sdi, rescue.wim, markers, bl31/bl33, manifest).
+  With -DataDrive it still places rescue.wim, RESCUE.ID, Rescue-Menu.cmd, MEDIA.ID and MANIFEST.sha256, but the
+  BCD, boot manager and sdi are not there yet at that point, so the manifest comes out incomplete.
+  A card that already has a MANIFEST.sha256 is FROZEN: nothing is overwritten and the script stops.
 
   Use ADK/WinPE for Windows 10 ARM64 or an older Windows 11 build (22000 / 22621 / 22631).
   24H2 and newer do not boot on the Cortex-A57 (ARMv8.0) of the Switch.
