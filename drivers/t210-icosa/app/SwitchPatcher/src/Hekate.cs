@@ -31,12 +31,19 @@ namespace SwitchPatcher
     {
         public const string EntryId = "SWOAHKT";           // switchpwrbtn's restart-to-Windows uses this id
         public const string Prefix = "switchroot/switchwoa/";
+        // Rescue (WinPE): frozen files in their own folder. This code adds the menu entry when those files
+        // are already on the ESP. It never writes, replaces or deletes anything in that folder.
+        public const string RescueEntryId = "SWOARSC";
+        public const string RescuePrefix = "switchroot/switchwoa-rescue/";
         const string HekateRepo = "CTCaer/hekate";
         static readonly Regex HekateZip = new Regex(@"^hekate_ctcaer_[0-9.]+_Nyx_[0-9.]+\.zip$");
         static readonly string[] L4tFiles = { "sc7entry.bin", "sc7exit.bin", "bpmpfw.bin" };
 
         public static string Entry =>
             "[Windows (SwitchWOA)]\r\nl4t=1\r\nboot_prefixes=" + Prefix + "\r\nid=" + EntryId + "\r\n";
+
+        public static string RescueEntry =>
+            "[Rescue (WinPE)]\r\nl4t=1\r\nboot_prefixes=" + RescuePrefix + "\r\nid=" + RescueEntryId + "\r\n";
 
         /// <summary>
         /// A bl33.bin must at least look like this project's hekate build: the stub, then the
@@ -167,6 +174,31 @@ namespace SwitchPatcher
                     log(T($"hekate_ipl.ini に Windows の項目を足しました（元のファイルは hekate_ipl.ini.bak-{stamp}）。",
                           $"Added the Windows entry to hekate_ipl.ini (the old file is hekate_ipl.ini.bak-{stamp})."));
                 }
+            }
+
+            // ---- the Rescue entry: only when the frozen Rescue files are already there, and only once
+            string rescueDir = Path.Combine(esp, @"switchroot\switchwoa-rescue");
+            if (File.Exists(Path.Combine(rescueDir, "bl33.bin")) && File.Exists(Path.Combine(rescueDir, "bl31.bin")))
+            {
+                string text2 = File.ReadAllText(ini);
+                if (Regex.IsMatch(text2, @"^\s*boot_prefixes\s*=\s*" + Regex.Escape(RescuePrefix) + @"\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase))
+                {
+                    log(T("hekate_ipl.ini には、もう Rescue の項目があります。そのままにします。",
+                          "hekate_ipl.ini already has the Rescue entry; unchanged."));
+                }
+                else
+                {
+                    File.Copy(ini, ini + ".bak-" + stamp + "-rsc");
+                    string sep2 = text2.EndsWith("\n") ? "\r\n" : "\r\n\r\n";
+                    File.AppendAllText(ini, sep2 + RescueEntry, new UTF8Encoding(false));
+                    log(T($"hekate_ipl.ini に Rescue の項目を足しました（id={RescueEntryId}、元のファイルは hekate_ipl.ini.bak-{stamp}-rsc）。",
+                          $"Added the Rescue entry to hekate_ipl.ini (id={RescueEntryId}, the old file is hekate_ipl.ini.bak-{stamp}-rsc)."));
+                }
+            }
+            else
+            {
+                log(T("switchroot\\switchwoa-rescue に bl31.bin と bl33.bin がないので、Rescue の項目は足しません。",
+                      "switchroot\\switchwoa-rescue has no bl31.bin and bl33.bin, so no Rescue entry is added."));
             }
         }
 
