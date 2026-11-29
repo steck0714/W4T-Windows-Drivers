@@ -10,6 +10,10 @@ on:
         description: "Include the EfiFs file-system drivers (NTFS/ext4/...)"
         type: boolean
         default: true
+      woa:
+        description: "WOA/xHCI build (needs xusb firmware on the ESP). Off = EHCI (EhciDxeTegra)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -30,11 +34,10 @@ jobs:
       - name: Build bl33.bin
         run: |
           chmod +x build.sh
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then
-            ./build.sh --no-fsdrv
-          else
-            ./build.sh
-          fi
+          OPTS=""
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then OPTS="$OPTS --no-fsdrv"; fi
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.woa == true }}" = "true" ]; then OPTS="$OPTS --woa"; fi
+          ./build.sh $OPTS
 
       - name: Summary
         run: |
