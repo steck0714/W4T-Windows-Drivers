@@ -2,7 +2,11 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--no-fsdrv]        (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--no-fsdrv] [--woa]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+#   default : EHCI stack (SWITCH_USB=1 -> PciEmulation + EhciDxeTegra, USB keyboard in UEFI), no xHCI, SWOA ACPI devices kept.
+#             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA must NOT be set here: it removes
+#             PciEmulation/EhciDxeTegra from the FDF and pulls in XhciDxe + UsbPowerAuditDxe instead.
+#   --woa   : hayato41200 WOA build (XhciDxe + UsbPowerAuditDxe, needs \tegra21x_xusb_firmware on the ESP).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
 WORK="$HERE/work"; OUT="$HERE/out"
@@ -10,7 +14,14 @@ EDK2_TAG=edk2-stable202611
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-FSDRV=1; [ "${1:-}" = "--no-fsdrv" ] && FSDRV=0
+FSDRV=1; WOA=0
+for a in "$@"; do
+  case "$a" in
+    --no-fsdrv) FSDRV=0 ;;
+    --woa)      WOA=1 ;;
+    *) echo "unknown option: $a" >&2; exit 1 ;;
+  esac
+done
 
 for t in git python3 aarch64-linux-gnu-gcc iasl make; do command -v $t >/dev/null || { echo "missing tool: $t" >&2; exit 1; }; done
 
@@ -53,8 +64,12 @@ python3 -I "$HERE/tools/check_refs.py" "$WORK"
 
 echo "== build =="
 export WORKSPACE=$WORK PACKAGES_PATH=$WORK/edk2:$WORK GCC_AARCH64_PREFIX=aarch64-linux-gnu-
-ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_WOA=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2
-      -D SWITCH_ACPI_SD_NVTSDHC=1 -D SWITCH_ACPI_XHCI=1 -D SWITCH_ACPI_EHCI=1)
+ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_ACPI_SD_NVTSDHC=1)
+if [ $WOA = 1 ]; then
+  ARGS+=(-D SWITCH_WOA=1 -D SWITCH_ACPI_XHCI=1)                      # xHCI stack (XUSB firmware from the ESP)
+else
+  ARGS+=(-D SWITCH_USB=1 -D SWITCH_ACPI_SWOA=1 -D SWITCH_ACPI_EHCI=1) # EHCI stack: EhciDxeTegra, no xHCI
+fi
 [ $FSDRV = 1 ] && ARGS+=(-D SWITCH_FSDRV=1)
 cd edk2; set +u; . edksetup.sh >/dev/null; set -u
 make -C BaseTools -j"$(nproc)" >/dev/null
