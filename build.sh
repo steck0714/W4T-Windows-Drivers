@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
+#   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
+#   - any failed download / failed patch / no-op migration rule stops the build.
+# usage: ./build.sh [--no-fsdrv]        (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+set -euo pipefail
+HERE=$(cd "$(dirname "$0")" && pwd)
+WORK="$HERE/work"; OUT="$HERE/out"
+EDK2_TAG=edk2-stable202611
+EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
+GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
+GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
+FSDRV=1; [ "${1:-}" = "--no-fsdrv" ] && FSDRV=0
+
+for t in git python3 aarch64-linux-gnu-gcc iasl make; do command -v $t >/dev/null || { echo "missing tool: $t" >&2; exit 1; }; done
+
+rm -rf "$WORK" "$OUT"; mkdir -p "$WORK" "$OUT"; cd "$WORK"
+python3 -m venv venv >/dev/null && . venv/bin/activate     # tools use only the stdlib; venv keeps the host clean
+
+echo "== fetch (always fresh) =="
+git clone -q --depth 1 https://github.com/steck0714/winx NintendoSwitchPkg
+git clone -q --depth 1 https://github.com/ruje0504-2/winx ref_ruje
+git clone -q --depth 1 https://github.com/hayato41200/Windows-for-Switch ref_hayato
+git clone -q --depth 1 https://github.com/hayato41200/Windows-for-Switch-Drivers ref_hayato_drivers
+git clone -q --depth 1 --branch "$EDK2_TAG" https://github.com/tianocore/edk2 edk2
+git -C edk2 submodule update --init --depth 1 -q
+{ for d in NintendoSwitchPkg ref_ruje ref_hayato ref_hayato_drivers edk2; do echo "$d $(git -C $d rev-parse HEAD)"; done; } | tee "$OUT/sources.txt"
+rm -rf NintendoSwitchPkg/.git
+
+pin() { # dir url sha  -> fetch exactly that commit, verify
+  mkdir -p "$1"; git -C "$1" init -q; git -C "$1" fetch -q --depth 1 "$2" "$3"; git -C "$1" checkout -q FETCH_HEAD
+  [ "$(git -C "$1" rev-parse HEAD)" = "$3" ] || { echo "pin mismatch for $1" >&2; exit 1; }
+}
+if [ $FSDRV = 1 ]; then
+  git clone -q --depth 1 --branch $EFIFS_TAG https://github.com/pbatard/efifs.git edk2/EfiFsPkg
+  [ "$(git -C edk2/EfiFsPkg rev-parse HEAD)" = "$EFIFS_COMMIT" ] || { echo "EfiFs commit mismatch" >&2; exit 1; }
+  rm -rf edk2/EfiFsPkg/grub edk2/EfiFsPkg/gnu-efi
+  pin edk2/EfiFsPkg/grub    https://github.com/rhboot/grub2.git "$GRUB_SHA"
+  pin edk2/EfiFsPkg/gnu-efi https://github.com/ncroxon/gnu-efi.git "$GNUEFI_SHA"
+  ( cd edk2/EfiFsPkg/grub && git apply --check ../0001-GRUB-fixes.patch && git apply ../0001-GRUB-fixes.patch \
+    && mkdir -p include/grub && ln -s arm64 include/grub/cpu )
+fi
+
+echo "== patches (conflict = failure) =="
+for p in "$HERE"/patches/*.patch; do
+  ( cd NintendoSwitchPkg && git init -q . 2>/dev/null; git apply --check "$p" && git apply "$p" && echo "applied $(basename "$p")" )
+done
+rm -rf NintendoSwitchPkg/.git
+
+echo "== migrate DSC/FDF to $EDK2_TAG =="
+python3 -I "$HERE/tools/migrate_edk2_202611.py" NintendoSwitchPkg edk2
+python3 -I "$HERE/tools/check_refs.py" "$WORK"
+
+echo "== build =="
+export WORKSPACE=$WORK PACKAGES_PATH=$WORK/edk2:$WORK GCC_AARCH64_PREFIX=aarch64-linux-gnu-
+ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_WOA=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2
+      -D SWITCH_ACPI_SD_NVTSDHC=1 -D SWITCH_ACPI_XHCI=1 -D SWITCH_ACPI_EHCI=1)
+[ $FSDRV = 1 ] && ARGS+=(-D SWITCH_FSDRV=1)
+cd edk2; set +u; . edksetup.sh >/dev/null; set -u
+make -C BaseTools -j"$(nproc)" >/dev/null
+build -a AARCH64 -p NintendoSwitchPkg/NintendoSwitch.dsc -t GCC -b RELEASE "${ARGS[@]}" -n "$(nproc)" | tee "$OUT/build.log" | tail -3
+FV=$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/FV
+cd "$WORK"
+
+echo "== bl33.bin =="
+python3 -I NintendoSwitchPkg/Tools/make-bl33.py --fd "$FV/TEGRA210_EFI.fd" --map "$FV/FVMAIN_COMPACT.Fv.map" -o "$OUT/bl33.bin"
+python3 -I NintendoSwitchPkg/Tools/make-bl33.py --verify "$OUT/bl33.bin" --map "$FV/FVMAIN_COMPACT.Fv.map"
+python3 -I - "$OUT/bl33.bin" <<'PY'
+import sys
+d=open(sys.argv[1],'rb').read()
+if bytes.fromhex('3e6a0f5a4c2d1b4c9e517b3f168a0c42') in d: sys.exit('XUSB firmware GUID found in image (must not be embedded)')
+print('xusb firmware absent: ok')
+PY
+( cd "$OUT" && sha256sum bl33.bin | tee bl33.bin.sha256 )
+echo "done: $OUT/bl33.bin"

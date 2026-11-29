@@ -1,0 +1,380 @@
+diff --git a/Drivers/MouseCursorDxe/MouseCursorDxe.c b/Drivers/MouseCursorDxe/MouseCursorDxe.c
+index 6f9304a..460204a 100644
+--- a/Drivers/MouseCursorDxe/MouseCursorDxe.c
++++ b/Drivers/MouseCursorDxe/MouseCursorDxe.c
+@@ -70,6 +70,7 @@ STATIC EFI_EVENT                     mTimer;
+ STATIC INT32                         mX, mY;
+ STATIC INT32                         mDrawX, mDrawY;
+ STATIC BOOLEAN                       mActive;     // saw at least one event
++STATIC BOOLEAN                       mHiddenByTouch;
+ STATIC BOOLEAN                       mDrawn;
+ STATIC UINT32                        mDrawnW, mDrawnH;
+ STATIC PIX                           mSaved[CUR_W * CUR_H];   // screen content before the cursor was drawn
+@@ -114,7 +115,7 @@ IsTouchPointerHandle (
+     return FALSE;
+   }
+ 
+-  for (Node = DevicePath; Node->Type != END_DEVICE_PATH_TYPE; Node = NextDevicePathNode (Node)) {
++  for (Node = DevicePath; !IsDevicePathEnd (Node); Node = NextDevicePathNode (Node)) {
+     if ((Node->Type == HARDWARE_DEVICE_PATH) && (Node->SubType == HW_VENDOR_DP)) {
+       Vendor = (VENDOR_DEVICE_PATH *)Node;
+       if (CompareGuid (&Vendor->Guid, &mTouchDeviceGuid)) {
+@@ -151,6 +152,30 @@ GetMouseCursorState (
+   return EFI_SUCCESS;
+ }
+ 
++STATIC VOID CursorErase (VOID);
++
++STATIC
++VOID
++EFIAPI
++HideForTouch (
++  IN WINX_MOUSE_CURSOR_PROTOCOL  *This
++  )
++{
++  EFI_TPL  Old;
++
++  Old = gBS->RaiseTPL (TPL_NOTIFY);
++  mHiddenByTouch = TRUE;
++  mActive        = FALSE;
++  mLeft          = FALSE;
++  mRight         = FALSE;
++  mFracX         = 0;
++  mFracY         = 0;
++  if (mGop != NULL && mDrawn) {
++    CursorErase ();
++  }
++  gBS->RestoreTPL (Old);
++}
++
+ STATIC
+ MOUSE_REC *
+ RecFind (
+@@ -541,6 +566,7 @@ MouseCursorEntry (
+   EFI_STATUS  Status;
+ 
+   mCursorProtocol.GetState = GetMouseCursorState;
++  mCursorProtocol.HideForTouch = HideForTouch;
+   Status = gBS->CreateEvent (0, TPL_APPLICATION, NULL, NULL, &mCursorChangeEvent);
+   if (EFI_ERROR (Status)) {
+     return Status;
+diff --git a/Drivers/MouseCursorDxe/MouseCursorDxe.inf b/Drivers/MouseCursorDxe/MouseCursorDxe.inf
+index 33e83e8..b83e339 100644
+--- a/Drivers/MouseCursorDxe/MouseCursorDxe.inf
++++ b/Drivers/MouseCursorDxe/MouseCursorDxe.inf
+@@ -22,6 +22,7 @@
+   BaseLib
+   BaseMemoryLib
+   DebugLib
++  DevicePathLib
+   MemoryAllocationLib
+   UefiBootServicesTableLib
+   UefiDriverEntryPoint
+diff --git a/Drivers/MouseCursorDxe/SwitchMouseCursor.h b/Drivers/MouseCursorDxe/SwitchMouseCursor.h
+index 21185d4..6f2507d 100644
+--- a/Drivers/MouseCursorDxe/SwitchMouseCursor.h
++++ b/Drivers/MouseCursorDxe/SwitchMouseCursor.h
+@@ -23,9 +23,18 @@ EFI_STATUS
+   OUT WINX_MOUSE_CURSOR_STATE     *State
+   );
+ 
++// Called by the touch driver on every finger-down: erases the arrow and keeps it hidden until a real
++// mouse moves or clicks again. Touch is operated directly, so no pointer is ever drawn for it.
++typedef
++VOID
++(EFIAPI *WINX_MOUSE_CURSOR_HIDE_FOR_TOUCH)(
++  IN  WINX_MOUSE_CURSOR_PROTOCOL  *This
++  );
++
+ struct _WINX_MOUSE_CURSOR_PROTOCOL {
+-  WINX_MOUSE_CURSOR_GET_STATE  GetState;
+-  EFI_EVENT                   WaitForChange;
++  WINX_MOUSE_CURSOR_GET_STATE        GetState;
++  EFI_EVENT                          WaitForChange;
++  WINX_MOUSE_CURSOR_HIDE_FOR_TOUCH   HideForTouch;
+ };
+ 
+ #endif
+diff --git a/Drivers/SidebandButtonDxe/SidebandButtons.c b/Drivers/SidebandButtonDxe/SidebandButtons.c
+index c000800..e9d97c8 100644
+--- a/Drivers/SidebandButtonDxe/SidebandButtons.c
++++ b/Drivers/SidebandButtonDxe/SidebandButtons.c
+@@ -1,7 +1,7 @@
+ // SPDX-License-Identifier: BSD-2-Clause-Patent
+ #include <Uefi.h>
+-#include <Device/T210.h>
+ #include <Foundation/Types.h>
++#include <Device/T210.h>
+ #include <Library/GpioLib.h>
+ #include <Library/IoLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
+diff --git a/Drivers/TouchPanelDxe/TouchPanel.c b/Drivers/TouchPanelDxe/TouchPanel.c
+index 9e59022..cd550f1 100644
+--- a/Drivers/TouchPanelDxe/TouchPanel.c
++++ b/Drivers/TouchPanelDxe/TouchPanel.c
+@@ -13,6 +13,9 @@
+ #include <Library/BaseMemoryLib.h>
+ #include <Library/IoLib.h>
+ #include <Protocol/AbsolutePointer.h>
++#include "../MouseCursorDxe/SwitchMouseCursor.h"
++
++STATIC WINX_MOUSE_CURSOR_PROTOCOL  *mCursor;
+ #include <Protocol/DevicePath.h>
+ #include <Protocol/SimplePointer.h>
+ 
+@@ -306,6 +309,15 @@ TouchPoll (IN EFI_EVENT Event, IN VOID *Context)
+ 
+   if (mTouchActive != Ev.Touch) {
+     mTouchActive = Ev.Touch;
++    if (Ev.Touch) {
++      // Finger down: operate the UI by touch, never with a drawn mouse arrow.
++      if (mCursor == NULL) {
++        gBS->LocateProtocol (&gWinXMouseCursorProtocolGuid, NULL, (VOID **)&mCursor);
++      }
++      if (mCursor != NULL && mCursor->HideForTouch != NULL) {
++        mCursor->HideForTouch (mCursor);
++      }
++    }
+     gBS->SetTimer (
+       mPollTimer,
+       TimerPeriodic,
+diff --git a/Drivers/TouchPanelDxe/TouchPanelDxe.inf b/Drivers/TouchPanelDxe/TouchPanelDxe.inf
+index 027018e..4222b1e 100644
+--- a/Drivers/TouchPanelDxe/TouchPanelDxe.inf
++++ b/Drivers/TouchPanelDxe/TouchPanelDxe.inf
+@@ -41,6 +41,7 @@
+   gEfiDevicePathProtocolGuid
+   gEfiSimplePointerProtocolGuid
+   gPmicProtocolGuid
++  gWinXMouseCursorProtocolGuid
+ 
+ [Depex]
+   gPmicProtocolGuid
+diff --git a/Library/PlatformBootManagerLib/SwitchBootEntries.c b/Library/PlatformBootManagerLib/SwitchBootEntries.c
+index 00fc2d3..72fb01b 100644
+--- a/Library/PlatformBootManagerLib/SwitchBootEntries.c
++++ b/Library/PlatformBootManagerLib/SwitchBootEntries.c
+@@ -376,6 +376,147 @@ Done:
+   Root->Close (Root);
+ }
+ 
++// ---------------------------------------------------------------------------------------------
++// Automatic OS detection. entries.ini is optional: every readable volume is probed for well-known
++// loaders, so an installed Windows / Linux shows up without hand-written manifests. A loader counts
++// only if it opens as a non-empty regular file (this rejects stale directory entries and 0-byte files).
++// ---------------------------------------------------------------------------------------------
++typedef struct {
++  CONST CHAR16        *Name;
++  WINX_BOOT_CATEGORY  Category;
++  CONST CHAR16        *Path;
++} WINX_AUTO_LOADER;
++
++STATIC CONST WINX_AUTO_LOADER  mAutoLoaders[] = {
++  { L"Windows Boot Manager", WinxBootCategoryWindows, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
++  { L"Windows (removable)",  WinxBootCategoryWindows, L"\\EFI\\BOOT\\bootaa64.efi"             },
++  { L"Ubuntu",               WinxBootCategoryLinux,   L"\\EFI\\ubuntu\\grubaa64.efi"           },
++  { L"Fedora",               WinxBootCategoryLinux,   L"\\EFI\\fedora\\shimaa64.efi"           },
++  { L"GRUB",                 WinxBootCategoryLinux,   L"\\EFI\\grub\\grubaa64.efi"             },
++  { L"Linux (L4T)",          WinxBootCategoryLinux,   L"\\EFI\\boot\\grubaa64.efi"             },
++  { L"Android",              WinxBootCategoryAndroid, L"\\EFI\\android\\bootaa64.efi"          },
++};
++
++STATIC
++BOOLEAN
++LoaderIsRegularFile (
++  IN EFI_FILE_PROTOCOL  *Root,
++  IN CONST CHAR16       *Path
++  )
++{
++  EFI_FILE_PROTOCOL  *File;
++  EFI_FILE_INFO      *Info;
++  UINTN              InfoSize;
++  BOOLEAN            Ok;
++  EFI_STATUS         Status;
++
++  File = NULL;
++  Status = Root->Open (Root, &File, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0);
++  if (EFI_ERROR (Status) || (File == NULL)) {
++    return FALSE;
++  }
++
++  Ok = FALSE;
++  Info = NULL;
++  InfoSize = 0;
++  Status = File->GetInfo (File, &gEfiFileInfoGuid, &InfoSize, NULL);
++  if ((Status == EFI_BUFFER_TOO_SMALL) && (InfoSize != 0)) {
++    Info = AllocatePool (InfoSize);
++    if ((Info != NULL) && !EFI_ERROR (File->GetInfo (File, &gEfiFileInfoGuid, &InfoSize, Info))) {
++      Ok = (BOOLEAN)(((Info->Attribute & EFI_FILE_DIRECTORY) == 0) && (Info->FileSize != 0));
++    }
++  }
++
++  if (Info != NULL) {
++    FreePool (Info);
++  }
++
++  File->Close (File);
++  return Ok;
++}
++
++STATIC
++BOOLEAN
++HasEntryForPath (
++  IN WINX_CUSTOM_BOOT_ENTRY      *Entries,
++  IN UINTN                       Count,
++  IN EFI_DEVICE_PATH_PROTOCOL    *Path
++  )
++{
++  UINTN  Index;
++  UINTN  Size;
++
++  Size = GetDevicePathSize (Path);
++  for (Index = 0; Index < Count; ++Index) {
++    if ((Entries[Index].Option.FilePath != NULL) &&
++        (GetDevicePathSize (Entries[Index].Option.FilePath) == Size) &&
++        (CompareMem (Entries[Index].Option.FilePath, Path, Size) == 0))
++    {
++      return TRUE;
++    }
++  }
++
++  return FALSE;
++}
++
++STATIC
++VOID
++AutoDetectOnVolume (
++  IN EFI_HANDLE                       Volume,
++  IN EFI_SIMPLE_FILE_SYSTEM_PROTOCOL  *FileSystem,
++  IN OUT WINX_CUSTOM_BOOT_ENTRY       *Entries,
++  IN OUT UINTN                        *EntryCount
++  )
++{
++  EFI_FILE_PROTOCOL         *Root;
++  EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
++  EFI_STATUS                Status;
++  UINTN                     Index;
++
++  Root = NULL;
++  Status = FileSystem->OpenVolume (FileSystem, &Root);
++  if (EFI_ERROR (Status) || (Root == NULL)) {
++    return;
++  }
++
++  for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
++    if (!LoaderIsRegularFile (Root, mAutoLoaders[Index].Path)) {
++      continue;
++    }
++
++    DevicePath = FileDevicePath (Volume, mAutoLoaders[Index].Path);
++    if (DevicePath == NULL) {
++      continue;
++    }
++
++    if (HasEntryForPath (Entries, *EntryCount, DevicePath)) {
++      FreePool (DevicePath);
++      continue;
++    }
++
++    Status = EfiBootManagerInitializeLoadOption (
++               &Entries[*EntryCount].Option,
++               LoadOptionNumberUnassigned,
++               LoadOptionTypeBoot,
++               LOAD_OPTION_ACTIVE,
++               (CHAR16 *)mAutoLoaders[Index].Name,
++               DevicePath,
++               NULL,
++               0
++               );
++    FreePool (DevicePath);
++    if (EFI_ERROR (Status)) {
++      EfiBootManagerFreeLoadOption (&Entries[*EntryCount].Option);
++      continue;
++    }
++
++    Entries[*EntryCount].Category = mAutoLoaders[Index].Category;
++    ++*EntryCount;
++  }
++
++  Root->Close (Root);
++}
++
+ EFI_STATUS
+ WinxBootEntriesLoad (
+   OUT WINX_CUSTOM_BOOT_ENTRY  **Entries,
+@@ -432,6 +573,16 @@ WinxBootEntriesLoad (
+     }
+   }
+ 
++  // Second pass: auto-detect after the manifest so manifest names win on duplicates.
++  for (Index = 0; (Index < HandleCount) && (LoadedCount < WINX_ENTRY_MAX_COUNT); ++Index) {
++    FileSystem = NULL;
++    if (!EFI_ERROR (gBS->HandleProtocol (Handles[Index], &gEfiSimpleFileSystemProtocolGuid,
++                                         (VOID **)&FileSystem)) && (FileSystem != NULL))
++    {
++      AutoDetectOnVolume (Handles[Index], FileSystem, LoadedEntries, &LoadedCount);
++    }
++  }
++
+   if (Handles != NULL) {
+     FreePool (Handles);
+   }
+diff --git a/Library/PlatformBootManagerLib/SwitchScreenshot.c b/Library/PlatformBootManagerLib/SwitchScreenshot.c
+index 9cbd1ee..05a9f73 100644
+--- a/Library/PlatformBootManagerLib/SwitchScreenshot.c
++++ b/Library/PlatformBootManagerLib/SwitchScreenshot.c
+@@ -223,6 +223,7 @@ EFI_STATUS
+ CaptureOnVolume (
+   IN  EFI_HANDLE                       Handle,
+   IN  EFI_GRAPHICS_OUTPUT_PROTOCOL    *Gop,
++  IN  BOOLEAN                         AllowFixedMedia,
+   OUT CHAR16                          *SavedPath,
+   IN  UINTN                           SavedPathChars
+   )
+@@ -256,7 +257,9 @@ CaptureOnVolume (
+ 
+   Status = gBS->HandleProtocol (Handle, &gEfiBlockIoProtocolGuid, (VOID **)&BlockIo);
+   if (EFI_ERROR (Status) || BlockIo == NULL || BlockIo->Media == NULL ||
+-      !BlockIo->Media->MediaPresent || !BlockIo->Media->RemovableMedia)
++      !BlockIo->Media->MediaPresent ||
++      (!AllowFixedMedia && !BlockIo->Media->RemovableMedia) ||
++      (AllowFixedMedia && BlockIo->Media->ReadOnly))
+   {
+     return EFI_UNSUPPORTED;
+   }
+@@ -426,6 +429,7 @@ WinxCaptureBootMenuScreenshot (
+   EFI_HANDLE                      *Handles;
+   UINTN                           HandleCount;
+   UINTN                           Index;
++  UINTN                           Pass;
+ 
+   if ((SavedPath == NULL) || (SavedPathChars == 0)) {
+     return EFI_INVALID_PARAMETER;
+@@ -448,15 +452,19 @@ WinxCaptureBootMenuScreenshot (
+     return Status;
+   }
+ 
++  // Pass 0: removable media (the SD card normally reports itself this way).
++  // Pass 1: any writable FAT volume, for SD drivers that report RemovableMedia = FALSE.
+   LastStatus = EFI_NOT_FOUND;
+-  for (Index = 0; Index < HandleCount; ++Index) {
+-    Status = CaptureOnVolume (Handles[Index], Gop, SavedPath, SavedPathChars);
+-    if (!EFI_ERROR (Status)) {
+-      LastStatus = EFI_SUCCESS;
+-      break;
+-    }
+-    if (Status != EFI_UNSUPPORTED && Status != EFI_WRITE_PROTECTED && Status != EFI_ACCESS_DENIED) {
+-      LastStatus = Status;
++  for (Pass = 0; Pass < 2; ++Pass) {
++    for (Index = 0; Index < HandleCount; ++Index) {
++      Status = CaptureOnVolume (Handles[Index], Gop, (BOOLEAN)(Pass == 1), SavedPath, SavedPathChars);
++      if (!EFI_ERROR (Status)) {
++        FreePool (Handles);
++        return EFI_SUCCESS;
++      }
++      if (Status != EFI_UNSUPPORTED && Status != EFI_WRITE_PROTECTED && Status != EFI_ACCESS_DENIED) {
++        LastStatus = Status;
++      }
+     }
+   }
+ 
