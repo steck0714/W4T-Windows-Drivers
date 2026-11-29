@@ -157,6 +157,7 @@ jobs:
       - name: Get the Windows ARM64 ISO
         id: src
         shell: pwsh
+        timeout-minutes: 100
         env:
           UUP_ID: ${{ needs.plan.outputs.uup_id }}
           ISO_URL: ${{ needs.plan.outputs.iso_url }}
@@ -166,7 +167,8 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
-          $work = Join-Path $env:RUNNER_TEMP 'src'
+          $work = Join-Path $env:SystemDrive 'uupsrc'   # C:, not RUNNER_TEMP (D:, only ~14 GB free)
+          Get-PSDrive -PSProvider FileSystem | ForEach-Object { '{0}: free {1} GB' -f $_.Name, [math]::Round($_.Free/1GB,1) } | Write-Host
           New-Item -ItemType Directory -Force $work | Out-Null
           if ($env:ISO_URL) {
               Write-Host "download $env:ISO_URL"
@@ -218,7 +220,8 @@ jobs:
           SKIPBOOT: ${{ needs.plan.outputs.skip_boot_wim }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $out = Join-Path $env:RUNNER_TEMP 'out'
+          $out = Join-Path $env:SystemDrive 'winxout'
+          Get-PSDrive -PSProvider FileSystem | ForEach-Object { '{0}: free {1} GB' -f $_.Name, [math]::Round($_.Free/1GB,1) } | Write-Host
           New-Item -ItemType Directory -Force $out | Out-Null
           $name = "Winx-${{ matrix.model }}-${{ matrix.win }}-${{ matrix.build }}"
           $a = @{
@@ -227,7 +230,7 @@ jobs:
               Index     = 1                      # the UUP ISO holds the one edition chosen above
               Drivers   = @("build/${{ matrix.model }}/drivers")
               Cer       = "build/${{ matrix.model }}/SwitchWOA-Test.cer"
-              WorkDir   = Join-Path $env:RUNNER_TEMP 'winxiso'
+              WorkDir   = Join-Path $env:SystemDrive 'winxiso'
           }
           if ($env:FORCE -eq 'true')    { $a.ForceUnsigned = $true }
           if ($env:SKIPBOOT -eq 'true') { $a.SkipBootWim = $true }
@@ -236,12 +239,12 @@ jobs:
           $gb = [math]::Round((Get-Item "$out\$name.iso").Length / 1GB, 1)
           "### $name`n`nISO $gb GB. Model ${{ matrix.model }}, Windows ${{ matrix.win }} (${{ matrix.build }}), edition ${{ needs.plan.outputs.edition }}." |
               Out-File $env:GITHUB_STEP_SUMMARY -Append
-          Copy-Item (Join-Path $env:RUNNER_TEMP 'winxiso\iso\sources\install.wim') "$out\$name-install.wim"
+          Copy-Item (Join-Path $env:SystemDrive 'winxiso\iso\sources\install.wim') "$out\$name-install.wim"
 
       - uses: actions/upload-artifact@v4
         with:
           name: winx-iso-${{ matrix.model }}-${{ matrix.win }}
-          path: ${{ runner.temp }}/out/*
+          path: C:/winxout/*
           retention-days: ${{ needs.plan.outputs.keep_days }}
           compression-level: 0
           if-no-files-found: error
