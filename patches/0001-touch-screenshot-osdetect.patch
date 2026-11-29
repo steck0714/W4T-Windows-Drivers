@@ -1,8 +1,8 @@
 diff --git a/Drivers/MouseCursorDxe/MouseCursorDxe.c b/Drivers/MouseCursorDxe/MouseCursorDxe.c
-index 6f9304a..460204a 100644
+index 6b6e021..b4b8051 100644
 --- a/Drivers/MouseCursorDxe/MouseCursorDxe.c
 +++ b/Drivers/MouseCursorDxe/MouseCursorDxe.c
-@@ -70,6 +70,7 @@ STATIC EFI_EVENT                     mTimer;
+@@ -71,6 +71,7 @@ STATIC EFI_EVENT                     mTimer;
  STATIC INT32                         mX, mY;
  STATIC INT32                         mDrawX, mDrawY;
  STATIC BOOLEAN                       mActive;     // saw at least one event
@@ -10,7 +10,7 @@ index 6f9304a..460204a 100644
  STATIC BOOLEAN                       mDrawn;
  STATIC UINT32                        mDrawnW, mDrawnH;
  STATIC PIX                           mSaved[CUR_W * CUR_H];   // screen content before the cursor was drawn
-@@ -114,7 +115,7 @@ IsTouchPointerHandle (
+@@ -115,7 +116,7 @@ IsTouchPointerHandle (
      return FALSE;
    }
  
@@ -19,7 +19,7 @@ index 6f9304a..460204a 100644
      if ((Node->Type == HARDWARE_DEVICE_PATH) && (Node->SubType == HW_VENDOR_DP)) {
        Vendor = (VENDOR_DEVICE_PATH *)Node;
        if (CompareGuid (&Vendor->Guid, &mTouchDeviceGuid)) {
-@@ -151,6 +152,30 @@ GetMouseCursorState (
+@@ -152,6 +153,30 @@ GetMouseCursorState (
    return EFI_SUCCESS;
  }
  
@@ -50,7 +50,7 @@ index 6f9304a..460204a 100644
  STATIC
  MOUSE_REC *
  RecFind (
-@@ -541,6 +566,7 @@ MouseCursorEntry (
+@@ -542,6 +567,7 @@ MouseCursorEntry (
    EFI_STATUS  Status;
  
    mCursorProtocol.GetState = GetMouseCursorState;
@@ -58,18 +58,6 @@ index 6f9304a..460204a 100644
    Status = gBS->CreateEvent (0, TPL_APPLICATION, NULL, NULL, &mCursorChangeEvent);
    if (EFI_ERROR (Status)) {
      return Status;
-diff --git a/Drivers/MouseCursorDxe/MouseCursorDxe.inf b/Drivers/MouseCursorDxe/MouseCursorDxe.inf
-index 33e83e8..b83e339 100644
---- a/Drivers/MouseCursorDxe/MouseCursorDxe.inf
-+++ b/Drivers/MouseCursorDxe/MouseCursorDxe.inf
-@@ -22,6 +22,7 @@
-   BaseLib
-   BaseMemoryLib
-   DebugLib
-+  DevicePathLib
-   MemoryAllocationLib
-   UefiBootServicesTableLib
-   UefiDriverEntryPoint
 diff --git a/Drivers/MouseCursorDxe/SwitchMouseCursor.h b/Drivers/MouseCursorDxe/SwitchMouseCursor.h
 index 21185d4..6f2507d 100644
 --- a/Drivers/MouseCursorDxe/SwitchMouseCursor.h
@@ -95,19 +83,6 @@ index 21185d4..6f2507d 100644
  };
  
  #endif
-diff --git a/Drivers/SidebandButtonDxe/SidebandButtons.c b/Drivers/SidebandButtonDxe/SidebandButtons.c
-index c000800..e9d97c8 100644
---- a/Drivers/SidebandButtonDxe/SidebandButtons.c
-+++ b/Drivers/SidebandButtonDxe/SidebandButtons.c
-@@ -1,7 +1,7 @@
- // SPDX-License-Identifier: BSD-2-Clause-Patent
- #include <Uefi.h>
--#include <Device/T210.h>
- #include <Foundation/Types.h>
-+#include <Device/T210.h>
- #include <Library/GpioLib.h>
- #include <Library/IoLib.h>
- #include <Library/UefiBootServicesTableLib.h>
 diff --git a/Drivers/TouchPanelDxe/TouchPanel.c b/Drivers/TouchPanelDxe/TouchPanel.c
 index 9e59022..cd550f1 100644
 --- a/Drivers/TouchPanelDxe/TouchPanel.c
@@ -151,10 +126,18 @@ index 027018e..4222b1e 100644
  [Depex]
    gPmicProtocolGuid
 diff --git a/Library/PlatformBootManagerLib/SwitchBootEntries.c b/Library/PlatformBootManagerLib/SwitchBootEntries.c
-index 00fc2d3..72fb01b 100644
+index 00fc2d3..c56a382 100644
 --- a/Library/PlatformBootManagerLib/SwitchBootEntries.c
 +++ b/Library/PlatformBootManagerLib/SwitchBootEntries.c
-@@ -376,6 +376,147 @@ Done:
+@@ -6,6 +6,7 @@
+ #include <Library/BaseMemoryLib.h>
+ #include <Library/DevicePathLib.h>
+ #include <Library/MemoryAllocationLib.h>
++#include <Library/PrintLib.h>
+ #include <Library/UefiBootServicesTableLib.h>
+ #include <Library/UefiBootManagerLib.h>
+ #include <Protocol/SimpleFileSystem.h>
+@@ -376,6 +377,182 @@ Done:
    Root->Close (Root);
  }
  
@@ -217,6 +200,25 @@ index 00fc2d3..72fb01b 100644
 +  return Ok;
 +}
 +
++// True when the path opens at all (the WinPE marker file is intentionally empty).
++STATIC
++BOOLEAN
++PathExists (
++  IN EFI_FILE_PROTOCOL  *Root,
++  IN CONST CHAR16       *Path
++  )
++{
++  EFI_FILE_PROTOCOL  *File;
++
++  File = NULL;
++  if (EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0)) || (File == NULL)) {
++    return FALSE;
++  }
++
++  File->Close (File);
++  return TRUE;
++}
++
 +STATIC
 +BOOLEAN
 +HasEntryForPath (
@@ -254,12 +256,22 @@ index 00fc2d3..72fb01b 100644
 +  EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
 +  EFI_STATUS                Status;
 +  UINTN                     Index;
++  BOOLEAN                   IsPe;
++  CHAR16                    PeName[64];
++  CONST CHAR16              *Name;
 +
 +  Root = NULL;
 +  Status = FileSystem->OpenVolume (FileSystem, &Root);
 +  if (EFI_ERROR (Status) || (Root == NULL)) {
 +    return;
 +  }
++
++  // WinPE install media (see winpe/installer/): a volume carrying the marker, the installer folder or a
++  // boot.wim is an installer, not an installed OS. It is listed as its own manual entry; nothing is ever
++  // booted or installed automatically.
++  IsPe = PathExists (Root, L"\\WINX_INSTALL_HERE.txt") ||
++         PathExists (Root, L"\\winx-install\\Winx-Install.cmd") ||
++         PathExists (Root, L"\\sources\\boot.wim");
 +
 +  for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
 +    if (!LoaderIsRegularFile (Root, mAutoLoaders[Index].Path)) {
@@ -276,12 +288,18 @@ index 00fc2d3..72fb01b 100644
 +      continue;
 +    }
 +
++    Name = mAutoLoaders[Index].Name;
++    if (IsPe && (mAutoLoaders[Index].Category == WinxBootCategoryWindows)) {
++      UnicodeSPrint (PeName, sizeof (PeName), L"WinPE installer (manual) - %s", mAutoLoaders[Index].Path);
++      Name = PeName;
++    }
++
 +    Status = EfiBootManagerInitializeLoadOption (
 +               &Entries[*EntryCount].Option,
 +               LoadOptionNumberUnassigned,
 +               LoadOptionTypeBoot,
 +               LOAD_OPTION_ACTIVE,
-+               (CHAR16 *)mAutoLoaders[Index].Name,
++               (CHAR16 *)Name,
 +               DevicePath,
 +               NULL,
 +               0
@@ -302,7 +320,7 @@ index 00fc2d3..72fb01b 100644
  EFI_STATUS
  WinxBootEntriesLoad (
    OUT WINX_CUSTOM_BOOT_ENTRY  **Entries,
-@@ -432,6 +573,16 @@ WinxBootEntriesLoad (
+@@ -432,6 +609,16 @@ WinxBootEntriesLoad (
      }
    }
  

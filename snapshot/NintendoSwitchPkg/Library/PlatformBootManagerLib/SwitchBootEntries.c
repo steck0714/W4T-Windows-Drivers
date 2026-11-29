@@ -6,6 +6,7 @@
 #include <Library/BaseMemoryLib.h>
 #include <Library/DevicePathLib.h>
 #include <Library/MemoryAllocationLib.h>
+#include <Library/PrintLib.h>
 #include <Library/UefiBootServicesTableLib.h>
 #include <Library/UefiBootManagerLib.h>
 #include <Protocol/SimpleFileSystem.h>
@@ -435,6 +436,25 @@ LoaderIsRegularFile (
   return Ok;
 }
 
+// True when the path opens at all (the WinPE marker file is intentionally empty).
+STATIC
+BOOLEAN
+PathExists (
+  IN EFI_FILE_PROTOCOL  *Root,
+  IN CONST CHAR16       *Path
+  )
+{
+  EFI_FILE_PROTOCOL  *File;
+
+  File = NULL;
+  if (EFI_ERROR (Root->Open (Root, &File, (CHAR16 *)Path, EFI_FILE_MODE_READ, 0)) || (File == NULL)) {
+    return FALSE;
+  }
+
+  File->Close (File);
+  return TRUE;
+}
+
 STATIC
 BOOLEAN
 HasEntryForPath (
@@ -472,12 +492,22 @@ AutoDetectOnVolume (
   EFI_DEVICE_PATH_PROTOCOL  *DevicePath;
   EFI_STATUS                Status;
   UINTN                     Index;
+  BOOLEAN                   IsPe;
+  CHAR16                    PeName[64];
+  CONST CHAR16              *Name;
 
   Root = NULL;
   Status = FileSystem->OpenVolume (FileSystem, &Root);
   if (EFI_ERROR (Status) || (Root == NULL)) {
     return;
   }
+
+  // WinPE install media (see winpe/installer/): a volume carrying the marker, the installer folder or a
+  // boot.wim is an installer, not an installed OS. It is listed as its own manual entry; nothing is ever
+  // booted or installed automatically.
+  IsPe = PathExists (Root, L"\\WINX_INSTALL_HERE.txt") ||
+         PathExists (Root, L"\\winx-install\\Winx-Install.cmd") ||
+         PathExists (Root, L"\\sources\\boot.wim");
 
   for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
     if (!LoaderIsRegularFile (Root, mAutoLoaders[Index].Path)) {
@@ -494,12 +524,18 @@ AutoDetectOnVolume (
       continue;
     }
 
+    Name = mAutoLoaders[Index].Name;
+    if (IsPe && (mAutoLoaders[Index].Category == WinxBootCategoryWindows)) {
+      UnicodeSPrint (PeName, sizeof (PeName), L"WinPE installer (manual) - %s", mAutoLoaders[Index].Path);
+      Name = PeName;
+    }
+
     Status = EfiBootManagerInitializeLoadOption (
                &Entries[*EntryCount].Option,
                LoadOptionNumberUnassigned,
                LoadOptionTypeBoot,
                LOAD_OPTION_ACTIVE,
-               (CHAR16 *)mAutoLoaders[Index].Name,
+               (CHAR16 *)Name,
                DevicePath,
                NULL,
                0

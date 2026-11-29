@@ -26,7 +26,9 @@ R = [
  (dsc, 'ArmExceptionLib removed -> CpuExceptionHandlerLib', r'ArmPkg/Library/ArmExceptionLib/ArmExceptionLib\.inf', 'UefiCpuPkg/Library/CpuExceptionHandlerLib/DxeCpuExceptionHandlerLib.inf', 1),
  (dsc, 'DefaultExceptionHandlerLib removed', r'^[ \t]*DefaultExceptionHandlerLib\|[^\n]*\n', '', 1),
  (dsc, 'BaseStackCheckLib removed (StackCheckLib is a class now)', r'^[ \t]*NULL\|MdePkg/Library/BaseStackCheckLib/BaseStackCheckLib\.inf[^\n]*\n', '', 1),
- (dsdt, 'Dsdt.asl already defines GPI0/BAT0/I2C3/TCH0/FAN0 inline (newer copy); the SwitchExtensions.asl include redefines them (iasl 6074)', r'^[ \t]*#include "\.\./\.\./OperatingSystems/Windows/Acpi/SwitchExtensions\.asl"[^\n]*\n', '', 1),
+ (fdf, 'FDF: ArmGicDxe directory renamed', r'ArmPkg/Drivers/ArmGic/ArmGicDxe\.inf', 'ArmPkg/Drivers/ArmGicDxe/ArmGicDxe.inf', 1),
+ (fdf, 'FDF: PrePi is vendored in NintendoSwitchPkg', r'ArmPlatformPkg/PrePi/PeiUniCore\.inf', 'NintendoSwitchPkg/PrePi/PeiUniCore.inf', 1),
+ (fdf, 'FDF: EmbeddedPkg ResetRuntimeDxe replaced', r'EmbeddedPkg/ResetRuntimeDxe/ResetRuntimeDxe\.inf', 'MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf', 1),
  (dsc, 'EfiResetSystemLib class renamed ResetSystemLib', r'^([ \t]*)EfiResetSystemLib\|', r'\1ResetSystemLib|', 1),
  (dsc, 'PrePi is vendored in NintendoSwitchPkg', r'ArmPlatformPkg/PrePi/PeiUniCore\.inf', 'NintendoSwitchPkg/PrePi/PeiUniCore.inf', 1),
  (dsc, 'EmbeddedPkg ResetRuntimeDxe replaced', r'EmbeddedPkg/ResetRuntimeDxe/ResetRuntimeDxe\.inf', 'MdeModulePkg/Universal/ResetSystemRuntimeDxe/ResetSystemRuntimeDxe.inf', 1),
@@ -66,9 +68,15 @@ if '!include MdePkg/MdeLibs.dsc.inc' not in text[dsc]:
     if n != 1: fail.append('cannot add MdeLibs.dsc.inc include')
     text[dsc] = new
 
+# Each Windows device must be defined exactly once across Dsdt.asl and the SwitchExtensions.asl it includes
+# (a duplicate is iasl error 6074). Upstream moved them between the two files before; count instead of assuming.
+ext = pkg / 'OperatingSystems' / 'Windows' / 'Acpi' / 'SwitchExtensions.asl'
+dsdt_text = text[dsdt]
+total = dsdt_text + (ext.read_text() if 'SwitchExtensions.asl' in dsdt_text else '')
 for dev in ('GPI0', 'BAT0', 'I2C3', 'TCH0', 'FAN0'):
-    n = len(re.findall(rf'Device \({dev}\)', text[dsdt]))
-    if n != 1: fail.append(f'Dsdt.asl defines {dev} {n} times (expected 1)')
+    n = len(re.findall(rf'Device \({dev}\)', total))
+    print(f'[{n}] Device ({dev}) definitions')
+    if n != 1: fail.append(f'{dev} is defined {n} times in the DSDT (expected 1)')
 
 if fail:
     print('MIGRATION FAILED:\n  ' + '\n  '.join(fail)); sys.exit(1)

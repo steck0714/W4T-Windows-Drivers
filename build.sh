@@ -72,4 +72,6 @@ if bytes.fromhex('3e6a0f5a4c2d1b4c9e517b3f168a0c42') in d: sys.exit('XUSB firmwa
 print('xusb firmware absent: ok')
 PY
 ( cd "$OUT" && sha256sum bl33.bin | tee bl33.bin.sha256 )
-echo "done: $OUT/bl33.bin"
+# manual WinPE installer kit (unchanged upstream-style files; nothing installs automatically)
+cp -r "$HERE/extras" "$OUT/winpe-installer"
+echo "done: $OUT/bl33.bin  (+ $OUT/winpe-installer)"

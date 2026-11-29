@@ -30,6 +30,15 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。
 
 ## snapshot/
-`snapshot/NintendoSwitchPkg` は実際のビルドが読んだ winx のファイルだけ（389/1185）。パッチと202611移行を適用済み。
+`snapshot/NintendoSwitchPkg` は実際のビルドが読んだ winx のファイルだけ（tools/make_snapshot.py で抽出）。パッチと202611移行を適用済み。
 FDF は EfiFs v1.13 の事前ビルド済みバイナリ(`efi_drivers/efifs-1.13-aa64`, SHA256照合可)をイメージに入れる。
 ビルドはビット単位では再現しない（同じ入力でも数バイト違う）。
+
+## 手動インストール（WinPE）— 自動インストールはしない
+OSの自動インストールは入れていません。失敗したときに手で直せるよう、WinPE から 1 手順ずつ実行する方式のままです。
+- `extras/`（ビルドで `out/winpe-installer/` にもコピー）: 添付の WinPE 手動インストーラー一式
+  （`winpe/installer/Winx-Install.cmd` ほか、`docs/winpe-installer-ja.md`）。中身は未変更。
+- ファーム側: 起動メニューのOS検出は、目印 `\WINX_INSTALL_HERE.txt`・`\winx-install\Winx-Install.cmd`・`\sources\boot.wim`
+  のどれかがあるボリュームの Windows 系ローダーを「WinPE installer (manual) - <パス>」という別項目で出します。
+  選んで起動するのは常に手動です。インストール済みの Windows と混ざりません。
+- WinPE インストーラー自体は、Windows / WinPE / 実機で未実行（同梱の文書のとおり）。
