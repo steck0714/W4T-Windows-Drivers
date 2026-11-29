@@ -2,7 +2,7 @@
   "model": "HAC-001",
   "windows": "23H2",
   "edition": "professional",
-  "language": "en-us",
+  "language": "ja-jp",
   "driver_ref": "test",
   "force_unsigned": true,
   "skip_boot_wim": false,
