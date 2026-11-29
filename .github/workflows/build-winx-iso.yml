@@ -129,7 +129,6 @@ jobs:
               out.write(f'{k}={v[k]}\n')
           print(json.dumps(inc, indent=1))
           PY
-
   iso:
     needs: plan
     runs-on: windows-2022
@@ -151,3 +150,117 @@ jobs:
           if (-not (Test-Path $dir)) { throw "$dir is not on '${{ needs.plan.outputs.driver_ref }}'. Run build-all-drivers for ${{ matrix.model }} first." }
           $inf = @(Get-ChildItem $dir -Recurse -Filter *.inf)
           if ($inf.Count -eq 0) { throw "$dir has no .inf file." }
+          if (-not (Test-Path $cer)) { throw "$cer not found (the public certificate of that build)." }
+          "$($inf.Count) .inf file(s) in $dir" | Write-Host
+
+      - name: Get the Windows ARM64 ISO
+        id: src
+        shell: pwsh
+        timeout-minutes: 100
+        env:
+          UUP_ID: ${{ needs.plan.outputs.uup_id }}
+          ISO_URL: ${{ needs.plan.outputs.iso_url }}
+          EDITION: ${{ needs.plan.outputs.edition }}
+          LANGUAGE: ${{ needs.plan.outputs.language }}
+          BUILD: ${{ matrix.build }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = Join-Path $env:SystemDrive 'uupsrc'   # C:, not RUNNER_TEMP (D:, only ~14 GB free)
+          Get-PSDrive -PSProvider FileSystem | ForEach-Object { '{0}: free {1} GB' -f $_.Name, [math]::Round($_.Free/1GB,1) } | Write-Host
+          New-Item -ItemType Directory -Force $work | Out-Null
+          if ($env:ISO_URL) {
+              Write-Host "download $env:ISO_URL"
+              Invoke-WebRequest -Uri $env:ISO_URL -OutFile "$work\source.iso"
+              "iso=$work\source.iso" | Out-File $env:GITHUB_OUTPUT -Append
+              return
+          }
+          $id = $env:UUP_ID
+          if (-not $id) {
+              # newest retail ARM64 build of this Windows build number on UUP dump.
+              # Search by the build number only: titles read "... (22631.4460) arm64", so "22631 arm64" matches nothing.
+              # The API answers HTTP 400/429/500 on errors (e.g. SEARCH_NO_RESULTS), which makes Invoke-RestMethod throw: retry, then explain.
+              $r = $null
+              foreach ($try in 1..4) {
+                  try { $r = Invoke-RestMethod "https://api.uupdump.net/listid.php?search=$($env:BUILD)&sortByDate=1"; break }
+                  catch { Write-Host "UUP dump listid try ${try}: $($_.Exception.Message)"; Start-Sleep -Seconds (10 * $try) }
+              }
+              if ($null -eq $r) { throw "UUP dump listid.php did not answer (see above). Pass uup_id or iso_url." }
+              if ($r.response.error) { Write-Host "UUP dump error: $($r.response.error)" }
+              $all = $r.response.builds
+              if ($null -eq $all) { $all = @() }
+              elseif ($all -is [array]) { }
+              elseif ($all.PSObject.Properties['uuid']) { $all = @($all) }
+              else { $all = @($all.PSObject.Properties | ForEach-Object { $_.Value }) }
+              Write-Host "UUP dump returned $(@($all).Count) entries for search $($env:BUILD)"
+              $hit = @($all | Where-Object {
+                  $_.arch -eq 'arm64' -and $_.build -like "$($env:BUILD).*" -and $_.title -like 'Windows 11*' -and $_.title -notmatch 'Insider|Preview|Cumulative|\.NET|Hotfix'
+              })
+              if ($hit.Count -eq 0) {
+                  @($all) | Select-Object -First 30 | ForEach-Object { Write-Host ('  {0} | {1} | {2}' -f $_.build, $_.arch, $_.title) }
+                  throw "UUP dump lists no retail ARM64 build $($env:BUILD) (the entries it returned are printed above). Pass uup_id or iso_url."
+              }
+              $id = ($hit | Sort-Object { [int64]$_.created } -Descending | Select-Object -First 1).uuid
+              Write-Host "UUP build: $(($hit | Where-Object uuid -eq $id).title)  id $id"
+          }
+          $url = "https://uupdump.net/get.php?id=$id&pack=$($env:LANGUAGE)&edition=$($env:EDITION)&autodl=2"
+          Invoke-WebRequest -Uri $url -OutFile "$work\uup.zip"
+          Expand-Archive "$work\uup.zip" -DestinationPath "$work\uup" -Force
+          $cmd = Get-ChildItem "$work\uup" -Filter uup_download_windows.cmd -Recurse | Select-Object -First 1
+          if (-not $cmd) { throw 'uup_download_windows.cmd is not in the UUP dump package.' }
+          Push-Location $cmd.DirectoryName
+          # stdin from nul so the script's final "pause" does not wait
+          cmd.exe /c "uup_download_windows.cmd < nul"
+          Pop-Location
+          $iso = Get-ChildItem $cmd.DirectoryName -Filter *.iso -Recurse | Select-Object -First 1
+          if (-not $iso) { throw 'The UUP dump script did not produce an ISO. See the log above.' }
+          "iso=$($iso.FullName)" | Out-File $env:GITHUB_OUTPUT -Append
+
+      - name: Make sure oscdimg (ADK Deployment Tools) is there
+        shell: pwsh
+        run: |
+          $adk = "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit"
+          if (Test-Path "$adk\Deployment Tools\amd64\Oscdimg\oscdimg.exe") { Write-Host 'oscdimg is already installed.'; return }
+          $ProgressPreference = 'SilentlyContinue'
+          # ADK for Windows 11, version 22H2 (the fwlink may move on; then change it here)
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2196127' -OutFile "$env:RUNNER_TEMP\adksetup.exe"
+          $p = Start-Process "$env:RUNNER_TEMP\adksetup.exe" -ArgumentList '/quiet', '/norestart', '/ceip', 'off', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "adksetup exited with $($p.ExitCode)" }
+          if (-not (Test-Path "$adk\Deployment Tools\amd64\Oscdimg\oscdimg.exe")) { throw 'oscdimg.exe is still missing after the ADK setup.' }
+
+      - name: Build the ISO
+        shell: pwsh
+        env:
+          SRC: ${{ steps.src.outputs.iso }}
+          FORCE: ${{ needs.plan.outputs.force_unsigned }}
+          SKIPBOOT: ${{ needs.plan.outputs.skip_boot_wim }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:SystemDrive 'winxout'
+          Get-PSDrive -PSProvider FileSystem | ForEach-Object { '{0}: free {1} GB' -f $_.Name, [math]::Round($_.Free/1GB,1) } | Write-Host
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $name = "Winx-${{ matrix.model }}-${{ matrix.win }}-${{ matrix.build }}"
+          $a = @{
+              SourceIso = $env:SRC
+              OutIso    = "$out\$name.iso"
+              Index     = 1                      # the UUP ISO holds the one edition chosen above
+              Drivers   = @("build/${{ matrix.model }}/drivers")
+              Cer       = "build/${{ matrix.model }}/SwitchWOA-Test.cer"
+              WorkDir   = Join-Path $env:SystemDrive 'winxiso'
+          }
+          if ($env:FORCE -eq 'true')    { $a.ForceUnsigned = $true }
+          if ($env:SKIPBOOT -eq 'true') { $a.SkipBootWim = $true }
+          & ./tools/iso/Build-WinxIso.ps1 @a
+          "name=$name" | Out-File $env:GITHUB_ENV -Append
+          $gb = [math]::Round((Get-Item "$out\$name.iso").Length / 1GB, 1)
+          "### $name`n`nISO $gb GB. Model ${{ matrix.model }}, Windows ${{ matrix.win }} (${{ matrix.build }}), edition ${{ needs.plan.outputs.edition }}." |
+              Out-File $env:GITHUB_STEP_SUMMARY -Append
+          Copy-Item (Join-Path $env:SystemDrive 'winxiso\iso\sources\install.wim') "$out\$name-install.wim"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winx-iso-${{ matrix.model }}-${{ matrix.win }}
+          path: C:/winxout/*
+          retention-days: ${{ needs.plan.outputs.keep_days }}
+          compression-level: 0
+          if-no-files-found: error
