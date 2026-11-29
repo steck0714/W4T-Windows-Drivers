@@ -1,0 +1,72 @@
+name: build-bl33
+
+on:
+  push:
+    branches: [winx]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      fsdrv:
+        description: "Include the EfiFs file-system drivers (NTFS/ext4/...)"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  bl33:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git python3 python3-venv build-essential uuid-dev gcc-aarch64-linux-gnu acpica-tools
+
+      # build.sh always fetches everything fresh (steck0714/winx, edk2-stable202611, ...). No cache, no skip.
+      - name: Build bl33.bin
+        run: |
+          chmod +x build.sh
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then
+            ./build.sh --no-fsdrv
+          else
+            ./build.sh
+          fi
+
+      - name: Summary
+        run: |
+          {
+            echo '### bl33.bin'
+            echo '```'
+            cat out/bl33.bin.sha256
+            echo '```'
+            echo '### Fetched commits'
+            echo '```'
+            cat out/sources.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bl33
+          path: |
+            out/bl33.bin
+            out/bl33.bin.sha256
+            out/sources.txt
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winpe-installer
+          path: out/winpe-installer
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: build-log
+          path: out/build.log
+          if-no-files-found: ignore
