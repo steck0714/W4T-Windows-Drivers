@@ -1,6 +1,7 @@
 # Build a Windows 11 ARM64 ISO (21H2 / 22H2 / 23H2) with the Switch drivers and the test certificate already inside.
 #
-#   Run it by hand (Actions > build-winx-iso > Run workflow) and choose:
+#   Run it: edit iso-build.json on the test branch and commit (push). Or, if this file is on the default branch, Actions > Run workflow.
+#   Choices (same names in iso-build.json and in the Run workflow form):
 #     model    HAC-001 / HAC-001-01 / HDH-001 / HEG-001 / all   -> which build/<model>/drivers go into the image
 #     windows  21H2 (22000) / 22H2 (22621) / 23H2 (22631) / all
 #   One job per model x Windows version. 24H2 and newer are NOT offered: they do not boot on the Switch's Cortex-A57.
@@ -17,6 +18,10 @@
 # step names what failed.
 name: build-winx-iso
 on:
+  # push: edit iso-build.json on the test branch and commit -> builds. Works even when this file is not on the default branch.
+  push:
+    branches: [test]
+    paths: ['iso-build.json']
   workflow_dispatch:
     inputs:
       model:
@@ -71,25 +76,57 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.p.outputs.matrix }}
+      driver_ref: ${{ steps.p.outputs.driver_ref }}
+      edition: ${{ steps.p.outputs.edition }}
+      language: ${{ steps.p.outputs.language }}
+      force_unsigned: ${{ steps.p.outputs.force_unsigned }}
+      skip_boot_wim: ${{ steps.p.outputs.skip_boot_wim }}
+      uup_id: ${{ steps.p.outputs.uup_id }}
+      iso_url: ${{ steps.p.outputs.iso_url }}
+      keep_days: ${{ steps.p.outputs.keep_days }}
     steps:
+      - uses: actions/checkout@v4
       - id: p
         env:
-          MODEL: ${{ inputs.model }}
-          WINDOWS: ${{ inputs.windows }}
-          UUP_ID: ${{ inputs.uup_id }}
-          ISO_URL: ${{ inputs.iso_url }}
+          EVENT: ${{ github.event_name }}
+          IN_MODEL: ${{ inputs.model }}
+          IN_WINDOWS: ${{ inputs.windows }}
+          IN_EDITION: ${{ inputs.edition }}
+          IN_LANGUAGE: ${{ inputs.language }}
+          IN_DRIVER_REF: ${{ inputs.driver_ref }}
+          IN_FORCE_UNSIGNED: ${{ inputs.force_unsigned }}
+          IN_SKIP_BOOT_WIM: ${{ inputs.skip_boot_wim }}
+          IN_UUP_ID: ${{ inputs.uup_id }}
+          IN_ISO_URL: ${{ inputs.iso_url }}
+          IN_KEEP_DAYS: ${{ inputs.keep_days }}
         run: |
           python3 - <<'PY'
           import json, os, sys
+          keys = ['model', 'windows', 'edition', 'language', 'driver_ref', 'force_unsigned', 'skip_boot_wim', 'uup_id', 'iso_url', 'keep_days']
+          if os.environ['EVENT'] == 'push':
+              cfg = json.load(open('iso-build.json'))
+              v = {'model': 'HDH-001', 'windows': '22H2', 'edition': 'professional', 'language': 'en-us', 'driver_ref': 'test',
+                   'force_unsigned': True, 'skip_boot_wim': False, 'uup_id': '', 'iso_url': '', 'keep_days': 3}
+              unknown = [k for k in cfg if k not in v]
+              if unknown: sys.exit('iso-build.json: unknown key(s): ' + ', '.join(unknown))
+              v.update(cfg)
+          else:
+              v = {k: os.environ['IN_' + k.upper()] for k in keys}
+          v = {k: str(x).lower() if isinstance(x, bool) else str(x) for k, x in v.items()}
           models = ['HAC-001', 'HAC-001-01', 'HDH-001', 'HEG-001']
           wins = {'21H2': '22000', '22H2': '22621', '23H2': '22631'}
-          m = os.environ['MODEL']; w = os.environ['WINDOWS']
+          m, w = v['model'], v['windows']
+          if m != 'all' and m not in models: sys.exit('model must be all or one of ' + ', '.join(models))
+          if w != 'all' and w not in wins: sys.exit('windows must be all or one of ' + ', '.join(wins))
           ms = models if m == 'all' else [m]
           ws = list(wins) if w == 'all' else [w]
-          if (os.environ['UUP_ID'] or os.environ['ISO_URL']) and len(ws) != 1:
+          if (v['uup_id'] or v['iso_url']) and len(ws) != 1:
               sys.exit('uup_id / iso_url need exactly one windows version (not "all").')
           inc = [{'model': a, 'win': b, 'build': wins[b]} for a in ms for b in ws]
-          open(os.environ['GITHUB_OUTPUT'], 'a').write('matrix=' + json.dumps({'include': inc}) + '\n')
+          out = open(os.environ['GITHUB_OUTPUT'], 'a')
+          out.write('matrix=' + json.dumps({'include': inc}) + '\n')
+          for k in keys[2:]:
+              out.write(f'{k}={v[k]}\n')
           print(json.dumps(inc, indent=1))
           PY
 
@@ -104,14 +141,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.driver_ref }}
+          ref: ${{ needs.plan.outputs.driver_ref }}
 
       - name: Check the driver set of ${{ matrix.model }}
         shell: pwsh
         run: |
           $dir = "build/${{ matrix.model }}/drivers"
           $cer = "build/${{ matrix.model }}/SwitchWOA-Test.cer"
-          if (-not (Test-Path $dir)) { throw "$dir is not on '${{ inputs.driver_ref }}'. Run build-all-drivers for ${{ matrix.model }} first." }
+          if (-not (Test-Path $dir)) { throw "$dir is not on '${{ needs.plan.outputs.driver_ref }}'. Run build-all-drivers for ${{ matrix.model }} first." }
           $inf = @(Get-ChildItem $dir -Recurse -Filter *.inf)
           if ($inf.Count -eq 0) { throw "$dir has no .inf file." }
           if (-not (Test-Path $cer)) { throw "$cer not found (the public certificate of that build)." }
@@ -121,10 +158,10 @@ jobs:
         id: src
         shell: pwsh
         env:
-          UUP_ID: ${{ inputs.uup_id }}
-          ISO_URL: ${{ inputs.iso_url }}
-          EDITION: ${{ inputs.edition }}
-          LANGUAGE: ${{ inputs.language }}
+          UUP_ID: ${{ needs.plan.outputs.uup_id }}
+          ISO_URL: ${{ needs.plan.outputs.iso_url }}
+          EDITION: ${{ needs.plan.outputs.edition }}
+          LANGUAGE: ${{ needs.plan.outputs.language }}
           BUILD: ${{ matrix.build }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -177,8 +214,8 @@ jobs:
         shell: pwsh
         env:
           SRC: ${{ steps.src.outputs.iso }}
-          FORCE: ${{ inputs.force_unsigned }}
-          SKIPBOOT: ${{ inputs.skip_boot_wim }}
+          FORCE: ${{ needs.plan.outputs.force_unsigned }}
+          SKIPBOOT: ${{ needs.plan.outputs.skip_boot_wim }}
         run: |
           $ErrorActionPreference = 'Stop'
           $out = Join-Path $env:RUNNER_TEMP 'out'
@@ -197,7 +234,7 @@ jobs:
           & ./tools/iso/Build-WinxIso.ps1 @a
           "name=$name" | Out-File $env:GITHUB_ENV -Append
           $gb = [math]::Round((Get-Item "$out\$name.iso").Length / 1GB, 1)
-          "### $name`n`nISO $gb GB. Model ${{ matrix.model }}, Windows ${{ matrix.win }} (${{ matrix.build }}), edition ${{ inputs.edition }}." |
+          "### $name`n`nISO $gb GB. Model ${{ matrix.model }}, Windows ${{ matrix.win }} (${{ matrix.build }}), edition ${{ needs.plan.outputs.edition }}." |
               Out-File $env:GITHUB_STEP_SUMMARY -Append
           Copy-Item (Join-Path $env:RUNNER_TEMP 'winxiso\iso\sources\install.wim') "$out\$name-install.wim"
 
@@ -205,6 +242,6 @@ jobs:
         with:
           name: winx-iso-${{ matrix.model }}-${{ matrix.win }}
           path: ${{ runner.temp }}/out/*
-          retention-days: ${{ inputs.keep_days }}
+          retention-days: ${{ needs.plan.outputs.keep_days }}
           compression-level: 0
           if-no-files-found: error
