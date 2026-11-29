@@ -1,0 +1,11 @@
+NintendoSwitchPkg afb24cfb3f65cf1054810082aaf7e0cfb34494bc
+ref_ruje 9afef0ea4c342cbfa9834199a62af9903df9c08e
+ref_hayato 9f315d9a2a1dcf25fb8f727f1765a9ecf7198008
+ref_hayato_drivers 209b299d95e49571a96097ac0b561b1039d6ea6e
+edk2 556dcfb466e9f05affeaff881d738807f8156d3c
+
+# snapshot/NintendoSwitchPkg = only the files of steck0714/winx that the build actually reads (389 of 1185),
+# after patches/*.patch and tools/migrate_edk2_202611.py were applied. Rebuilding from this subset alone
+# (with edk2-stable202611 + the same -D flags as build.sh) succeeds; output differs from out/bl33.bin by 5 bytes,
+# which is the same as between two builds of the full tree (build is not bit-reproducible).
+# Note: the FDF embeds the prebuilt EfiFs v1.13 binaries in efi_drivers/efifs-1.13-aa64 (SHA256SUMS verified).
