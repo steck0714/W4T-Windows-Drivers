@@ -1,0 +1,210 @@
+# Build a Windows 11 ARM64 ISO (21H2 / 22H2 / 23H2) with the Switch drivers and the test certificate already inside.
+#
+#   Run it by hand (Actions > build-winx-iso > Run workflow) and choose:
+#     model    HAC-001 / HAC-001-01 / HDH-001 / HEG-001 / all   -> which build/<model>/drivers go into the image
+#     windows  21H2 (22000) / 22H2 (22621) / 23H2 (22631) / all
+#   One job per model x Windows version. 24H2 and newer are NOT offered: they do not boot on the Switch's Cortex-A57.
+#
+#   Where Windows comes from: UUP dump (Microsoft's own update servers) builds the ARM64 ISO on the runner. Nothing from
+#   Microsoft is stored in the repository. Or give iso_url (a direct link to an ARM64 ISO that you may use) or uup_id.
+#   Where the drivers come from: build/<model>/drivers and build/<model>/SwitchWOA-Test.cer on the chosen ref, i.e. the
+#   sets build-all-drivers.yml committed. Run that workflow first if a model has none.
+#
+#   The result is a private workflow artifact (never a release: it holds a Microsoft image). The Switch does not boot an
+#   ISO by itself; take sources\install.wim from it for the WinX WinPE installer (IMAGE=).
+#
+# UNTESTED when written (no runner, no network access to UUP dump or the ADK in the authoring environment). The log of each
+# step names what failed.
+name: build-winx-iso
+on:
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Switch model number: whose drivers go into the image'
+        type: choice
+        options: [all, HAC-001, HAC-001-01, HDH-001, HEG-001]
+        default: HDH-001
+      windows:
+        description: 'Windows 11 ARM64 version (24H2 and newer do not boot on the Switch)'
+        type: choice
+        options: [all, 21H2, 22H2, 23H2]
+        default: 22H2
+      edition:
+        description: 'UUP edition'
+        type: choice
+        options: [professional, core]
+        default: professional
+      language:
+        description: 'UUP language code (en-us, ja-jp, ...)'
+        type: string
+        default: en-us
+      driver_ref:
+        description: 'Branch or tag that holds build/<model>/ (the committed driver sets)'
+        type: string
+        default: test
+      force_unsigned:
+        description: 'dism /ForceUnsigned for the drivers (needed for test-signed builds)'
+        type: boolean
+        default: true
+      skip_boot_wim:
+        description: 'Leave boot.wim alone (only install.wim gets the drivers)'
+        type: boolean
+        default: false
+      uup_id:
+        description: 'Optional: a UUP dump build id (only with ONE windows version). Empty = newest matching build'
+        type: string
+        default: ''
+      iso_url:
+        description: 'Optional: direct https link to an ARM64 Windows ISO you may use (only with ONE windows version). Skips UUP dump'
+        type: string
+        default: ''
+      keep_days:
+        description: 'Days the artifact is kept'
+        type: number
+        default: 3
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.p.outputs.matrix }}
+    steps:
+      - id: p
+        env:
+          MODEL: ${{ inputs.model }}
+          WINDOWS: ${{ inputs.windows }}
+          UUP_ID: ${{ inputs.uup_id }}
+          ISO_URL: ${{ inputs.iso_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          models = ['HAC-001', 'HAC-001-01', 'HDH-001', 'HEG-001']
+          wins = {'21H2': '22000', '22H2': '22621', '23H2': '22631'}
+          m = os.environ['MODEL']; w = os.environ['WINDOWS']
+          ms = models if m == 'all' else [m]
+          ws = list(wins) if w == 'all' else [w]
+          if (os.environ['UUP_ID'] or os.environ['ISO_URL']) and len(ws) != 1:
+              sys.exit('uup_id / iso_url need exactly one windows version (not "all").')
+          inc = [{'model': a, 'win': b, 'build': wins[b]} for a in ms for b in ws]
+          open(os.environ['GITHUB_OUTPUT'], 'a').write('matrix=' + json.dumps({'include': inc}) + '\n')
+          print(json.dumps(inc, indent=1))
+          PY
+
+  iso:
+    needs: plan
+    runs-on: windows-2022
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    name: iso ${{ matrix.model }} ${{ matrix.win }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.driver_ref }}
+
+      - name: Check the driver set of ${{ matrix.model }}
+        shell: pwsh
+        run: |
+          $dir = "build/${{ matrix.model }}/drivers"
+          $cer = "build/${{ matrix.model }}/SwitchWOA-Test.cer"
+          if (-not (Test-Path $dir)) { throw "$dir is not on '${{ inputs.driver_ref }}'. Run build-all-drivers for ${{ matrix.model }} first." }
+          $inf = @(Get-ChildItem $dir -Recurse -Filter *.inf)
+          if ($inf.Count -eq 0) { throw "$dir has no .inf file." }
+          if (-not (Test-Path $cer)) { throw "$cer not found (the public certificate of that build)." }
+          "$($inf.Count) .inf file(s) in $dir" | Write-Host
+
+      - name: Get the Windows ARM64 ISO
+        id: src
+        shell: pwsh
+        env:
+          UUP_ID: ${{ inputs.uup_id }}
+          ISO_URL: ${{ inputs.iso_url }}
+          EDITION: ${{ inputs.edition }}
+          LANGUAGE: ${{ inputs.language }}
+          BUILD: ${{ matrix.build }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $work = Join-Path $env:RUNNER_TEMP 'src'
+          New-Item -ItemType Directory -Force $work | Out-Null
+          if ($env:ISO_URL) {
+              Write-Host "download $env:ISO_URL"
+              Invoke-WebRequest -Uri $env:ISO_URL -OutFile "$work\source.iso"
+              "iso=$work\source.iso" | Out-File $env:GITHUB_OUTPUT -Append
+              return
+          }
+          $id = $env:UUP_ID
+          if (-not $id) {
+              # newest retail ARM64 build of this Windows build number on UUP dump
+              $r = Invoke-RestMethod "https://api.uupdump.net/listid.php?search=$($env:BUILD)%20arm64&sortByDate=1"
+              $hit = @($r.response.builds | Where-Object {
+                  $_.arch -eq 'arm64' -and $_.build -like "$($env:BUILD).*" -and $_.title -like 'Windows 11*' -and $_.title -notmatch 'Insider|Preview|Cumulative|Update'
+              })
+              if ($hit.Count -eq 0) { throw "UUP dump lists no retail ARM64 build $($env:BUILD). Pass uup_id or iso_url." }
+              $id = ($hit | Sort-Object { [int64]$_.created } -Descending | Select-Object -First 1).uuid
+              Write-Host "UUP build: $(($hit | Where-Object uuid -eq $id).title)  id $id"
+          }
+          $url = "https://uupdump.net/get.php?id=$id&pack=$($env:LANGUAGE)&edition=$($env:EDITION)&autodl=2"
+          Invoke-WebRequest -Uri $url -OutFile "$work\uup.zip"
+          Expand-Archive "$work\uup.zip" -DestinationPath "$work\uup" -Force
+          $cmd = Get-ChildItem "$work\uup" -Filter uup_download_windows.cmd -Recurse | Select-Object -First 1
+          if (-not $cmd) { throw 'uup_download_windows.cmd is not in the UUP dump package.' }
+          Push-Location $cmd.DirectoryName
+          # stdin from nul so the script's final "pause" does not wait
+          cmd.exe /c "uup_download_windows.cmd < nul"
+          Pop-Location
+          $iso = Get-ChildItem $cmd.DirectoryName -Filter *.iso -Recurse | Select-Object -First 1
+          if (-not $iso) { throw 'The UUP dump script did not produce an ISO. See the log above.' }
+          "iso=$($iso.FullName)" | Out-File $env:GITHUB_OUTPUT -Append
+
+      - name: Make sure oscdimg (ADK Deployment Tools) is there
+        shell: pwsh
+        run: |
+          $adk = "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit"
+          if (Test-Path "$adk\Deployment Tools\amd64\Oscdimg\oscdimg.exe") { Write-Host 'oscdimg is already installed.'; return }
+          $ProgressPreference = 'SilentlyContinue'
+          # ADK for Windows 11, version 22H2 (the fwlink may move on; then change it here)
+          Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2196127' -OutFile "$env:RUNNER_TEMP\adksetup.exe"
+          $p = Start-Process "$env:RUNNER_TEMP\adksetup.exe" -ArgumentList '/quiet', '/norestart', '/ceip', 'off', '/features', 'OptionId.DeploymentTools' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "adksetup exited with $($p.ExitCode)" }
+          if (-not (Test-Path "$adk\Deployment Tools\amd64\Oscdimg\oscdimg.exe")) { throw 'oscdimg.exe is still missing after the ADK setup.' }
+
+      - name: Build the ISO
+        shell: pwsh
+        env:
+          SRC: ${{ steps.src.outputs.iso }}
+          FORCE: ${{ inputs.force_unsigned }}
+          SKIPBOOT: ${{ inputs.skip_boot_wim }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $out = Join-Path $env:RUNNER_TEMP 'out'
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $name = "Winx-${{ matrix.model }}-${{ matrix.win }}-${{ matrix.build }}"
+          $a = @{
+              SourceIso = $env:SRC
+              OutIso    = "$out\$name.iso"
+              Index     = 1                      # the UUP ISO holds the one edition chosen above
+              Drivers   = @("build/${{ matrix.model }}/drivers")
+              Cer       = "build/${{ matrix.model }}/SwitchWOA-Test.cer"
+              WorkDir   = Join-Path $env:RUNNER_TEMP 'winxiso'
+          }
+          if ($env:FORCE -eq 'true')    { $a.ForceUnsigned = $true }
+          if ($env:SKIPBOOT -eq 'true') { $a.SkipBootWim = $true }
+          & ./tools/iso/Build-WinxIso.ps1 @a
+          "name=$name" | Out-File $env:GITHUB_ENV -Append
+          $gb = [math]::Round((Get-Item "$out\$name.iso").Length / 1GB, 1)
+          "### $name`n`nISO $gb GB. Model ${{ matrix.model }}, Windows ${{ matrix.win }} (${{ matrix.build }}), edition ${{ inputs.edition }}." |
+              Out-File $env:GITHUB_STEP_SUMMARY -Append
+          Copy-Item (Join-Path $env:RUNNER_TEMP 'winxiso\iso\sources\install.wim') "$out\$name-install.wim"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: winx-iso-${{ matrix.model }}-${{ matrix.win }}
+          path: ${{ runner.temp }}/out/*
+          retention-days: ${{ inputs.keep_days }}
+          compression-level: 0
+          if-no-files-found: error
