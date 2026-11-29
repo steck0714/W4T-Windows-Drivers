@@ -178,12 +178,23 @@ jobs:
           }
           $id = $env:UUP_ID
           if (-not $id) {
-              # newest retail ARM64 build of this Windows build number on UUP dump
-              $r = Invoke-RestMethod "https://api.uupdump.net/listid.php?search=$($env:BUILD)%20arm64&sortByDate=1"
-              $hit = @($r.response.builds | Where-Object {
-                  $_.arch -eq 'arm64' -and $_.build -like "$($env:BUILD).*" -and $_.title -like 'Windows 11*' -and $_.title -notmatch 'Insider|Preview|Cumulative|Update'
+              # newest retail ARM64 build of this Windows build number on UUP dump.
+              # Search by the build number only: titles read "... (22631.4460) arm64", so "22631 arm64" matches nothing.
+              $r = Invoke-RestMethod "https://api.uupdump.net/listid.php?search=$($env:BUILD)&sortByDate=1"
+              if ($r.response.error) { Write-Host "UUP dump error: $($r.response.error)" }
+              $all = $r.response.builds
+              if ($null -eq $all) { $all = @() }
+              elseif ($all -is [array]) { }
+              elseif ($all.PSObject.Properties['uuid']) { $all = @($all) }
+              else { $all = @($all.PSObject.Properties | ForEach-Object { $_.Value }) }
+              Write-Host "UUP dump returned $(@($all).Count) entries for search $($env:BUILD)"
+              $hit = @($all | Where-Object {
+                  $_.arch -eq 'arm64' -and $_.build -like "$($env:BUILD).*" -and $_.title -like 'Windows 11*' -and $_.title -notmatch 'Insider|Preview|Cumulative|\.NET|Hotfix'
               })
-              if ($hit.Count -eq 0) { throw "UUP dump lists no retail ARM64 build $($env:BUILD). Pass uup_id or iso_url." }
+              if ($hit.Count -eq 0) {
+                  @($all) | Select-Object -First 30 | ForEach-Object { Write-Host ('  {0} | {1} | {2}' -f $_.build, $_.arch, $_.title) }
+                  throw "UUP dump lists no retail ARM64 build $($env:BUILD) (the entries it returned are printed above). Pass uup_id or iso_url."
+              }
               $id = ($hit | Sort-Object { [int64]$_.created } -Descending | Select-Object -First 1).uuid
               Write-Host "UUP build: $(($hit | Where-Object uuid -eq $id).title)  id $id"
           }
