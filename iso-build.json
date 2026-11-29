@@ -1,0 +1,12 @@
+{
+  "model": "HAC-001",
+  "windows": "23H2",
+  "edition": "professional",
+  "language": "en-us",
+  "driver_ref": "test",
+  "force_unsigned": true,
+  "skip_boot_wim": false,
+  "uup_id": "",
+  "iso_url": "",
+  "keep_days": 3
+}
