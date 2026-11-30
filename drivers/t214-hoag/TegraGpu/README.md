@@ -1,32 +1,47 @@
 # Tegra GPU backend
 
-Native Windows ARM64 backend components for the GM20B in Switch Lite (HDH-001,
+Native Windows ARM64 backend and WDDM display miniport for the GM20B in Switch Lite (HDH-001,
 T214). Development and hardware evidence live in the single
 [Vulkan status page](https://github.com/ruje0504-2/winx/blob/vulkan-test/docs/gpu-vulkan/STATUS.md).
 
-The default build produces a kernel static library. `--probe` also builds a
-System-class KMDF test driver and its SwitchFan PMIC bridge. These are **not**
-a display miniport or Vulkan ICD. They keep the working POST display driver.
+**2026-11-30: this copy follows ruje0504-2/mesa-switch-woa `tgd3d-vulkan` 2ba0c60** (display-integrated tree: native panel
+VidPN/scanout, NVDEC, tgd3d support, TDR restart fixes). Before this date it was a render-only copy of an older revision.
+What W4T keeps on top of upstream, unchanged in intent:
+
+- **No firmware anywhere in a package or in the repository.** The INFs do not copy NVIDIA files; `build.py` writes a note
+  instead. The driver reads the nine files at run time from `\SystemRoot\System32\drivers\TegraGpu\`; `tools/fwfetch`
+  (`--deploy-gpu`, or the start-up task) puts them there from your own SD card. `--gr-firmware` / `--acr-firmware` are
+  OPTIONAL and only let the host tests run on the real files.
+- `TG_PA_PADDING()` (windows/root_table.h): `D3DGPU_PHYSICAL_ADDRESS.Padding` exists only in newer WDK headers; the check is
+  compiled in only when `build.py` detects the member (10.0.19041 does not have it).
+- Host tests use `tests/tg_aligned.h` (`aligned_alloc` is not in the MSVC CRT).
+- `windows/adapter_abi.h`, `allocation_abi.h`, `submit_abi.h` and `tools/nvkmd_windows/`, `tools/build_windows_icd.py`,
+  `tools/mesa-windows-icd.patch` (Windows NVK ICD) are W4T's pinned copies; `tools/check_abi_sync.py` keeps them identical.
+- `integration/` is the SwitchFan header set the host tests include (copied from upstream; SwitchFan itself is
+  `drivers/t214-hoag/SwitchFan`).
+
+**Build input changed:** `--mesa` must now be a **mesa-switch-woa** checkout (it carries `src/nouveau/vulkan/nvk_mme_slots.h`
+that the core includes) and must contain the tested base mesa-switch `0ff52079...`. A depth-1 checkout is accepted when that
+header exists. The pinned `tools/ci/mesa-switch-woa.rev` (4b002d5) is sufficient; it was not bumped.
+`--display` builds the WDDM display package (adds `/DTG_GPU_PANEL_WDDM`); `--render` keeps the MCDM render-only package. The
+display package needs the panel/POST-framebuffer/Display A resources in the ACPI node; without them the render-only path works
+as before (`PanelAvailable` stays false).
+
+**Not verified:** nothing in `windows/` (the KMD layer) was compiled for this migration — there is no WDK/clang-cl in the
+environment where it was merged. The host-side tests (`core/`, `platform/`, `tests/`) pass; no hardware was involved.
 
 Build with LLVM and the official Windows WDK/SDK headers. `WDK_INCLUDE` and
-`SDK_INCLUDE` denote their versioned Include directories; the script targets
-ARM64 and the Windows 11 22H2 baseline, using WDDM 2.4 private-memory
-callbacks. The package contains **no firmware**: the driver reads NVIDIA's external files at run time from
-`\SystemRoot\System32\drivers\TegraGpu\` (`NETB_img.bin`, `fecs.bin`, `gpccs.bin`, `nv_acr_ucode_prod.bin`,
-`pmu_bl.bin`, `gpmu_ucode_image.bin`, `gpmu_ucode_desc.bin`, `pmu_sig.bin`, `fecs_sig.bin`). They are loaded
-afterwards from your own SD card with `tools/fwfetch` (`--deploy-gpu`, or the start-up task), never stored in this
-repository or built into the `.sys`. The probe loads without them; the render adapter cannot start until they exist.
-`GR_FIRMWARE` / `ACR_FIRMWARE` are OPTIONAL local directories with those files, only to run the host-side firmware tests.
-From the repository root:
+`SDK_INCLUDE` denote their versioned Include directories. From the repository root:
 
 ```sh
-git clone --depth 1 https://github.com/danfromtico/mesa-switch.git build/mesa-switch
-git -C build/mesa-switch checkout 0ff52079ca9e9e837ed27eb95a8d239f439a1864
-python3 drivers/TegraGpu/tools/build.py \
-  --mesa build/mesa-switch \
+git clone --depth 1 https://github.com/ruje0504-2/mesa-switch-woa.git build/mesa-switch-woa
+git -C build/mesa-switch-woa checkout "$(cat tools/ci/mesa-switch-woa.rev)"   # or tgd3d-vulkan
+python3 drivers/t214-hoag/TegraGpu/tools/build.py \
+  --mesa build/mesa-switch-woa --woa build/mesa-switch-woa \
   --wdk-include "$WDK_INCLUDE" --sdk-include "$SDK_INCLUDE" \
-  --out build/tegra-gpu --probe
+  --out build/tegra-gpu --probe --render      # or --display
 # optional, host tests on the real files: --gr-firmware "$GR_FIRMWARE" --acr-firmware "$ACR_FIRMWARE"
+```
 ```
 
 `TegraGpuCore.lib` contains WDDM resource/private-memory helpers, GM20B 4 KiB

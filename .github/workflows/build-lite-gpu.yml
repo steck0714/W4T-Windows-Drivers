@@ -104,8 +104,9 @@ jobs:
         shell: pwsh
         run: |
           $inc = "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.19041.0"
-          $bargs = @('drivers\t214-hoag\TegraGpu\tools\build.py','--mesa','mesa-switch','--wdk-include',$inc,'--sdk-include',$inc,'--out','build\gpu')
+          $bargs = @('drivers\t214-hoag\TegraGpu\tools\build.py','--mesa','external/mesa-switch-woa','--wdk-include',$inc,'--sdk-include',$inc,'--out','build\gpu')
           $bargs += '--probe','--render'   # the package never contains firmware; it is placed afterwards by fwfetch
+          # TegraGpu now builds against the mesa-switch-woa checkout (--mesa; its core includes nouveau/vulkan/nvk_mme_slots.h).
           # SwitchFan (Fan33+) includes its GPU bridge headers by their path in mesa-switch-woa
           # (integration/switch-lite/windows/SwitchFan/src/t214/*.h); build.py checks the pinned revision and adds the include root.
           $bargs += '--woa','external/mesa-switch-woa'

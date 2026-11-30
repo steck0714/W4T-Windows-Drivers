@@ -4,9 +4,13 @@
 #include "root_table.h"
 #include "internal_va.h"
 #include "../core/channel.h"
+#include "../core/command_stream.h"
 #include "../platform/t214_clock.h"
 #include "adapter_abi.h"
+#include "nvdec_abi.h"
 #include "graphics.h"
+#include "debug_report.h"
+#include "fault_isr.h"
 
 typedef struct _TG_GPU_CONTEXT_ENGINE TG_GPU_CONTEXT_ENGINE;
 typedef struct _TG_GPU_PROCESS TG_GPU_PROCESS;
@@ -31,6 +35,8 @@ struct _TG_GPU_DEVICE {
     HANDLE Runtime;
     UINT Contexts;
     UINT OpenAllocations;
+    UINT VideoReferences;
+    BOOLEAN Closing;
 };
 struct _TG_GPU_CONTEXT {
     LIST_ENTRY Link;
@@ -42,7 +48,12 @@ struct _TG_GPU_CONTEXT {
     NTSTATUS RootStatus;
     UINT References;
     UINT GraphicsGeneration,ContextId;
-    BOOLEAN Closing;
+    UINT64 Cb0End;
+    struct tg_gpu_program_state Programs;
+    struct tg_gpu_texture_pool_range TexturePool[TG_GPU_PROGRAM_ENGINES][TG_GPU_TEXTURE_POOLS];
+    struct tg_gpu_compute_slm ComputeSlm;
+    BOOLEAN Closing,MmeInitialized;
+    UINT PagingEvidenceGeneration; /* first observed CE sub-operation per epoch */
 };
 struct _TG_GPU_CONTEXT_ENGINE {
     DXGKRNL_INTERFACE Dxgk;
@@ -53,6 +64,8 @@ struct _TG_GPU_CONTEXT_ENGINE {
     TG_GPU_CONTEXT_WORK *Notification;
     PVOID QueueOwner;
     PVOID HardwareOwner;
+    PVOID VideoOwner;
+    NTSTATUS (*VideoCloseDevice)(PVOID Owner, TG_GPU_DEVICE *Device);
     TG_GPU_PRIVATE_MEMORY Commands;
     TG_GPU_GRAPHICS_TEMPLATE Graphics;
     UINT GraphicsGeneration,ContextSerial;
@@ -62,6 +75,8 @@ struct _TG_GPU_CONTEXT_ENGINE {
     BOOLEAN UserdBar1Ready;
     struct tg_gpu_channel Channel;
     volatile UINT LastCompletedFence;
+    UINT LastSubmittedFence,EngineQueryFence;
+    BOOLEAN SubmittedFenceValid;
     UINT Marker;
     UINT SnapshotUploads,SnapshotBytes;
     UINT Creating;
@@ -70,8 +85,22 @@ struct _TG_GPU_CONTEXT_ENGINE {
     BOOLEAN Stopping;
     LUID AdapterLuid;
     BOOLEAN AdapterIdentityReady, PagingOnly;
+    struct tg_nvdec_resource_info NvdecInfo; /* copied start snapshot; no borrowed MMIO */
+    struct tg_nvdec_client_info NvdecClients;
     NTSTATUS RecoveryStatus;
-    BOOLEAN RecoveryPending,RecoverySending,RecoveryNotified,Resetting;
+    BOOLEAN RecoveryPending,RecoverySending,RecoveryNotified,Resetting,ShutdownFinal;
+    ULONG RecoverySendToken,RecoveryActiveToken;
+    /* Resident nonpaged diagnostic breadcrumbs (lock-free, safe at any IRQL). */
+    volatile LONG DiagWorkerStage;
+    volatile LONG DiagLastPagingKind;
+    volatile LONG DiagCommitSeq;
+    volatile LONG DiagCommitPermitCount;
+    volatile LONG DiagCommitStep;
+    volatile LONG DiagLastMmioReg;
+    volatile LONG DiagMmioEnterCount;
+    volatile LONG DiagMmioDoneCount;
+    TG_GPU_FAULT_ISR FaultIsr;
+    TG_GPU_DEBUG_CACHE DebugCache;
 };
 /* The single physical execution slot is serialized; the number of software
  * contexts is limited only by allocation failures, not a fixed slot array.
@@ -81,15 +110,28 @@ struct _TG_GPU_CONTEXT_WORK {
     TG_GPU_CONTEXT_ENGINE *Engine;
     TG_GPU_CONTEXT *Context;
     TG_GPU_ROOT_TABLE Root;
-    UINT64 DmaAddress, FencePhysicalAddress, InternalVa;
-    UINT DmaBytes, SubmissionFence, CompletionFence, Expected;
+    UINT64 DmaAddress, IndirectAddress, FencePhysicalAddress, InternalVa;
+    UINT DmaBytes, IndirectBytes, IndirectSuffixOffset, GpPut;
+    UINT SubmissionFence, CompletionFence, Expected;
     BOOLEAN Signaling, Notified, Prepared, HardwareBusy, Submitted, Attempted, Retired, CompletionReady, Paging;
     BOOLEAN Software,Rejected,Preemption;
-    BOOLEAN GpuCompleted,CpuCompleted;
+    BOOLEAN GpuCompleted,CpuCompleted,UploadsMme;
     UINT PagingOffset, PagingBytes, PagingCursor, PagingDmaBytes;
     BOOLEAN PagingStarted;
+    LONG FaultEpoch;
+    /* Last completed observation, copied under Engine.Lock. No extra MMIO. */
+    UINT TracePolls,TraceObserved;
+    UINT TraceFifo,TraceMmu,TracePbdma,TracePbdma1;
+    UINT TraceMc,TraceGr,TraceFecsError,TraceFecsHost;
+    BOOLEAN TraceObservedValid,TraceObservedCpu,TraceMcValid,TraceGrValid;
 };
 
+/* Validate driver handles by list membership before dereferencing. A video
+ * operation/session retains the actual device until its last DMA is retired. */
+NTSTATUS TgGpuReferenceVideoDevice(TG_GPU_CONTEXT_ENGINE *, HANDLE, TG_GPU_DEVICE **);
+void TgGpuDereferenceVideoDevice(TG_GPU_DEVICE *);
+/* Owner storage is zeroed once before first use (nonpaged zeroed pool in the
+ * adapter/diagnostic callers). The resident cache then lives until owner free. */
 NTSTATUS TgGpuInitializeContextEngine(TG_GPU_CONTEXT_ENGINE *, const DXGKRNL_INTERFACE *,
                                      TG_GPU_TABLE_SEGMENT *);
 /* Install the trusted cold backend's immutable golden copy once. Submission
@@ -99,6 +141,7 @@ NTSTATUS TgGpuInitializeGraphicsTemplate(TG_GPU_CONTEXT_ENGINE *,
     const struct tg_gpu_gr_work *,const struct tg_gpu_gr_context_status *);
 /* Stops admission; fails until contexts/devices/processes and work retire. */
 NTSTATUS TgGpuStopContextEngine(TG_GPU_CONTEXT_ENGINE *);
+BOOLEAN TgGpuIsGdiContext(TG_GPU_CONTEXT_ENGINE *,HANDLE);
 /* Populate only these implemented entries in a caller-owned initialization
  * table. This module does not register a display adapter by itself.
  */
@@ -123,20 +166,30 @@ DXGKDDI_DPC_ROUTINE TgGpuDdiDpcRoutine;
  */
 NTSTATUS TgGpuAcquireContextWork(TG_GPU_CONTEXT_ENGINE *,
     const DXGKARG_SUBMITCOMMANDVIRTUAL *, TG_GPU_CONTEXT_WORK *);
+NTSTATUS TgGpuGetCommandVa(TG_GPU_CONTEXT_ENGINE *,HANDLE,struct tg_gpu_command_va *);
 /* Queue admission retains the context/root without touching shared commands,
  * RAMIN or the fence. Activation occurs only when this record reaches the head.
  * A successful capture must be activated/retired or canceled exactly once.
  */
 NTSTATUS TgGpuCaptureContextWork(TG_GPU_CONTEXT_ENGINE *,
-    const DXGKARG_SUBMITCOMMANDVIRTUAL *, TG_GPU_CONTEXT_WORK *);
-NTSTATUS TgGpuCapturePagingContext(TG_GPU_CONTEXT_ENGINE *,HANDLE,TG_GPU_CONTEXT_WORK *);
-NTSTATUS TgGpuActivateContextWork(TG_GPU_CONTEXT_ENGINE *, TG_GPU_CONTEXT_WORK *);
+    const DXGKARG_SUBMITCOMMANDVIRTUAL *, const struct tg_gpu_command_info *,
+    TG_GPU_CONTEXT_WORK *);
+NTSTATUS TgGpuCapturePagingContext(TG_GPU_CONTEXT_ENGINE *,HANDLE,TG_GPU_CONTEXT_WORK *,TG_GPU_CONTEXT_EVENT *);
+VOID TgGpuTracePagingCompletion(TG_GPU_CONTEXT_ENGINE *,TG_GPU_CONTEXT_WORK *);
+NTSTATUS TgGpuActivateContextWork(TG_GPU_CONTEXT_ENGINE *, TG_GPU_CONTEXT_WORK *,
+                                  const struct tg_gpu_command_info *);
 NTSTATUS TgGpuCancelCapturedWork(TG_GPU_CONTEXT_ENGINE *, TG_GPU_CONTEXT_WORK *);
 NTSTATUS TgGpuCaptureSoftwareWork(TG_GPU_CONTEXT_ENGINE *,const DXGKARG_SUBMITCOMMANDVIRTUAL *,TG_GPU_CONTEXT_WORK *);
 NTSTATUS TgGpuArmSoftwareCompletion(TG_GPU_CONTEXT_ENGINE *,TG_GPU_CONTEXT_WORK *);
 /* DISPATCH-safe internal recovery request; no waits/MMIO or completed fence. */
 _IRQL_requires_max_(DISPATCH_LEVEL)
 NTSTATUS TgGpuRequestEngineRecovery(TG_GPU_CONTEXT_ENGINE *,NTSTATUS);
+_IRQL_requires_max_(DISPATCH_LEVEL)
+NTSTATUS TgGpuRequestEngineRecoveryAt(TG_GPU_CONTEXT_ENGINE *,NTSTATUS,
+    enum tg_gpu_recovery_source,const DXGKARG_SUBMITCOMMANDVIRTUAL *);
+_IRQL_requires_max_(DISPATCH_LEVEL)
+NTSTATUS TgGpuRequestEngineRecoveryForEpoch(TG_GPU_CONTEXT_ENGINE *,NTSTATUS,
+    enum tg_gpu_recovery_source,const DXGKARG_SUBMITCOMMANDVIRTUAL *,LONG FaultEpoch);
 /* Kernel-generated paging records share the ordered execution slot. CPU PTE
  * publication and real TLB completion precede arming the OS notification. */
 NTSTATUS TgGpuExecutePagingWork(TG_GPU_CONTEXT_ENGINE *,TG_GPU_CONTEXT_WORK *,
@@ -176,7 +229,8 @@ NTSTATUS TgGpuQuiesceContextWork(TG_GPU_CONTEXT_ENGINE *, TG_GPU_CONTEXT_WORK *,
  * record for retry/reset and prevents the next work from overtaking its fence.
  * STATUS_PENDING is not completion, even though NT_SUCCESS accepts it.
  */
-NTSTATUS TgGpuSignalContextWork(TG_GPU_CONTEXT_ENGINE *, TG_GPU_CONTEXT_WORK *);
+NTSTATUS TgGpuSignalContextWork(TG_GPU_CONTEXT_ENGINE *, TG_GPU_CONTEXT_WORK *,
+                               const struct tg_gpu_command_info *);
 NTSTATUS TgGpuCancelContextNotification(TG_GPU_CONTEXT_ENGINE *, TG_GPU_CONTEXT_WORK *);
 /* Releases only after the actual channel-retirement sequence succeeds.
  * Timeout keeps the context/RAMIN/commands pinned. Aborts do not notify a

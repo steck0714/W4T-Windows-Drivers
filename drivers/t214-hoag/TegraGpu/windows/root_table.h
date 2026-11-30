@@ -33,6 +33,12 @@ SIZE_T TgGpuRootTableSize(DXGKARG_GETROOTPAGETABLESIZE *Args);
 NTSTATUS TgGpuResolveRootTable(const TG_GPU_TABLE_SEGMENT *Segment,
     const DXGKARG_SETROOTPAGETABLE *Args, TG_GPU_ROOT_TABLE *Root);
 
+/* Check an end-exclusive range at the ordered submission point. VidMm owns
+ * residency. Only the uncached page-table segment is accessed by the CPU.
+ */
+BOOLEAN TgGpuCheckPitchRange(const TG_GPU_TABLE_SEGMENT *Segment,
+    const TG_GPU_ROOT_TABLE *Root, UINT64 Base, UINT64 End, enum tg_gpu_pitch_access Access);
+
 /* Caller serializes this with submission and holds the context idle until
  * instance invalidation/rebind is complete. Instance is an owned uncached
  * private allocation; only RAMIN PDB/VA-limit words are changed here.
@@ -48,4 +54,8 @@ NTSTATUS TgGpuWriteRootInstance(const TG_GPU_ROOT_TABLE *Root,
 NTSTATUS TgGpuFlushRootTable(const TG_GPU_ROOT_TABLE *Root,
     const DXGK_BUILDPAGINGBUFFER_FLUSHTLB *Args,
     const struct tg_gpu_power_io *Io, const struct tg_gpu_power *Power);
+NTSTATUS TgGpuFlushRootTableChecked(const TG_GPU_ROOT_TABLE *Root,
+    const DXGK_BUILDPAGINGBUFFER_FLUSHTLB *Args,
+    const struct tg_gpu_power_io *Io, const struct tg_gpu_power *Power,
+    const struct tg_gpu_commit_guard *Guard);
 #endif

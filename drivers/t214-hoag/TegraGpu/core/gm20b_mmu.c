@@ -23,11 +23,29 @@ tg_gpu_va_indices(uint64_t va, struct tg_gpu_va_indices *indices)
 }
 
 bool
+tg_gpu_pte_kind_supported(uint64_t kind)
+{
+    /* Uncompressed kinds used by NVK for GM20B 4 KiB mappings. */
+    switch (kind) {
+    case TG_GPU_PTE_KIND_PITCH:
+    case TG_GPU_PTE_KIND_Z16:
+    case TG_GPU_PTE_KIND_S8Z24:
+    case TG_GPU_PTE_KIND_S8:
+    case TG_GPU_PTE_KIND_Z24S8:
+    case TG_GPU_PTE_KIND_ZF32:
+    case TG_GPU_PTE_KIND_ZF32_X24S8:
+    case TG_GPU_PTE_KIND_GENERIC_16BX2:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool
 tg_gpu_pte_4k_kind(uint64_t gpu_address, bool read_only, bool gpu_uncached,
                    uint8_t kind, uint64_t *pte)
 {
-    if (!pte || !page_address_valid(gpu_address) ||
-        (kind != TG_GPU_PTE_KIND_PITCH && kind != TG_GPU_PTE_KIND_GENERIC_16BX2))
+    if (!pte || !page_address_valid(gpu_address) || !tg_gpu_pte_kind_supported(kind))
         return false;
 
     /* gk20a_vmm_aper(NCOH) returns 0 on GM20B. Using the discrete-GPU
@@ -60,6 +78,29 @@ tg_gpu_pde_small(uint64_t table_gpu_address, uint64_t *pde)
      */
     *pde = (table_gpu_address << 24) | (UINT64_C(5) << 32);
     return true;
+}
+
+bool
+tg_gpu_decode_pde_small(uint64_t pde, uint64_t *table_gpu_address)
+{
+    const uint64_t address = (pde >> 24) & ~UINT64_C(0xfff);
+    uint64_t expected;
+    if (!table_gpu_address || !tg_gpu_pde_small(address, &expected) || pde != expected)
+        return false;
+    *table_gpu_address = address;
+    return true;
+}
+
+bool
+tg_gpu_pte_allows_pitch_access(uint64_t pte, enum tg_gpu_pitch_access access)
+{
+    const uint64_t address = (pte & UINT64_C(0xfffffff0)) << 8;
+    const bool read_only = (pte & UINT64_C(4)) != 0;
+    const bool gpu_uncached = (pte & (UINT64_C(1) << 32)) != 0;
+    const enum tg_gpu_pitch_access protection = read_only ? TG_GPU_PITCH_READ_ONLY : TG_GPU_PITCH_WRITE;
+    uint64_t expected;
+    return (access == TG_GPU_PITCH_READ || access == protection) &&
+           tg_gpu_pte_4k(address, read_only, gpu_uncached, &expected) && pte == expected;
 }
 
 bool

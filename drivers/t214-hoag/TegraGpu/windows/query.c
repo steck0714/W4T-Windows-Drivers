@@ -13,7 +13,7 @@ static NTSTATUS buffers(const DXGKARG_QUERYADAPTERINFO *a, UINT input, UINT outp
     return STATUS_SUCCESS;
 }
 
-NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYADAPTERINFO *a)
+static NTSTATUS query_adapter_info(HANDLE adapter, const DXGKARG_QUERYADAPTERINFO *a, BOOLEAN display)
 {
     TG_GPU_CONTEXT_ENGINE *e=adapter;
     DXGK_SEGMENTDESCRIPTOR3 table;
@@ -23,13 +23,69 @@ NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYAD
     if (a->Type==DXGKQAITYPE_WDDMDEVICECAPS) {
         /* DxgKrnl asks before StartDevice has installed callbacks or tables. */
         const DXGK_WDDMDEVICECAPS caps={.WDDMVersion=wddm_version};
-        status=buffers(a,sizeof(DXGK_WDDMDEVICECAPSIN),sizeof(caps));
+        /* The version reply is fixed; an output-only query needs no input. */
+        status=buffers(a,a->InputDataSize ? sizeof(DXGK_WDDMDEVICECAPSIN) : 0,sizeof(caps));
         if (!NT_SUCCESS(status)) return status;
         RtlCopyMemory(a->pOutputData,&caps,sizeof(caps));
         return STATUS_SUCCESS;
     }
+    if (a->Type==DXGKQAITYPE_GPUVERSION) {
+        /* GM20B is integrated and has no separate GPU VBIOS. */
+        const DXGK_GPUVERSION version={.GpuArchitecture=L"Maxwell GM20B"};
+        UINT index;
+        status=buffers(a,sizeof(index),sizeof(version));
+        if (!NT_SUCCESS(status)) return status;
+        RtlCopyMemory(&index,a->pInputData,sizeof(index));
+        if (index) return STATUS_INVALID_PARAMETER;
+        RtlCopyMemory(a->pOutputData,&version,sizeof(version));
+        return STATUS_SUCCESS;
+    }
     switch (a->Type) {
-    case DXGKQAITYPE_DRIVERCAPS:
+    case DXGKQAITYPE_DRIVERCAPS: {
+        DXGK_DRIVERCAPS caps={0};
+        status=buffers(a,0,sizeof(caps));
+        if (!NT_SUCCESS(status)) return status;
+        caps.HighestAcceptableAddress.QuadPart=T214_SYSTEM_LIMIT-1;
+        caps.InterruptMessageNumber=0; /* line-based */
+        caps.WDDMVersion=wddm_version;
+        caps.MiscCaps.ComputeOnly=!display;
+        caps.FlipCaps.FlipOnVSyncMmIo=display;
+        caps.SupportNonVGA=display; /* The panel DDIs release POST ownership. */
+        caps.SupportSmoothRotation=display;
+        /* MPO3 also carries the ordinary primary on current Windows. That
+         * entry point does not imply support for extra overlay planes:
+         * SupportMultiPlaneOverlay and MaxOverlayPlanes remain zero. */
+        /* QUERYSEGMENT4 exposes only a noncoherent paging aperture. */
+        caps.PresentationCaps.NoCacheCoherentApertureMemory=display;
+        /* The fixed-panel Present path copies between shadow and primary;
+         * it does not implement copies within the same surface. */
+        caps.PresentationCaps.NoScreenToScreenBlt=display;
+        caps.PresentationCaps.NoOverlapScreenBlt=display;
+        caps.GpuEngineTopology.NbAsymetricProcessingNodes=1;
+        caps.SchedulingCaps.MultiEngineAware=1;
+        caps.SchedulingCaps.PreemptionAware=1;
+        caps.SchedulingCaps.LowIrqlPreemptCommand=1;
+        caps.MemoryManagementCaps.VirtualAddressingSupported=1;
+        caps.MemoryManagementCaps.GpuMmuSupported=1;
+        /* Linear system-memory resources support copy; no cross-adapter
+         * texturing or scanout tier is declared. */
+        caps.MemoryManagementCaps.CrossAdapterResource=1;
+        caps.PreemptionCaps.GraphicsPreemptionGranularity=D3DKMDT_GRAPHICS_PREEMPTION_DMA_BUFFER_BOUNDARY;
+        caps.PreemptionCaps.ComputePreemptionGranularity=D3DKMDT_COMPUTE_PREEMPTION_DMA_BUFFER_BOUNDARY;
+        /* The single GR/CE runlist escalates active engine timeouts to the
+         * adapter-wide reset rather than discarding unrelated state. */
+        caps.SupportPerEngineTDR=TRUE;
+        RtlCopyMemory(a->pOutputData,&caps,sizeof(caps));
+        return STATUS_SUCCESS;
+    }
+    case DXGKQAITYPE_DISPLAY_DRIVERCAPS_EXTENSION: {
+        const DXGK_DISPLAY_DRIVERCAPS_EXTENSION caps={0};
+        if (!display) return STATUS_NOT_SUPPORTED;
+        status=buffers(a,0,sizeof(caps));
+        if (!NT_SUCCESS(status)) return status;
+        RtlCopyMemory(a->pOutputData,&caps,sizeof(caps));
+        return STATUS_SUCCESS;
+    }
     case DXGKQAITYPE_UMDRIVERPRIVATE:
     case DXGKQAITYPE_QUERYSEGMENT4:
     case DXGKQAITYPE_GPUMMUCAPS:
@@ -49,28 +105,6 @@ NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYAD
     if (!NT_SUCCESS(status)) return status;
 
     switch (a->Type) {
-    case DXGKQAITYPE_DRIVERCAPS: {
-        DXGK_DRIVERCAPS caps={0};
-        status=buffers(a,0,sizeof(caps));
-        if (!NT_SUCCESS(status)) return status;
-        caps.HighestAcceptableAddress.QuadPart=TG_GPU_VA_LIMIT-1;
-        caps.InterruptMessageNumber=0; /* line-based */
-        caps.WDDMVersion=wddm_version;
-        caps.MiscCaps.ComputeOnly=1; /* Vulkan ICD, no Direct3D or scanout UMD */
-        caps.GpuEngineTopology.NbAsymetricProcessingNodes=1;
-        caps.SchedulingCaps.MultiEngineAware=1;
-        caps.SchedulingCaps.PreemptionAware=1;
-        caps.SchedulingCaps.LowIrqlPreemptCommand=1;
-        caps.MemoryManagementCaps.VirtualAddressingSupported=1;
-        caps.MemoryManagementCaps.GpuMmuSupported=1;
-        caps.PreemptionCaps.GraphicsPreemptionGranularity=D3DKMDT_GRAPHICS_PREEMPTION_DMA_BUFFER_BOUNDARY;
-        caps.PreemptionCaps.ComputePreemptionGranularity=D3DKMDT_COMPUTE_PREEMPTION_DMA_BUFFER_BOUNDARY;
-        /* The single GR/CE runlist escalates active engine timeouts to the
-         * adapter-wide reset rather than discarding unrelated state. */
-        caps.SupportPerEngineTDR=TRUE;
-        RtlCopyMemory(a->pOutputData,&caps,sizeof(caps));
-        return STATUS_SUCCESS;
-    }
     case DXGKQAITYPE_NUMPOWERCOMPONENTS: {
         const UINT components=0;
         status=buffers(a,0,sizeof(components));
@@ -103,9 +137,21 @@ NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYAD
         if(e->AdapterIdentityReady) {
             info.flags=TG_GPU_ADAPTER_LUID_VALID;
             info.luid_low=e->AdapterLuid.LowPart;info.luid_high=e->AdapterLuid.HighPart;
+            if(!e->PagingOnly)info.flags|=TG_GPU_ADAPTER_NATIVE_SUBMIT;
         }
-        /* NATIVE_SUBMIT stays unset until application command validation. */
         RtlCopyMemory(a->pOutputData,&info,sizeof(info));
+        if(a->OutputDataSize>=sizeof(struct tg_gpu_adapter_nvdec_info)) {
+            struct tg_nvdec_resource_info nvdec=e->NvdecInfo;
+            /* Older start/test paths do not populate the optional snapshot. */
+            nvdec.version=TG_NVDEC_QUERY_ABI;nvdec.size=sizeof(nvdec);
+            RtlCopyMemory((UCHAR *)a->pOutputData+sizeof(info),&nvdec,sizeof(nvdec));
+        }
+        if(a->OutputDataSize>=sizeof(struct tg_gpu_adapter_nvdec_clients_info)) {
+            struct tg_nvdec_client_info clients=e->NvdecClients;
+            clients.version=TG_NVDEC_CLIENT_QUERY_ABI;clients.size=sizeof(clients);
+            RtlCopyMemory((UCHAR *)a->pOutputData+sizeof(struct tg_gpu_adapter_nvdec_info),
+                          &clients,sizeof(clients));
+        }
         return STATUS_SUCCESS;
     }
     case DXGKQAITYPE_QUERYSEGMENT4: {
@@ -115,12 +161,15 @@ NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYAD
         status=buffers(a,sizeof(*in),sizeof(*out));
         if (!NT_SUCCESS(status)) return status;
         if (in->PhysicalAdapterIndex) return STATUS_INVALID_PARAMETER;
+        const UINT segments=e->Tables->Scanout.Handle ? TG_GPU_SCANOUT_SEGMENT :
+            TG_GPU_PAGING_APERTURE_SEGMENT;
         /* WDDM's first call permits accessing only NbSegment. The other
          * members are not valid inputs until the second call.
          */
-        if (!out->NbSegment) { out->NbSegment=2;return STATUS_SUCCESS; }
-        if (out->NbSegment!=2 || !out->pSegmentDescriptor ||
-            out->SegmentDescriptorStride<sizeof(desc)) return STATUS_INVALID_PARAMETER;
+        if (!out->NbSegment) { out->NbSegment=segments;return STATUS_SUCCESS; }
+        if (out->NbSegment!=segments || !out->pSegmentDescriptor ||
+            out->SegmentDescriptorStride<sizeof(desc) ||
+            out->SegmentDescriptorStride>SIZE_MAX/segments) return STATUS_INVALID_PARAMETER;
         desc.Flags=table.Flags;
         desc.BaseAddress=table.BaseAddress;
         desc.Size=table.Size;
@@ -135,6 +184,12 @@ NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYAD
         aperture.Size=aperture.CommitLimit=TG_GPU_PAGING_APERTURE_BYTES;
         RtlCopyMemory(out->pSegmentDescriptor+out->SegmentDescriptorStride,
                       &aperture,sizeof(aperture));
+        if (segments==TG_GPU_SCANOUT_SEGMENT) {
+            status=TgGpuDescribeScanoutSegment(e->Tables,&desc);
+            if (!NT_SUCCESS(status)) return status;
+            RtlCopyMemory(out->pSegmentDescriptor+2*out->SegmentDescriptorStride,
+                          &desc,sizeof(desc));
+        }
         out->PagingBufferSegmentId=TG_GPU_PAGING_APERTURE_SEGMENT;
         out->PagingBufferSize=TG_GPU_DMA_BUFFER_BYTES;
         out->PagingBufferPrivateDataSize=TG_GPU_PAGING_PRIVATE_BYTES;
@@ -184,6 +239,18 @@ NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYAD
     default:
         return STATUS_NOT_SUPPORTED;
     }
+}
+
+/* DriverEntry selects the display entry together with the panel DDIs.
+ * This decision is valid from AddDevice, before VidMm owns any segments. */
+NTSTATUS APIENTRY TgGpuDdiQueryAdapterInfo(HANDLE adapter, const DXGKARG_QUERYADAPTERINFO *a)
+{
+    return query_adapter_info(adapter,a,FALSE);
+}
+
+NTSTATUS APIENTRY TgGpuDdiQueryDisplayAdapterInfo(HANDLE adapter, const DXGKARG_QUERYADAPTERINFO *a)
+{
+    return query_adapter_info(adapter,a,TRUE);
 }
 
 void TgGpuRegisterQueryDdi(DRIVER_INITIALIZATION_DATA *d)
