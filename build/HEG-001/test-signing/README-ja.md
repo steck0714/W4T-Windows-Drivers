@@ -21,3 +21,10 @@
 - `-CheckOnly` で入れずに一覧だけ見られる。ログ: `%ProgramData%\W4T\logs\update-drivers.log`。再起動で新しいドライバが読み込まれる。
 - ファームウェアは更新に含まれない（fwfetch の起動時タスクが保つ）。
 - テスト署名自体が未設定なら先に `Install-TestSigning.cmd` を一度実行して再起動する。
+
+### 複数の証明書・インストール順・確認表示
+- 信頼するのは、そのビルドの `SwitchWOA-Test.cer` に加えて、**同じビルドの `drivers\<kit>\` 内の `.cer`**(TegraGpu は別の CI ジョブで署名するため、別の `.cer` が入る)。入れた証明書は拇印つきでログに出る。
+- インストール順: `tegra210gpio` → `tegra210i2c` → `nvtsdhc` → その他 → `switchdisplay` → `switchgpu` → `tegragpu*`。
+- `switchwprobe.inf` と `switchwlan.inf` はどちらも `ACPI\SWOA0D01` を取り合うので、`switchwlan.inf` があるときは `switchwprobe.inf` を**入れない**(入れたいときは `-IncludeWifiProbe`)。
+- 最後に Windows が見ている `ACPI\SWOA*` / `ACPI\NVDA*` デバイスを一覧する(`code=0` が正常、`52` は署名が未信頼、`28` はドライバなし、`10` は起動失敗)。GPU ノードが `SWOA0F01`(switchgpu)か `SWOA0F02`(tegragpu)か、どちらも無いか、ディスプレイノード `SWOA0E01` があるかも出る。
+- **hayato41200 のビルド済み Display / GPU**(`build/<型番>/hayato41200/drivers/`)は、CI が `switchdisplay` / `switchgpu` を作るまでの**つなぎ**。署名の `.cer` が別物なので、既定では**信頼も導入もしない**。使うときだけ `-TrustHayato41200` を付ける。ビルド自身に同名の INF があれば、hayato41200 のものは使わない。
