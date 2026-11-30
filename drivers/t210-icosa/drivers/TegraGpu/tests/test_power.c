@@ -127,7 +127,7 @@ int main(void)
     };
     struct model model = initial;
     struct tg_gpu_power state = {0};
-    struct tg_gpu_power_io io = { &model, read32, write32, read_pmic, write_pmic, delay_us };
+    struct tg_gpu_power_io io = { &model, read32, write32, read_pmic, write_pmic, delay_us, NULL };
 
     assert(tg_gpu_max77621_code(800000) == 31);
     assert(tg_gpu_max77621_code(1000000) == 63);

@@ -167,6 +167,154 @@ static void test_submission(void)
     assert(!tg_gpu_prepare_submission(command,sizeof(command),0xc0000000,0x4000000,
         instance,sizeof(instance),0xc0040000,0x20000000,0x800000,0x2468ace0));
     assert(command[TG_GPU_COMMAND_FENCE/4]==0xeca86420 && push[3]==0x13579bdf);
+    {
+        uint32_t gp_put = 0;
+        assert(tg_gpu_prepare_indirect_submission(command, sizeof(command), 0xc0000000, 0x4000000,
+            instance, sizeof(instance), 0xc0040000, 0x20000000, 24,
+            0x30000000, 40, 0, 0x55aa1234, &gp_put));
+        assert(gp_put == 3);
+        assert(command[0] == 0x20000000 && command[1] == 0x1800);
+        assert(command[2] == 0x30000000 && command[3] == 0x80002800);
+        assert(command[4] == 0x04001000 && command[5] == 0x80001100);
+        assert(command[6] == 0 && command[7] == 0);
+
+        assert(tg_gpu_prepare_indirect_submission(command, sizeof(command), 0xc0000000, 0x4000000,
+            instance, sizeof(instance), 0xc0040000, 0x20000000, 48,
+            0x31000000, 12, 16, 0x66bb5678, &gp_put));
+        assert(gp_put == 4);
+        assert(command[0] == 0x20000000 && command[1] == 0x1000);
+        assert(command[2] == 0x31000000 && command[3] == 0x80000c00);
+        assert(command[4] == 0x20000010 && command[5] == 0x2000);
+        assert(command[6] == 0x04001000 && command[7] == 0x80001100);
+
+        assert(!tg_gpu_prepare_indirect_submission(command, sizeof(command), 0xc0000000, 0x4000000,
+            instance, sizeof(instance), 0xc0040000, 0x20000000, 48,
+            0x31000000, 12, 48, 0x1, &gp_put));
+        assert(!tg_gpu_prepare_indirect_submission(command, sizeof(command), 0xc0000000, 0x4000000,
+            instance, sizeof(instance), 0xc0040000, 0x20000000, 24,
+            0x30000002, 40, 0, 0x1, &gp_put));
+    }
+}
+
+/* Oracle for the original worker: clear both complete data regions before
+ * copying the immutable prefix. The production helper must produce exactly
+ * these bytes, not just equivalent command words. */
+static void stage_payload_full_clear(void *commands, const void *payload,
+                                     size_t bytes, bool has_qmd)
+{
+    uint8_t *dst = commands;
+    memset(dst + TG_GPU_COMMAND_CAPTURE, 0, TG_GPU_COMMAND_CAPTURE_BYTES);
+    memcpy(dst + TG_GPU_COMMAND_CAPTURE, payload, bytes);
+    memset(dst + TG_GPU_COMMAND_QMD, 0, TG_GPU_COMMAND_QMD_BYTES);
+    if (has_qmd)
+        memcpy(dst + TG_GPU_COMMAND_QMD, payload, bytes);
+}
+
+static void test_submission_staging(void)
+{
+    enum { GUARD_PREFIX = 4096, GUARD_SUFFIX = 64 };
+    static _Alignas(4096) uint32_t actual[(GUARD_PREFIX + TG_GPU_COMMAND_BYTES + GUARD_SUFFIX) / 4];
+    static uint32_t expected[sizeof(actual) / sizeof(actual[0])];
+    static _Alignas(4096) uint32_t instance[4096 / 4];
+    static uint32_t saved_instance[sizeof(instance) / sizeof(instance[0])];
+    static uint32_t snapshot[TG_GPU_COMMAND_CAPTURE_BYTES / 4 + 2];
+    static uint32_t saved_snapshot[sizeof(snapshot) / sizeof(snapshot[0])];
+    uint8_t *commands = (uint8_t *)actual + GUARD_PREFIX;
+    uint8_t *reference = (uint8_t *)expected + GUARD_PREFIX;
+    const uint32_t *payload = snapshot + 1;
+    size_t valid_cases = 0, rejected_cases = 0;
+    uint32_t sequence = 1;
+
+    memset(actual, 0xa5, sizeof(actual));
+    memset(instance, 0xc3, sizeof(instance));
+    for (size_t i = 0; i < sizeof(snapshot) / sizeof(snapshot[0]); ++i)
+        snapshot[i] = 0x9e3779b9u * (uint32_t)i ^ 0x5c3a976du;
+    memcpy(saved_snapshot, snapshot, sizeof(snapshot));
+
+    /* Every legal DWORD size in both modes, including page/cacheline edges
+     * and a zero-length tail. Alternate context-tagged control/PDB bytes and
+     * poison old capture/QMD data, as after another packet or QMD writeback. */
+    for (size_t bytes = 4; bytes <= TG_GPU_COMMAND_CAPTURE_BYTES; bytes += 4) {
+        for (unsigned mode = 0; mode < 2; ++mode) {
+            const bool has_qmd = mode != 0;
+            const uint64_t va = mode ? 0x8000000 : 0x4000000;
+            memset(commands + TG_GPU_COMMAND_CAPTURE, 0x5a, TG_GPU_COMMAND_CAPTURE_BYTES);
+            memset(commands + TG_GPU_COMMAND_QMD, 0x3c, TG_GPU_COMMAND_QMD_BYTES);
+            instance[128] = 0x80000000u | sequence;
+            instance[129] = mode;
+            assert(tg_gpu_prepare_submission(commands, TG_GPU_COMMAND_BYTES, 0xc0000000, va,
+                instance, sizeof(instance), 0xc0040000, va + TG_GPU_COMMAND_CAPTURE,
+                (uint32_t)bytes, sequence++));
+            memcpy(saved_instance, instance, sizeof(instance));
+            memcpy(expected, actual, sizeof(actual));
+            stage_payload_full_clear(reference, payload, bytes, has_qmd);
+            assert(tg_gpu_stage_submission_payload(commands, TG_GPU_COMMAND_BYTES,
+                                                   payload, bytes, has_qmd));
+            assert(memcmp(actual, expected, sizeof(actual)) == 0);
+            assert(memcmp(instance, saved_instance, sizeof(instance)) == 0);
+            assert(memcmp(snapshot, saved_snapshot, sizeof(snapshot)) == 0);
+            ++valid_cases;
+        }
+    }
+    assert(valid_cases == 2 * (TG_GPU_COMMAND_CAPTURE_BYTES / 4));
+
+    /* Adjacent but non-overlapping sources remain legal. Guards are compared
+     * along with all 144 KiB, including ring/USERD/completion/runlist bytes. */
+    const void *adjacent[] = {commands - 4, commands + TG_GPU_COMMAND_BYTES};
+    for (size_t i = 0; i < sizeof(adjacent) / sizeof(adjacent[0]); ++i) {
+        for (unsigned mode = 0; mode < 2; ++mode) {
+            memcpy(expected, actual, sizeof(actual));
+            stage_payload_full_clear(reference, adjacent[i], 4, mode != 0);
+            assert(tg_gpu_stage_submission_payload(commands, TG_GPU_COMMAND_BYTES + GUARD_SUFFIX,
+                                                   adjacent[i], 4, mode != 0));
+            assert(memcmp(actual, expected, sizeof(actual)) == 0);
+            ++valid_cases;
+        }
+    }
+
+    /* Invalid metadata must fail before touching either data or publication
+     * control bytes. In particular reject overlap before any tail memset can
+     * destroy the alleged immutable source. No fabricated pointer is read. */
+    const struct {
+        void *commands;
+        size_t command_bytes;
+        const void *payload;
+        size_t payload_bytes;
+    } bad[] = {
+        {NULL, TG_GPU_COMMAND_BYTES, payload, 4},
+        {commands, TG_GPU_COMMAND_BYTES, NULL, 4},
+        {commands, 0, payload, 4},
+        {commands, TG_GPU_COMMAND_BYTES - 1, payload, 4},
+        {commands, TG_GPU_COMMAND_BYTES, payload, 0},
+        {commands, TG_GPU_COMMAND_BYTES, payload, 1},
+        {commands, TG_GPU_COMMAND_BYTES, payload, 2},
+        {commands, TG_GPU_COMMAND_BYTES, payload, 3},
+        {commands, TG_GPU_COMMAND_BYTES, payload, TG_GPU_COMMAND_CAPTURE_BYTES - 1},
+        {commands, TG_GPU_COMMAND_BYTES, payload, TG_GPU_COMMAND_CAPTURE_BYTES + 4},
+        {commands, TG_GPU_COMMAND_BYTES, payload, SIZE_MAX & ~(size_t)3},
+        {commands + 1, TG_GPU_COMMAND_BYTES, payload, 4},
+        {commands, TG_GPU_COMMAND_BYTES, (const uint8_t *)payload + 1, 4},
+        {commands, TG_GPU_COMMAND_BYTES, commands, 4},
+        {commands, TG_GPU_COMMAND_BYTES, commands + TG_GPU_COMMAND_CAPTURE, 4},
+        {commands, TG_GPU_COMMAND_BYTES, commands + TG_GPU_COMMAND_QMD, 4},
+        {commands, TG_GPU_COMMAND_BYTES, commands + TG_GPU_COMMAND_BYTES - 4, 8},
+        {commands, TG_GPU_COMMAND_BYTES, commands - 4, 8},
+        {(void *)(UINTPTR_MAX & ~(uintptr_t)3), TG_GPU_COMMAND_BYTES, payload, 4},
+        {commands, TG_GPU_COMMAND_BYTES, (const void *)(UINTPTR_MAX & ~(uintptr_t)3), 8},
+    };
+    memcpy(expected, actual, sizeof(actual));
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        for (unsigned mode = 0; mode < 2; ++mode) {
+            assert(!tg_gpu_stage_submission_payload(bad[i].commands, bad[i].command_bytes,
+                bad[i].payload, bad[i].payload_bytes, mode != 0));
+            assert(memcmp(actual, expected, sizeof(actual)) == 0);
+            assert(memcmp(instance, saved_instance, sizeof(instance)) == 0);
+            assert(memcmp(snapshot, saved_snapshot, sizeof(snapshot)) == 0);
+            ++rejected_cases;
+        }
+    }
+    printf("Submission staging: %zu equivalent images, %zu rejected cases (host only).\n",
+           valid_cases, rejected_cases);
 }
 
 int main(void)
@@ -199,7 +347,7 @@ int main(void)
     assert(tg_gpu_identify(0x12e000b1, &identity));
     assert(identity.chipset == TG_GPU_CHIP_GM20B_B);
     assert(identity.major_revision == 0xb && identity.minor_revision == 1);
-    assert(tg_gpu_identify(0x12b000a1, &identity)); /* Erista */
+    assert(tg_gpu_identify(0x12b000a1, &identity));
     assert(identity.chipset == TG_GPU_CHIP_GM20B);
     assert(!tg_gpu_identify(0xffffffff, &identity));
     assert(!tg_gpu_identify(0, &identity));
@@ -227,6 +375,7 @@ int main(void)
     test_report();
     test_private_channel();
     test_submission();
+    test_submission_staging();
     test_execute_init();
     test_boot_bar1();
     puts("GM20B format tests passed (host only; no GPU execution).");

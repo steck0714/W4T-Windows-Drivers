@@ -77,7 +77,7 @@ static void reset(void)
 int main(void)
 {
     struct tg_gpu_power p = {.owned = true, .ready = true, .pmic_address = 0x1c};
-    struct tg_gpu_power_io io = {NULL, read_reg, write_reg, read_pmic, write_pmic, delay};
+    struct tg_gpu_power_io io = {NULL, read_reg, write_reg, read_pmic, write_pmic, delay, NULL};
     struct tg_gpu_clock c = {0};
     /* Expected values computed independently from the nouveau gm20b CVB table
      * (c0, c1, c2 per frequency; ((c2*s/100 + c1)*s/100 + c0) in uV, up to whole

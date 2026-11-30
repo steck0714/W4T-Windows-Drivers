@@ -16,6 +16,12 @@
 #define TG_GPU_TABLE_BYTES      131072u
 #define TG_GPU_VA_LIMIT         (UINT64_C(1) << 40)
 #define TG_GPU_PTE_KIND_PITCH           0u
+#define TG_GPU_PTE_KIND_Z16            0x01u
+#define TG_GPU_PTE_KIND_S8Z24          0x11u
+#define TG_GPU_PTE_KIND_S8             0x2au
+#define TG_GPU_PTE_KIND_Z24S8          0x46u
+#define TG_GPU_PTE_KIND_ZF32           0x7bu
+#define TG_GPU_PTE_KIND_ZF32_X24S8     0xc3u
 #define TG_GPU_PTE_KIND_GENERIC_16BX2   0xfeu
 
 struct tg_gpu_va_indices {
@@ -23,7 +29,14 @@ struct tg_gpu_va_indices {
     uint32_t small_page;
 };
 
+enum tg_gpu_pitch_access {
+    TG_GPU_PITCH_READ_ONLY,
+    TG_GPU_PITCH_READ,
+    TG_GPU_PITCH_WRITE,
+};
+
 bool tg_gpu_va_indices(uint64_t va, struct tg_gpu_va_indices *indices);
+bool tg_gpu_pte_kind_supported(uint64_t kind);
 
 /* gpu_address is a device-visible address supplied by the DMA/IOMMU owner,
  * not a CPU pointer and not an assumed identity mapping of Windows PFNs.
@@ -34,6 +47,8 @@ bool tg_gpu_pte_4k(uint64_t gpu_address, bool read_only, bool gpu_uncached,
 bool tg_gpu_pte_4k_kind(uint64_t gpu_address, bool read_only, bool gpu_uncached,
                         uint8_t kind, uint64_t *pte);
 bool tg_gpu_pde_small(uint64_t table_gpu_address, uint64_t *pde);
+bool tg_gpu_decode_pde_small(uint64_t pde, uint64_t *table_gpu_address);
+bool tg_gpu_pte_allows_pitch_access(uint64_t pte, enum tg_gpu_pitch_access access);
 bool tg_gpu_instance_pdb(uint64_t directory_gpu_address, uint64_t *pdb);
 
 #endif

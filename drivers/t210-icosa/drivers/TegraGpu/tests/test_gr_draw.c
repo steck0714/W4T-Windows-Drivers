@@ -3,11 +3,11 @@
 #include "../core/gr_draw.h"
 #include "../core/command_stream.h"
 #include "../core/gm20b_mmu.h"
+#include "tg_aligned.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "tg_aligned.h"
 
 int main(void)
 {

@@ -23,6 +23,11 @@ struct tg_gpu_power_io {
     bool (*read_pmic)(void *context, uint8_t address, uint8_t reg, uint8_t *value);
     bool (*write_pmic)(void *context, uint8_t address, uint8_t reg, uint8_t value);
     void (*delay_us)(void *context, uint32_t delay);
+    /* Same slot as the Lite (t214) layout so shared core/test code initialises both alike.
+     * Erista's MAX77621 rail belongs to the GPU alone, so tg_gpu_power_release always restores
+     * it itself and never calls this; it is NULL on Erista. */
+    bool (*release_pmic)(void *context, uint8_t address,
+                         uint8_t original_enable, uint8_t original_voltage);
 };
 
 enum tg_gpu_power_result {
