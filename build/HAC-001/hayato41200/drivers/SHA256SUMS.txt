@@ -1,0 +1,7 @@
+ffdab53a5a06a14617e9fd66a5e615259c0abfcfc643efa2c3bc3d3ff532949a  ./Switch-Display/switchdisplay.cat
+1bd4739da3306e02df36fe78912a886e2ea82a49d3564541790b4ea454d3653d  ./Switch-Display/switchdisplay.inf
+b42b5e90eb560f9c4a0b2465d8ec75d9893c604e0914f0c40860098d0038d6fc  ./Switch-Display/switchdisplay.sys
+31755e0113a31e222a81b616688add7ad9a681957eebfabb7570a55986da4532  ./Switch-Gpu/switchgpu.cat
+e0549ddcbc43cd2ccb2b380bf3e0f6dde0fc8b433e5e11d40f99af3bd70986b7  ./Switch-Gpu/switchgpu.inf
+995d1c69e175c40a30079bdf797f31b00a4d85c23347f590bcbd3d90e75a5121  ./Switch-Gpu/switchgpu.sys
+1dc6dfa20e10881fde0065e69858b9c51e0b85e2bbd069e37ba47acf245dc254  ./SwitchWOA-Test-hayato41200.cer

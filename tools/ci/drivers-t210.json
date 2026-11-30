@@ -18,5 +18,9 @@
     "wdk": "10.0.26100.0", "kmdf": "1.33", "ntddi": "0x0A00000C",
     "defines": ["NET_VERSION_MAJOR=2", "NET_VERSION_MINOR=2", "WIFI_VERSION_MAJOR=1", "WIFI_VERSION_MINOR=0"],
     "includes": ["km\\netcx\\kmdf\\adapter\\2.2", "shared\\netcx\\shared\\1.0", "km\\wificx\\1.0"],
-    "libs": ["{KMLIB}\\netcx\\kmdf\\adapter\\2.2\\netadaptercxstub.lib", "{KMLIB}\\wificx\\1.0\\wificxstub.lib", "{KMLIB}\\ndis.lib"] }
+    "libs": ["{KMLIB}\\netcx\\kmdf\\adapter\\2.2\\netadaptercxstub.lib", "{KMLIB}\\wificx\\1.0\\wificxstub.lib", "{KMLIB}\\ndis.lib"] },
+  { "name": "switchdisplay",  "kit": "Switch-Display",     "dir": "SwitchDisplay",     "sources": ["src/switchdisplay.c"],       "inf": "switchdisplay.inf", "optional": true,
+    "wdk": "10.0.26100.0", "ntddi": "0x0A00000C", "wdm": true, "libs": ["displib.lib", "libcntpr.lib"] },
+  { "name": "switchgpu",      "kit": "Switch-Gpu",         "dir": "SwitchGpu",         "sources": ["src/switchgpu.c"],           "inf": "switchgpu.inf", "optional": true,
+    "includes": ["..\\10.0.26100.0\\shared"] }
 ]

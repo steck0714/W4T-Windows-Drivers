@@ -29,7 +29,7 @@ FLAGS=(--target=aarch64-pc-windows-msvc /c /kernel /GS- /Zl /O2 /W4 /WX
     "/imsvc$I/km/netcx/kmdf/adapter/2.2")
 SOURCES=(core/msgbuf_data.c core/msgbuf_ring.c core/msgbuf_control.c core/phy_rates.c core/rx_metadata.c
     core/receive_filter.c core/pci_intx.c core/station_frame.c core/station_security.c
-    windows/transport.c windows/resources.c windows/chip.c windows/shared.c windows/control.c
+    windows/dma_owner.c windows/transport.c windows/resources.c windows/chip.c windows/shared.c windows/control.c
     windows/lifecycle.c windows/firmware.c windows/capabilities.c windows/requests.c windows/tlv_memory.cpp
     windows/scan.c windows/scan_firmware.c windows/report.c windows/station_filter.c windows/station_data.c
     windows/adapter.c windows/device.c windows/join.c windows/join_firmware.c windows/station_keys.c)

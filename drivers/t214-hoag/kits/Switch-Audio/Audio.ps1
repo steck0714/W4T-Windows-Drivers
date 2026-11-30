@@ -32,6 +32,9 @@ function Show-Status {
   if ($dev.Count -eq 0) { Log 'AUD0: NOT FOUND (ACPI\SWOA0C01). Is the Switch booted with UEFI R402?' }
   foreach ($d in $dev) {
     Log ("device: {0}  name='{1}' status={2} problem={3} service={4}" -f $d.PNPDeviceID, $d.Name, $d.Status, $d.ConfigManagerErrorCode, $d.Service)
+    $version = (Get-PnpDeviceProperty -InstanceId $d.PNPDeviceID -KeyName DEVPKEY_Device_DriverVersion -ErrorAction SilentlyContinue).Data
+    $inf = (Get-PnpDeviceProperty -InstanceId $d.PNPDeviceID -KeyName DEVPKEY_Device_DriverInfPath -ErrorAction SilentlyContinue).Data
+    if ($version) { Log ("Selected driver package {0} ({1})" -f $version, $inf) }
   }
   $p = Get-ItemProperty $Key -ErrorAction SilentlyContinue
   if ($p) {
@@ -48,6 +51,10 @@ function Show-Status {
       } else { $rest += ('{0}=0x{1:X}' -f $q.Name, $q.Value) }
     }
     Log ('driver trace: ' + ($rest -join ' '))
+    if ($p.Run100CapturedUtc) {
+      $capture = [DateTimeOffset]::FromUnixTimeSeconds([long]$p.Run100CapturedUtc)
+      Log ("Last requested Run100 capture began at {0:u}" -f $capture.UtcDateTime)
+    }
     foreach ($g in 'Start', 'Run0', 'Run100', 'Stop', 'ToneBefore', 'Tone') {
       if ($snap[$g]) { Log ("  {0}: {1}" -f $g, ($snap[$g] -join ' ')) }
     }
@@ -88,6 +95,14 @@ switch ($Mode) {
   'Status' { Show-Status }
   'Check' {
     $wav = Join-Path $env:windir 'Media\Windows Notify System Generic.wav'
+    # Request the delayed register and PCM samples while the check starts playback.
+    try {
+      if (-not (Test-Path $Key)) { New-Item -Path $Key -Force -ErrorAction Stop | Out-Null }
+      $until = [uint32]([DateTimeOffset]::UtcNow.ToUnixTimeSeconds() + 30)
+      New-ItemProperty -Path $Key -Name Run100UntilUtc -Value $until -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+    } catch {
+      Log ("Could not request the Run100 snapshot: " + $_.Exception.Message)
+    }
     Log "Listen: playing $wav through the Windows audio engine."
     try { (New-Object Media.SoundPlayer $wav).PlaySync(); Log 'play: no error' }
     catch { Log ('play: ' + $_.Exception.Message) }

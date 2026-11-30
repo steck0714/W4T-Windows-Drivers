@@ -25,7 +25,9 @@ The existing `tools/Build-Driver.ps1` also accepts the Lite source via its Sourc
 
 ## SD system partition
 
-The bounded-write profile is in `drivers/Tegra210Sdhc/winarm`. Use the existing target generator with a saved image to produce the private header, and build the optional WINARM profile as described in the SD README. The current INF is version 0.5.0.3. The owner confirmed desktop boot with FAT32 visible and Bluetooth 1.0.0.19; actual DDR200 mode and throughput still need runtime evidence.
+The bounded-write profile is in `drivers/Tegra210Sdhc/winarm`. Use the existing target generator with a saved image to produce the private header, and build the optional WINARM profile as described in the SD README. The current SD runtime baseline is **0.5.1.11**. [Boot and crash-dump results](../../drivers/Tegra210Sdhc/README.md#switch-lite-runtime-baseline)
+
+In the earlier 0.5.0.3 test, the owner confirmed desktop boot with FAT32 visible and Bluetooth 1.0.0.19. That test did not measure DDR200 mode or throughput.
 
 The returned in-memory MBR places the configured WINARM partition in slot 1 and sets its active flag. This lets the system-partition check used by Windows Setup accept the already-booted MBR volume. The physical card's identifiers and full write bounds remain part of the selected profile's checks.
 
@@ -75,6 +77,8 @@ physical boot and Bluetooth are now owner-confirmed; actual DDR200 mode
 and fallback remain unverified. See the [SD candidate status](../../drivers/Tegra210Sdhc/README.md#t214-ddr200-candidate-0501).
 
 ## Shared battery, RTC, and volume-button support
+
+The selected battery baseline is **1.0.0.15**, accepted on November 29. Its two hardware-reading battery-class callbacks reject stopped self-managed I/O under the existing device lock. Query/rebind, rollback and runtime identity checks passed without changing charging policy. See the [acceptance record](../../drivers/SwitchBattery/tests/suspend-query-acceptance-20261129.json) and [reproducible controls](../../drivers/SwitchBattery/tests/README.md). The older charging, shutdown and standby results below retain their original version scope.
 
 The companion firmware's `SWITCH_LITE_SYSTEM=1` option exposes the upstream BAT0, RTC0, and BTNS definitions on Lite. It requires the Lite fan/I2C1 and power/I2C5 profiles. Use `drivers/SwitchBattery` and `drivers/SwitchRtc` directly; no Lite-specific source copies are needed.
 
