@@ -32,6 +32,8 @@
  *    and NVDEC's MC hot-reset bit is cleared by flush_done as in L4T, then set
  *    and cleared again by the existing NVDEC init below. The pair ends power-on, unclamped, reset
  *    asserted and clock-gated: exactly the inherited-idle state.
+ * Failure unwinding follows L4T err_clk_on/err_clamp: power-gate the partition
+ * again (MC flush, PMC toggle). L4T does not unwind later steps, nor do we.
  * Not verified on hardware.
  */
 #include "t210_nvdec.h"
@@ -351,16 +353,39 @@ static bool cold_mc_flush_done(const struct tg_nvdec_platform_io *io, uint32_t b
     return value != UINT32_MAX && !(value & bit);
 }
 
-/* One partition, L4T __tegra1xx_unpowergate() order. On failure after the
- * partition has powered on it stays powered (no power-gate-back path exists
- * here); clocks this sequence enabled are released and reset is re-asserted. */
+/* L4T powergate_module(): tegra210_pg_mc_flush() (hot-reset bit set, wait for
+ * the MC to acknowledge) and then the PMC toggle back to gated. If the MC does
+ * not acknowledge, the bit is restored and the partition stays powered. */
+static bool cold_gate_back(const struct tg_nvdec_platform_io *io,
+                           uint32_t pmc_id, uint32_t mc_bit)
+{
+    const uint32_t pmc_bit = 1u << pmc_id;
+    const uint32_t before = r32(io, TG_NVDEC_AP_MC, MC_FLUSH);
+
+    if (before == UINT32_MAX)
+        return false;
+    w32(io, TG_NVDEC_AP_MC, MC_FLUSH, before | mc_bit);
+    if (!poll_mask(io, TG_NVDEC_AP_MC, MC_FLUSH_STATUS, mc_bit, mc_bit, 100)) {
+        w32(io, TG_NVDEC_AP_MC, MC_FLUSH, before);
+        return false;
+    }
+    w32(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_TOGGLE, PMC_TOGGLE_START | pmc_id);
+    return poll_mask(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_TOGGLE, PMC_TOGGLE_START, 0, 10) &&
+           poll_mask(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_STATUS, pmc_bit, 0, 10);
+}
+
+/* One partition, L4T __tegra1xx_unpowergate() order. Like L4T, a failure while
+ * enabling the partition clock or removing the clamp (reset asserted) unwinds
+ * by power-gating the partition again (cold_gate_back). Later failures leave
+ * it powered; clocks this sequence enabled are released and reset re-asserted. */
 static enum tg_nvdec_platform_result cold_partition(
     const struct tg_nvdec_platform_io *io, uint32_t pmc_id,
     uint32_t own, uint32_t sibling)
 {
     const uint32_t pmc_bit = 1u << pmc_id;
     struct cold_clocks c = {0, 0};
-    bool reset_released = false;
+    const uint32_t mc_bit = pmc_id == PMC_NVDEC ? MC_NVDEC_BIT : MC_NVJPG_BIT;
+    bool reset_released = false, gate_back = false;
     enum tg_nvdec_platform_result r = TG_NVDEC_PLATFORM_POWER;
 
     w32(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_TOGGLE, PMC_TOGGLE_START | pmc_id);
@@ -368,14 +393,17 @@ static enum tg_nvdec_platform_result cold_partition(
         !poll_mask(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_STATUS, pmc_bit, pmc_bit, 10))
         return TG_NVDEC_PLATFORM_POWER;
     io->delay_us(io->ctx, 10);
+    gate_back = true;   /* L4T err_clk_on */
 
     r = TG_NVDEC_PLATFORM_CLOCK;
     if (!cold_clocks_on(io, &c, 0, own))
         goto fail;
     r = TG_NVDEC_PLATFORM_RESET;
+    gate_back = false;  /* reset state unknown until the assert is verified */
     car_w32(io, CAR_RST_DEV_Y_SET, own);
     if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, own, 100))
         goto fail;
+    gate_back = true;   /* L4T err_clamp: reset asserted, clock still on */
     io->delay_us(io->ctx, 10);
 
     r = TG_NVDEC_PLATFORM_POWER;
@@ -386,13 +414,14 @@ static enum tg_nvdec_platform_result cold_partition(
 
     r = TG_NVDEC_PLATFORM_RESET;
     reset_released = true;   /* set first: a failed release must be re-asserted */
+    gate_back = false;       /* L4T does not unwind past this point */
     car_w32(io, CAR_RST_DEV_Y_CLR, own);
     if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, 0, 100))
         goto fail;
     io->delay_us(io->ctx, 10);
 
     r = TG_NVDEC_PLATFORM_RESET;
-    if (!cold_mc_flush_done(io, pmc_id == PMC_NVDEC ? MC_NVDEC_BIT : MC_NVJPG_BIT))
+    if (!cold_mc_flush_done(io, mc_bit))
         goto fail;
     io->delay_us(io->ctx, 10);
 
@@ -411,9 +440,13 @@ static enum tg_nvdec_platform_result cold_partition(
     return TG_NVDEC_PLATFORM_OK;
 
 fail:
-    (void)cold_clocks_off(io, &c, c.x, c.y);
-    if (reset_released)
-        car_w32(io, CAR_RST_DEV_Y_SET, own);
+    {
+        const bool clocks_off = cold_clocks_off(io, &c, c.x, c.y);
+        if (reset_released)
+            car_w32(io, CAR_RST_DEV_Y_SET, own);
+        if (gate_back && clocks_off)
+            (void)cold_gate_back(io, pmc_id, mc_bit);
+    }
     return r;
 }
 
@@ -472,9 +505,9 @@ bool tg_nvdec_platform_cold_write_allowed(enum tg_nvdec_aperture ap,
         return false;
     }
     if (ap == TG_NVDEC_AP_MC) {
-        /* flush_done: clear NVDEC (5) and/or NVJPG (8) hot-reset bits, nothing else. */
+        /* flush_done clears, gate-back sets: only NVDEC (5) / NVJPG (8) may change. */
         return offset == MC_FLUSH && old != UINT32_MAX &&
-               !((old ^ value) & ~(MC_NVDEC_BIT | MC_NVJPG_BIT)) && !(value & ~old);
+               !((old ^ value) & ~(MC_NVDEC_BIT | MC_NVJPG_BIT));
     }
     if (ap != TG_NVDEC_AP_CAR)
         return false;

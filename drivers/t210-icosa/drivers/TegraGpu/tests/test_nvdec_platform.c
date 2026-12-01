@@ -29,10 +29,10 @@ static struct model {
     bool reset_fail, mc_hang, mc_pulse, submit_hang, get_reset_fail;
     /* Erista cold power-up model: PMC toggle/clamp writes and the CAR X bank /
      * 0x554 override are legal only here, and only in the L4T order. */
-    bool cold_mode, toggle_stuck, clamp_fail, x_enable_fail, ovr_stuck;
+    bool cold_mode, toggle_stuck, clamp_fail, x_enable_fail, y_enable_fail, ovr_stuck;
     uint32_t clamp_fail_only;   /* 0: every partition, else only this REMOVE_CLAMPING value */
     uint32_t initial_x, initial_y, initial_ovr, pmc_seq[8];
-    unsigned toggle_writes, clamp_writes, ovr_writes;
+    unsigned toggle_writes, clamp_writes, ovr_writes, gate_writes;
 } m;
 
 static uint32_t own_of(uint32_t id) { return id == 25 ? 1u << 2 : 1u << 3; }
@@ -72,7 +72,7 @@ static void model_write(void *ctx, enum tg_nvdec_aperture ap, uint32_t off, uint
         (ap == TG_NVDEC_AP_CAR && off != 0x698 &&
          !((off == 0x29c || off == 0x2a0 || off == 0x2a8 || off == 0x2ac) && v == (1u << 2)))))
         CHECK(tg_nvdec_platform_cold_write_allowed(ap, off, v, r[off/4])); /* adapter policy admits every cold write */
-    if (m.cold_mode && ap == TG_NVDEC_AP_MC && off == 0x970 && (v & ~r[off/4]) == 0 && v != r[off/4])
+    if (m.cold_mode && ap == TG_NVDEC_AP_MC && off == 0x970 && v != r[off/4])
         CHECK(tg_nvdec_platform_cold_write_allowed(ap, off, v, r[off/4]));
     if (ap == TG_NVDEC_AP_PMC) {
         ++m.pmc_writes;
@@ -81,10 +81,15 @@ static void model_write(void *ctx, enum tg_nvdec_aperture ap, uint32_t off, uint
         } else if (off == 0x30) {
             const uint32_t id = v & 0x1f;
             CHECK((v & (1u << 8)) && (id == 25 || id == 26));
-            CHECK(!(m.pmc[0x38/4] & (1u << id)));    /* power-up only */
-            CHECK(!(m.car[0x298/4] & own_of(id)));   /* partition clock still off */
-            if (m.toggle_writes < 8) m.pmc_seq[m.toggle_writes] = id;
-            ++m.toggle_writes;
+            if (m.pmc[0x38/4] & (1u << id)) {        /* L4T powergate_module(): flushed, clock off */
+                CHECK(m.mc[0x974/4] & (id == 25 ? 1u << 5 : 1u << 8));
+                CHECK(!(m.car[0x298/4] & own_of(id)));
+                ++m.gate_writes;
+            } else {
+                CHECK(!(m.car[0x298/4] & own_of(id)));   /* partition clock still off */
+                if (m.toggle_writes < 8) m.pmc_seq[m.toggle_writes] = id;
+                ++m.toggle_writes;
+            }
         } else {
             const uint32_t id = v == (1u << 26) ? 26 : 25;
             CHECK(v == (1u << 25) || v == (1u << 26));
@@ -128,7 +133,9 @@ static void model_write(void *ctx, enum tg_nvdec_aperture ap, uint32_t off, uint
     }
     r[off/4] = v;
     if (m.cold_mode && ap == TG_NVDEC_AP_PMC && off == 0x30 && !m.toggle_stuck) {
-        m.pmc[0x38/4] |= 1u << (v & 0x1f);           /* PMC accepts, partition powers */
+        const uint32_t b = 1u << (v & 0x1f);         /* PMC accepts and toggles the partition */
+        if (m.pmc[0x38/4] & b) { m.pmc[0x38/4] &= ~b; m.pmc[0x2c/4] |= b; }
+        else m.pmc[0x38/4] |= b;
         m.pmc[0x30/4] = 0;
     }
     if (m.cold_mode && ap == TG_NVDEC_AP_PMC && off == 0x34 &&
@@ -136,7 +143,7 @@ static void model_write(void *ctx, enum tg_nvdec_aperture ap, uint32_t off, uint
         m.pmc[0x2c/4] &= ~v;
     if (ap == TG_NVDEC_AP_CAR && off == 0x284 && !m.x_enable_fail) m.car[0x280/4] |= v;
     if (ap == TG_NVDEC_AP_CAR && off == 0x288) m.car[0x280/4] &= ~v;
-    if (ap == TG_NVDEC_AP_CAR && off == 0x29c) m.car[0x298/4] |= v;
+    if (ap == TG_NVDEC_AP_CAR && off == 0x29c && !m.y_enable_fail) m.car[0x298/4] |= v;
     if (ap == TG_NVDEC_AP_CAR && off == 0x2a0 && !m.gate_clear_fail) m.car[0x298/4] &= ~v;
     if (ap == TG_NVDEC_AP_CAR && off == 0x2a8 && !m.reset_fail) m.car[0x2a4/4] |= v;
     if (ap == TG_NVDEC_AP_CAR && off == 0x2ac) m.car[0x2a4/4] &= ~v;
@@ -391,30 +398,53 @@ static void test_erista_cold_power(void)
         CHECK(m.writes == 1 && m.toggle_writes == 1 && !m.acquire_calls && !p.captured);
         CHECK(m.car[0x298/4] == m.initial_y && !(m.pmc[0x38/4] & VIDEO_POWER));
     }
-    {   /* Clamp never clears on the first partition (NVJPG): clocks released, reset
-         * re-asserted, NVDEC never started; the half-powered pair is then refused. */
+    {   /* Clamp never clears on the first partition (NVJPG): L4T err_clamp unwinds it,
+         * i.e. clocks released, MC flushed, partition power-gated again. A retry works. */
         struct tg_nvdec_platform p = {0};
         struct tg_nvdec_platform_owner o = cold_owner(erista);
         prepare_cold(1); m.clamp_fail = true;
         CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &o) == TG_NVDEC_PLATFORM_POWER);
         CHECK(m.toggle_writes == 1 && m.pmc_seq[0] == 26 && m.clamp_writes == 1 && !m.ovr_writes);
+        CHECK(m.gate_writes == 1 && !(m.pmc[0x38/4] & VIDEO_POWER) && (m.pmc[0x2c/4] & VIDEO_POWER) == VIDEO_POWER);
+        CHECK(m.mc[0x970/4] & (1u << 8));                      /* flushed before gating */
         CHECK(m.car[0x298/4] == m.initial_y && m.car[0x280/4] == m.initial_x);
-        CHECK((m.car[0x2a4/4] & VIDEO_CLOCK) == VIDEO_CLOCK);
-        CHECK((m.pmc[0x38/4] & VIDEO_POWER) == (1u << 26) && !m.acquire_calls && !p.captured);
-        const unsigned writes = m.writes;
-        CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &o) == TG_NVDEC_PLATFORM_POWER);
-        CHECK(m.writes == writes);   /* NVJPG still clamped: refused, nothing written */
-        CHECK(tg_nvdec_platform_shutdown(&io, &p) == TG_NVDEC_PLATFORM_OK && m.writes == writes);
+        CHECK((m.car[0x2a4/4] & VIDEO_CLOCK) == VIDEO_CLOCK && !m.acquire_calls && !p.captured);
+        m.clamp_fail = false;
+        CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &o) == TG_NVDEC_PLATFORM_OK);
+        CHECK(m.toggle_writes == 3 && m.gate_writes == 1 && m.mc[0x970/4] == 4);
+        CHECK(tg_nvdec_platform_shutdown(&io, &p) == TG_NVDEC_PLATFORM_OK);
     }
-    {   /* NVJPG completes, NVDEC's clamp never clears: NVJPG's SLCG already restored. */
+    {   /* NVJPG completes, NVDEC's clamp never clears: NVDEC is gated back, NVJPG
+         * (SLCG already restored) stays powered like in L4T; the retry skips it. */
         struct tg_nvdec_platform p = {0};
         struct tg_nvdec_platform_owner o = cold_owner(erista);
         prepare_cold(2); m.clamp_fail = true; m.clamp_fail_only = 1u << 25;
         CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &o) == TG_NVDEC_PLATFORM_POWER);
-        CHECK(m.toggle_writes == 2 && m.clamp_writes == 2 && m.ovr_writes == 2);
+        CHECK(m.toggle_writes == 2 && m.clamp_writes == 2 && m.ovr_writes == 2 && m.gate_writes == 1);
         CHECK(m.car[0x554/4] == m.initial_ovr && m.car[0x298/4] == m.initial_y);
         CHECK((m.car[0x2a4/4] & VIDEO_CLOCK) == VIDEO_CLOCK && !m.acquire_calls && !p.captured);
-        CHECK((m.pmc[0x38/4] & VIDEO_POWER) == VIDEO_POWER && (m.pmc[0x2c/4] & (1u << 25)));
+        CHECK((m.pmc[0x38/4] & VIDEO_POWER) == (1u << 26) && (m.pmc[0x2c/4] & (1u << 25)));
+        CHECK(m.mc[0x970/4] & (1u << 5));
+        m.clamp_fail = false;
+        CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &o) == TG_NVDEC_PLATFORM_OK);
+        CHECK(m.toggle_writes == 3 && m.pmc_seq[2] == 25 && m.mc[0x970/4] == 4);
+        CHECK(tg_nvdec_platform_shutdown(&io, &p) == TG_NVDEC_PLATFORM_OK);
+    }
+    {   /* Partition clock never comes on (L4T err_clk_on): power-gated again, no clamp write. */
+        struct tg_nvdec_platform p = {0};
+        struct tg_nvdec_platform_owner o = cold_owner(erista);
+        prepare_cold(0); m.y_enable_fail = true;
+        CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &o) == TG_NVDEC_PLATFORM_CLOCK);
+        CHECK(m.toggle_writes == 1 && m.gate_writes == 1 && !m.clamp_writes && !m.ovr_writes);
+        CHECK(!(m.pmc[0x38/4] & VIDEO_POWER) && m.car[0x298/4] == m.initial_y && !p.captured);
+    }
+    {   /* The MC never acknowledges the flush: no toggle, hot-reset bit restored, stays powered. */
+        struct tg_nvdec_platform p = {0};
+        struct tg_nvdec_platform_owner o = cold_owner(erista);
+        prepare_cold(1); m.clamp_fail = true; m.mc_hang = true;
+        CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &o) == TG_NVDEC_PLATFORM_POWER);
+        CHECK(m.gate_writes == 0 && (m.pmc[0x38/4] & VIDEO_POWER) == (1u << 26));
+        CHECK(!(m.mc[0x970/4] & (1u << 8)) && !p.captured);
     }
     {   /* Already powered NVJPG (unclamped, in reset) is skipped, as in L4T: only NVDEC is toggled. */
         struct tg_nvdec_platform p = {0};
@@ -445,6 +475,7 @@ static void test_erista_cold_power(void)
         CHECK(!m.ovr_writes && m.toggle_writes == 1 && !p.captured);
         CHECK(m.car[0x298/4] == m.initial_y && m.car[0x280/4] == m.initial_x);
         CHECK((m.car[0x2a4/4] & VIDEO_CLOCK) == VIDEO_CLOCK && !m.acquire_calls);
+        CHECK(!m.gate_writes && (m.pmc[0x38/4] & VIDEO_POWER) == (1u << 26));   /* past reset release: stays powered */
     }
     {   /* The override bits stick on: reported, and the register is put back. */
         struct tg_nvdec_platform p = {0};
@@ -454,6 +485,7 @@ static void test_erista_cold_power(void)
         CHECK(m.ovr_writes >= 2 && m.car[0x554/4] == m.initial_ovr && !p.captured);
         CHECK(m.car[0x298/4] == m.initial_y && m.car[0x280/4] == m.initial_x);
         CHECK((m.car[0x2a4/4] & VIDEO_CLOCK) == VIDEO_CLOCK && !m.acquire_calls);
+        CHECK(!m.gate_writes && (m.pmc[0x38/4] & VIDEO_POWER) == (1u << 26));
     }
 }
 static void test_fresh_ring_readback_failure(void)
@@ -625,10 +657,11 @@ static void test_cold_write_policy(void)
     CHECK(!tg_nvdec_platform_cold_write_allowed(CAR, 0x554, 0x1235u | ovr, 0x1234u));
     CHECK(!tg_nvdec_platform_cold_write_allowed(CAR, 0x554, ovr, UINT32_MAX));
     CHECK(!tg_nvdec_platform_cold_write_allowed(CAR, 0x554, UINT32_MAX, UINT32_MAX)); /* failed read-back is not a baseline */
-    /* MC flush_done: clear only the NVDEC (5) / NVJPG (8) bits of 0x970, never set. */
+    /* MC 0x970: only the NVDEC (5) / NVJPG (8) bits may change (flush_done clears, gate-back sets). */
     CHECK(tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x970, 4, 4 | (1u << 5) | (1u << 8)));
     CHECK(tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x970, 4 | (1u << 5), 4 | (1u << 5) | (1u << 8)));
-    CHECK(!tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x970, 4 | (1u << 5), 4));          /* set */
+    CHECK(tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x970, 4 | (1u << 5) | (1u << 8), 4)); /* gate-back flush */
+    CHECK(!tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x970, 4 | (1u << 6), 4));          /* foreign bit set */
     CHECK(!tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x970, 0, 4 | (1u << 5)));          /* foreign bit 2 */
     CHECK(!tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x970, 0, UINT32_MAX));
     CHECK(!tg_nvdec_platform_cold_write_allowed(TG_NVDEC_AP_MC, 0x974, 0, 1u << 5));

@@ -99,7 +99,7 @@ bool tg_nvdec_platform_clocks_supported(uint32_t pllp_base, uint32_t host_source
  * Erista cold power-up sequence itself issues (PMC toggle/remove-clamping for
  * ids 25/26, CAR X/Y clock set/clear limited to the SLCG, NVDEC and NVJPG bits,
  * Y reset set/clear for NVDEC/NVJPG, CAR 0x554 changing only bits 9|31, MC 0x970
- * clearing only the NVDEC (5) / NVJPG (8) hot-reset bits). `old`
+ * changing only the NVDEC (5) / NVJPG (8) hot-reset bits, in either direction). `old`
  * is the current register value, used only for 0x554. Callers apply it only
  * when cold power-up is enabled; the inherited-idle writes stay separate. */
 bool tg_nvdec_platform_cold_write_allowed(enum tg_nvdec_aperture ap,
@@ -113,9 +113,10 @@ bool tg_nvdec_platform_cold_write_allowed(enum tg_nvdec_aperture ap,
  * L4T tegra210_pg_nvdec_unpowergate(): NVJPG first, then NVDEC; an already
  * powered NVJPG (unclamped, in reset) is skipped, while NVDEC without NVJPG,
  * a clamped NVJPG or a busy PMC toggle return POWER/OWNERSHIP with no writes.
- * A cold attempt that fails after a partition powered on leaves it powered
- * (never power-gated back). A retry completes an NVJPG-only pair (NVJPG done,
- * NVDEC not yet toggled); NVDEC already powered needs a restart. */
+ * A cold attempt that fails while enabling the partition clock or removing the
+ * clamp power-gates that partition again, as L4T does (MC flush, then PMC
+ * toggle); a later failure leaves it powered. A retry completes an NVJPG-only
+ * pair; NVDEC already powered needs a restart. */
 enum tg_nvdec_platform_result tg_nvdec_platform_init(
     const struct tg_nvdec_platform_io *io, struct tg_nvdec_platform *p,
     uint32_t channel, uint32_t syncpt,
