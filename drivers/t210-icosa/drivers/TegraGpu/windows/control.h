@@ -25,8 +25,8 @@
 #define TG_GPU_IOCTL_DRAW_RUN 0x0022a418u
 #define TG_GPU_IOCTL_BACKEND_RUN 0x0022a41cu
 #define TG_GPU_BACKEND_COMPLETE_STAGE 10u
-#define TG_GPU_CONTROL_DEFAULT_KHZ 460800u
-#define TG_GPU_CONTROL_OC_KHZ 768000u
+#define TG_GPU_CONTROL_DEFAULT_KHZ 729600u
+#define TG_GPU_CONTROL_OC_KHZ 1228800u
 
 /* Switchroot FIFO_INTR_0: bind, scheduler, channel switch, FB flush, LB,
  * dropped MMU, MMU and PBDMA faults. Runlist/channel events are not faults.

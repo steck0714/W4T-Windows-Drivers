@@ -4,6 +4,15 @@
 
 #include <ntddk.h>
 #include <dispmprt.h>
+#include "nvdec_abi.h"
+#include "../platform/t210_resources.h"
+
+enum tg_nvdec_aperture_resource {
+#define NVDEC_APERTURE(name, base, size, writable) TgNvdec##name,
+    T210_NVDEC_RESOURCES(NVDEC_APERTURE)
+#undef NVDEC_APERTURE
+    TgNvdecApertureCount
+};
 
 enum tg_gpu_aperture {
     TgGpuRegisters,
@@ -29,6 +38,15 @@ typedef struct _TG_GPU_RESOURCES {
      */
     CM_PARTIAL_RESOURCE_DESCRIPTOR Lic;
     PVOID LicMapping;
+    /* Optional Display A register resource. Startup reads the inherited
+     * scanout state. Panel ownership is negotiated separately.
+     */
+    PVOID DisplayRegisters;
+    BOOLEAN PanelAvailable; /* POST range, writable registers and display IRQ. */
+    CM_PARTIAL_RESOURCE_DESCRIPTOR NvdecMemory[TgNvdecApertureCount];
+    PVOID NvdecMapping[TgNvdecApertureCount];
+    struct tg_nvdec_resource_info NvdecInfo;
+    struct tg_nvdec_client_info NvdecClients;
     /* Erista GPU power is reached through the ACPI-declared I2C5 targets,
      * in _CRS order: [0] MAX77621 GPU 0x1C (Exclusive), [1] MAX77620 0x3C
      * (Shared, also owned by the power-button driver for ONOFF polling).

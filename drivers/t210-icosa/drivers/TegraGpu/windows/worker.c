@@ -4,26 +4,52 @@
 
 static VOID run(PVOID context)
 {
-    TG_GPU_WORKER *w=context;PVOID objects[2]={&w->Stop,&w->Queue->Wake};
-    LARGE_INTEGER timeout;NTSTATUS status=STATUS_SUCCESS;BOOLEAN pending=FALSE;
-    timeout.QuadPart=-10000; /* one millisecond only while GPU work is pending */
+    TG_GPU_WORKER *w=context;
+    PEX_TIMER poll_timer=ExAllocateTimer(NULL,NULL,EX_TIMER_HIGH_RESOLUTION);
+    PVOID objects[3]={&w->Stop,&w->Queue->Wake,poll_timer};
+    LARGE_INTEGER timeout,dvfs_timeout;NTSTATUS status=STATUS_SUCCESS;BOOLEAN pending=FALSE;
+    LONGLONG precise_due=-10000;
+    timeout.QuadPart=-10000; /* dispatcher fallback and subsequent pending waits */
     for(;;) {
-        NTSTATUS wait=KeWaitForMultipleObjects(2,objects,WaitAny,Executive,KernelMode,
-            FALSE,pending?&timeout:NULL,NULL);
+        BOOLEAN dvfs=InterlockedCompareExchange(&w->Hardware->Dvfs.Configured,0,0)!=0;
+        PLARGE_INTEGER wait_timeout=pending?&timeout:
+            (dvfs?TgGpuDvfsWaitTimeout(&w->Hardware->Dvfs,&dvfs_timeout):NULL);
+        /* A relative dispatcher timeout can defer a completed fence to the
+         * next system tick. Arm a one-shot only while work is outstanding. */
+        BOOLEAN precise=pending && poll_timer!=NULL;
+        if(precise)(VOID)ExSetTimer(poll_timer,precise_due,0,NULL);
+        NTSTATUS wait=KeWaitForMultipleObjects(precise?3:2,objects,WaitAny,Executive,KernelMode,
+            FALSE,precise?NULL:wait_timeout,NULL);
+        if(precise) {
+            if(wait==STATUS_WAIT_0+2)wait=STATUS_TIMEOUT;
+            else (VOID)ExCancelTimer(poll_timer,NULL);
+        }
         if(wait==STATUS_WAIT_0)break;
-        if(wait!=STATUS_WAIT_0+1 && !(pending && wait==STATUS_TIMEOUT)) {
+        if(wait!=STATUS_WAIT_0+1 && !(wait_timeout && wait==STATUS_TIMEOUT)) {
             status=NT_SUCCESS(wait)?STATUS_UNSUCCESSFUL:wait;break;
         }
-        status=TgGpuServiceWorkQueue(w->Queue,&w->Hardware->Io,&w->Hardware->Power);
-        if(!NT_SUCCESS(status))break;
-        pending=status==STATUS_PENDING;
+        if(!pending && dvfs) {
+            status=TgGpuDvfsStep(w->Hardware,w->Queue,wait==STATUS_WAIT_0+1);
+            if(!NT_SUCCESS(status))break;
+        }
+        if(pending || wait==STATUS_WAIT_0+1) {
+            if(!pending && dvfs)TgGpuDvfsNoteServiceBegin(&w->Hardware->Dvfs);
+            status=TgGpuServiceWorkQueue(w->Queue,&w->Hardware->Io,&w->Hardware->Power);
+            if(!NT_SUCCESS(status))break;
+            /* Try one early observation on entering a pending interval. A long
+             * packet retains the one-millisecond cadence after this wake. */
+            precise_due=pending?-10000:-2500;
+            pending=status==STATUS_PENDING;
+            if(!pending && dvfs)TgGpuDvfsNoteServiceComplete(&w->Hardware->Dvfs);
+        }
     }
+    if(poll_timer)(VOID)ExDeleteTimer(poll_timer,TRUE,TRUE,NULL);
     if(!NT_SUCCESS(status)) {
         KIRQL irql;
         KeAcquireSpinLock(&w->Queue->Lock,&irql);
         w->Queue->Paused=TRUE;w->Queue->Failure=status;
         KeReleaseSpinLock(&w->Queue->Lock,irql);w->Failure=status;
-        (VOID)TgGpuRequestEngineRecovery(w->Queue->Engine,status);
+        (VOID)TgGpuRequestEngineRecoveryAt(w->Queue->Engine,status,TgGpuRecoveryWorker,NULL);
     }
     (VOID)PsTerminateSystemThread(NT_SUCCESS(status)?STATUS_SUCCESS:status);
 }
@@ -45,16 +71,20 @@ NTSTATUS TgGpuStartWorker(TG_GPU_WORKER *w,TG_GPU_WORK_QUEUE *q,TG_GPU_HARDWARE 
     if(!NT_SUCCESS(status)){w->Thread=NULL;w->Queue=NULL;w->Hardware=NULL;}
     return status;
 }
-NTSTATUS TgGpuStopWorker(TG_GPU_WORKER *w)
+NTSTATUS TgGpuStopWorkerEx(TG_GPU_WORKER *w,PLARGE_INTEGER timeout)
 {
     NTSTATUS status;
     PAGED_CODE();
     if(!w)return STATUS_INVALID_PARAMETER;
     if(!w->Thread)return STATUS_SUCCESS;
     (VOID)KeSetEvent(&w->Stop,IO_NO_INCREMENT,FALSE);
-    status=ZwWaitForSingleObject(w->Thread,FALSE,NULL);
+    status=ZwWaitForSingleObject(w->Thread,FALSE,timeout);
     if(status!=STATUS_SUCCESS)return NT_SUCCESS(status)?STATUS_DEVICE_BUSY:status;
     status=ZwClose(w->Thread);
     if(NT_SUCCESS(status)){w->Thread=NULL;w->Queue=NULL;w->Hardware=NULL;}
     return status;
+}
+NTSTATUS TgGpuStopWorker(TG_GPU_WORKER *w)
+{
+    return TgGpuStopWorkerEx(w,NULL);
 }

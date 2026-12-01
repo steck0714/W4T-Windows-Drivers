@@ -13,7 +13,7 @@ typedef struct _TG_GPU_PRIVATE_MEMORY {
 } TG_GPU_PRIVATE_MEMORY;
 
 /* WDDM 2.4 allocation callbacks track private GPU-visible memory and its
- * OS IOMMU mapping lifetime. The T214 bus-address mapping still belongs to
+ * OS IOMMU mapping lifetime. The T210 bus-address mapping still belongs to
  * the platform backend: SystemPhysicalAddress is not a GPU-VA or a license
  * to bypass Tegra's SMMU. Initial command/fence/page-table buffers use an
  * uncached CPU mapping; the GPU PTE cache policy is configured separately.

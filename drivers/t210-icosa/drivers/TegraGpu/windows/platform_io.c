@@ -155,17 +155,31 @@ static PULONG location(TG_GPU_PLATFORM *p,UINT32 address,BOOLEAN write)
     }
     return NULL;
 }
+static __forceinline VOID mmio_dsb(VOID)
+{
+#if defined(_M_ARM64) || defined(_ARM64_)
+    _DataSynchronizationBarrier();
+#else
+    KeMemoryBarrier();
+#endif
+}
 static UINT32 read32(void *context,UINT32 address)
 {
-    TG_GPU_PLATFORM *p=context;PULONG reg=location(p,address,FALSE);
+    TG_GPU_PLATFORM *p=context;PULONG reg=location(p,address,FALSE);UINT32 value;
     if(!reg){failure(p,STATUS_DEVICE_CONFIGURATION_ERROR);return UINT32_MAX;}
-    return READ_REGISTER_ULONG(reg);
+    value=READ_REGISTER_ULONG(reg);
+    mmio_dsb();
+    return value;
 }
 static void write32(void *context,UINT32 address,UINT32 value)
 {
     TG_GPU_PLATFORM *p=context;PULONG reg=location(p,address,TRUE);
     if(!reg){failure(p,STATUS_DEVICE_CONFIGURATION_ERROR);return;}
-    KeMemoryBarrier();WRITE_REGISTER_ULONG(reg,value);KeMemoryBarrier();
+#if !(defined(_M_ARM64) || defined(_ARM64_))
+    KeMemoryBarrier();
+#endif
+    WRITE_REGISTER_ULONG(reg,value);
+    mmio_dsb();
 }
 static bool read_pmic(void *context,UINT8 address,UINT8 reg,UINT8 *value)
 {
@@ -185,4 +199,17 @@ static void delay(void *context,UINT32 us)
     interval.QuadPart=-(LONGLONG)us*10;(VOID)KeDelayExecutionThread(KernelMode,FALSE,&interval);
 }
 struct tg_gpu_power_io TgGpuPlatformIo(TG_GPU_PLATFORM *p)
-{ return (struct tg_gpu_power_io){p,read32,write32,read_pmic,write_pmic,delay}; }
+{ return (struct tg_gpu_power_io){p,read32,write32,read_pmic,write_pmic,delay,NULL}; }
+
+VOID TgGpuSetPlatformDriverObject(PVOID DriverObject)
+{ UNREFERENCED_PARAMETER(DriverObject); }
+/* The Erista power module restores or disables the MAX77621 itself while unwinding
+ * (tg_gpu_power_release); there is no shared owner to release the rail to. */
+NTSTATUS TgGpuPlatformAbandonRail(TG_GPU_PLATFORM *p,UCHAR PmicAddress)
+{ UNREFERENCED_PARAMETER(p);UNREFERENCED_PARAMETER(PmicAddress);return STATUS_SUCCESS; }
+VOID TgGpuPlatformRefreshIsolation(TG_GPU_PLATFORM *p,const TG_GPU_RESOURCES *r)
+{ UNREFERENCED_PARAMETER(p);UNREFERENCED_PARAMETER(r); }
+VOID TgGpuHandOffUnresolvedRail(TG_GPU_PLATFORM *p,BOOLEAN GpuIsolated)
+{ UNREFERENCED_PARAMETER(p);UNREFERENCED_PARAMETER(GpuIsolated); }
+NTSTATUS TgGpuRetryUnresolvedRailRelease(VOID)
+{ return STATUS_SUCCESS; }

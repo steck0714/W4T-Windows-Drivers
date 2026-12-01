@@ -5,6 +5,7 @@
 #include "../windows/root_table.h"
 #include "../windows/paging_buffer.h"
 #include "../windows/resources.h"
+#include "../platform/t210_dc.h"
 #include "../platform/t210_resources.h"
 #include <ntimage.h>
 
@@ -21,9 +22,255 @@ __declspec(dllimport) BOOL __stdcall WriteFile(HANDLE File, const void *Buffer,
                                             ULONG Bytes, ULONG *Written, void *Overlapped);
 static UINT64 table[TG_GPU_TABLE_ENTRIES], scratch[TG_GPU_TABLE_ENTRIES];
 static ULONG calls, failed_index;
-#define CHECK(x) do { ++failed_index; if (!(x)) ExitProcess(failed_index); } while (0)
+static void FailCheck(UINT line)
+{
+    char message[64] = "FAIL paging/resource control line ";
+    char digits[10];
+    UINT n = 0, at = sizeof("FAIL paging/resource control line ") - 1;
+    ULONG written;
+    do { digits[n++] = '0' + line % 10; line /= 10; } while (line);
+    while (n) message[at++] = digits[--n];
+    message[at++] = '\n';
+    WriteFile(GetStdHandle((ULONG)-12), message, at, &written, NULL);
+    ExitProcess(failed_index);
+}
+#define CHECK(x) do { ++failed_index; if (!(x)) FailCheck(__LINE__); } while (0)
 
 #include "resource_fixture.h"
+
+/* Native Hekate timing and direct Window A aliases, independent of the
+ * driver's definitions. The linear buffer has a 2880-byte stride.
+ */
+static ULONG boot_display[T210_GPU_DC_SIZE / sizeof(ULONG)] = {
+    [0x032] = 0x00000020,
+    [0x402] = 0x20000000,
+    [0x407] = 0x00010048,
+    [0x408] = 0x00090048,
+    [0x409] = 0x050002d0,
+    [0x40a] = 0x000a0088,
+    [0xb80] = 0x40000000,
+    [0xb83] = 0x0000000c,
+    [0xb85] = 0x050002d0,
+    [0xb86] = 0x05000b40,
+    [0xb89] = 0x10001000,
+    [0xb8a] = 0x05a00b40,
+    [0xbc0] = 0xf5a00000
+};
+
+static NTSTATUS APIENTRY MapDisplayResource(HANDLE device, PHYSICAL_ADDRESS address,
+    ULONG bytes, BOOLEAN io, BOOLEAN user, MEMORY_CACHING_TYPE cache, PVOID *out)
+{
+    if (address.QuadPart != T210_GPU_DC_BASE)
+        return ResourceMap(device, address, bytes, io, user, cache, out);
+    CHECK(device == (HANDLE)1 && !io && !user && cache == MmNonCached);
+    CHECK(bytes == sizeof(boot_display) && resource_maps == T210_GPU_RESOURCE_COUNT + 1);
+    ++resource_maps;
+    resource_live |= 1u << (T210_GPU_RESOURCE_COUNT + 1);
+    *out = boot_display;
+    return STATUS_SUCCESS;
+}
+
+static NTSTATUS APIENTRY UnmapDisplayResource(HANDLE device, PVOID mapping)
+{
+    if (mapping != boot_display)
+        return ResourceUnmap(device, mapping);
+    CHECK(device == (HANDLE)1 && (resource_live & (1u << (T210_GPU_RESOURCE_COUNT + 1))));
+    resource_live &= ~(1u << (T210_GPU_RESOURCE_COUNT + 1));
+    ++resource_unmaps;
+    return STATUS_SUCCESS;
+}
+
+static void TestDisplayResources(void)
+{
+    DXGKRNL_INTERFACE dxgk = {0};
+    TG_GPU_RESOURCES resources = {0};
+    dxgk.DeviceHandle = (HANDLE)1;
+    dxgk.DxgkCbGetDeviceInformation = ResourceInfo;
+    dxgk.DxgkCbMapMemory = MapDisplayResource;
+    dxgk.DxgkCbUnmapMemory = UnmapDisplayResource;
+
+    CM_PARTIAL_RESOURCE_DESCRIPTOR display = {0};
+    display.Type = CmResourceTypeMemory;
+    display.ShareDisposition = CmResourceShareDeviceExclusive;
+    display.Flags = CM_RESOURCE_MEMORY_READ_ONLY;
+    display.u.Memory.Start.QuadPart = T210_GPU_DC_BASE;
+    display.u.Memory.Length = T210_GPU_DC_SIZE;
+    CM_PARTIAL_RESOURCE_LIST *list = ResourceList(TRUE);
+    list->PartialDescriptors[list->Count++] = display;
+
+    CHECK(TgGpuAcquireResources(&dxgk, &resources) == STATUS_SUCCESS);
+    CHECK(resources.DisplayRegisters == boot_display && !resources.PanelAvailable);
+    CHECK(TgGpuReleaseResources(&dxgk, &resources) == STATUS_SUCCESS && !resource_live);
+    CHECK(!resources.DisplayRegisters && resource_unmaps == T210_GPU_RESOURCE_COUNT + 2);
+
+    list = ResourceList(TRUE);
+    list->PartialDescriptors[list->Count++] = display;
+    boot_display[0xb8a] -= 4;
+    CHECK(TgGpuAcquireResources(&dxgk, &resources) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    CHECK(!resources.DisplayRegisters && !resource_live && resource_unmaps == resource_maps);
+    boot_display[0xb8a] += 4;
+
+    CM_PARTIAL_RESOURCE_DESCRIPTOR irq = {0};
+    irq.Type = CmResourceTypeInterrupt;
+    irq.ShareDisposition = CmResourceShareDeviceExclusive;
+    irq.u.Interrupt.Vector = 0x904; /* Translated, as seen on Lite. */
+    list = ResourceList(TRUE);
+    list->PartialDescriptors[list->Count++] = display;
+    list->PartialDescriptors[list->Count++] = irq;
+    CHECK(TgGpuAcquireResources(&dxgk, &resources) == STATUS_DEVICE_CONFIGURATION_ERROR);
+    CHECK(!resource_maps);
+
+    CM_PARTIAL_RESOURCE_DESCRIPTOR post = {0};
+    post.Type = CmResourceTypeMemory;
+    post.ShareDisposition = CmResourceShareDeviceExclusive;
+    post.u.Memory.Start.QuadPart = T210_GPU_POST_FB_BASE;
+    post.u.Memory.Length = T210_GPU_POST_FB_SIZE;
+    display.Flags = CM_RESOURCE_MEMORY_READ_WRITE;
+    list = ResourceList(TRUE);
+    list->PartialDescriptors[list->Count++] = post;
+    list->PartialDescriptors[list->Count++] = display;
+    list->PartialDescriptors[list->Count++] = irq;
+    CHECK(TgGpuAcquireResources(&dxgk, &resources) == STATUS_SUCCESS);
+    CHECK(resources.PanelAvailable);
+    CHECK(resources.Interrupt[0].u.Interrupt.Vector == 0x200 &&
+          resources.Interrupt[1].u.Interrupt.Vector == 0x201);
+    CHECK(TgGpuReleaseResources(&dxgk, &resources) == STATUS_SUCCESS && !resource_live);
+}
+
+#include "nvdec_resource_fixture.h"
+
+struct display_model {
+    ULONG regs[T210_GPU_DC_SIZE / sizeof(ULONG)];
+    ULONG update, armed_address, active_address;
+    ULONG armed_options, active_options;
+};
+
+static uint32_t DisplayRead(void *context, uint32_t word)
+{
+    struct display_model *model = context;
+    if (model->regs[0x040] & 1) {
+        if (word == 0xbc0) return model->active_address;
+        if (word == 0xb80) return model->active_options;
+    }
+    return model->regs[word];
+}
+
+static void DisplayWrite(void *context, uint32_t word, uint32_t value)
+{
+    struct display_model *model = context;
+    if (word == 0x037) {
+        CHECK(value == 4); /* Acknowledge only the VBlank W1C bit. */
+        model->regs[word] &= ~value;
+    } else if (word == 0x041) {
+        if (value == 0x100 || value == 0x200 || value == 0x300) {
+            model->update = value >> 8;
+            model->armed_address = model->regs[0xbc0];
+            model->armed_options = model->regs[0xb80];
+        } else {
+            CHECK(value == model->update && (value == 1 || value == 2 || value == 3));
+            model->regs[word] |= value;
+            model->update = 0;
+        }
+    } else {
+        CHECK(word == 0x038 || word == 0x039 || word == 0x040 || word == 0x043 ||
+              word == 0xb80 || word == 0xbc0);
+        model->regs[word] = value;
+    }
+}
+
+static void DisplayFrame(struct display_model *model)
+{
+    if (model->regs[0x041] & 2) {
+        model->active_address = model->armed_address;
+        model->active_options = model->armed_options;
+    }
+    model->regs[0x041] = 0;
+    model->regs[0x037] |= model->regs[0x039] & 4;
+}
+
+static void DisplayLine(struct display_model *model)
+{
+    if ((model->regs[0x043]&4) && (model->regs[0x041]&2)) {
+        model->active_address=model->armed_address;
+        model->active_options=model->armed_options;
+        model->regs[0x041]&=~2u;
+    }
+}
+
+static void TestDisplayFlip(void)
+{
+    static struct display_model model;
+    RtlCopyMemory(model.regs, boot_display, sizeof(model.regs));
+    model.regs[0x043] = 0x454;
+    model.regs[0x039] = 1; /* Masked context-switch source stays intact. */
+    model.regs[0x037] = 1;
+    model.active_address = T210_GPU_POST_FB_BASE;
+    model.active_options = model.regs[0xb80];
+    const struct tg_t210_dc_io io = {&model, DisplayRead, DisplayWrite};
+    struct tg_t210_dc dc = {0};
+
+    CHECK(tg_t210_dc_acquire(&dc, &io) == TG_T210_DC_OK);
+    CHECK(model.regs[0x043] == 0x450 && model.regs[0x040] == 0);
+    CHECK(tg_t210_dc_queue_flip(&dc, 0xc1000000) == TG_T210_DC_BUSY);
+    tg_t210_dc_set_vblank(&dc, true);
+    CHECK(model.regs[0x038] == 4 && model.regs[0x039] == 5);
+    CHECK(!tg_t210_dc_ack_vblank(&dc));
+    DisplayFrame(&model);
+    CHECK(tg_t210_dc_ack_vblank(&dc) && model.regs[0x037] == 1);
+    CHECK(tg_t210_dc_queue_flip(&dc, 0xc1000004) == TG_T210_DC_INVALID);
+    CHECK(tg_t210_dc_queue_flip(&dc, 0xfff00000) == TG_T210_DC_INVALID);
+
+    CHECK(tg_t210_dc_queue_flip(&dc, 0xc1000000) == TG_T210_DC_OK);
+    CHECK(tg_t210_dc_active_address(&dc) == T210_GPU_POST_FB_BASE);
+    CHECK(tg_t210_dc_queue_flip(&dc, T210_GPU_POST_FB_BASE) == TG_T210_DC_BUSY);
+    DisplayFrame(&model);
+    CHECK(tg_t210_dc_ack_vblank(&dc));
+    CHECK(tg_t210_dc_active_address(&dc) == 0xc1000000);
+    CHECK(tg_t210_dc_release(&dc) == TG_T210_DC_BUSY);
+
+    UINT64 immediate_address;
+    bool immediate_visible;
+    CHECK(tg_t210_dc_queue_immediate(&dc,0xc2000000,true)==TG_T210_DC_OK);
+    CHECK(model.regs[0x043]==0x454 && !tg_t210_dc_latched_scanout(&dc,&immediate_address,&immediate_visible));
+    DisplayLine(&model);
+    CHECK(model.active_address==0xc2000000);
+    CHECK(tg_t210_dc_latched_scanout(&dc,&immediate_address,&immediate_visible) &&
+          immediate_visible && model.regs[0x041]==1);
+    DisplayFrame(&model); /* Complete the counter-mode transition too. */
+    CHECK(tg_t210_dc_latched_scanout(&dc,&immediate_address,&immediate_visible) && immediate_visible);
+    CHECK(tg_t210_dc_queue_immediate(&dc,0xc3000000,true)==TG_T210_DC_OK);
+    CHECK(!tg_t210_dc_latched_scanout(&dc,&immediate_address,&immediate_visible));
+    DisplayLine(&model);
+    CHECK(tg_t210_dc_latched_scanout(&dc,&immediate_address,&immediate_visible) && immediate_address==0xc3000000);
+    CHECK(tg_t210_dc_queue_immediate(&dc,0xc3000000,false)==TG_T210_DC_OK);
+    CHECK(model.regs[0x043]==0x450);
+    DisplayLine(&model); /* Visibility changes must wait for VBlank. */
+    CHECK(!tg_t210_dc_latched_scanout(&dc,&immediate_address,&immediate_visible));
+    DisplayFrame(&model);
+    CHECK(tg_t210_dc_latched_scanout(&dc,&immediate_address,&immediate_visible) && !immediate_visible);
+
+    CHECK(tg_t210_dc_queue_scanout(&dc, T210_GPU_POST_FB_BASE, false) == TG_T210_DC_OK);
+    UINT64 address;
+    bool visible;
+    CHECK(!tg_t210_dc_latched_scanout(&dc, &address, &visible));
+    DisplayFrame(&model);
+    CHECK(tg_t210_dc_ack_vblank(&dc));
+    CHECK(tg_t210_dc_latched_scanout(&dc, &address, &visible) &&
+          address == T210_GPU_POST_FB_BASE && !visible);
+    CHECK(tg_t210_dc_release(&dc) == TG_T210_DC_BUSY);
+    CHECK(tg_t210_dc_queue_scanout(&dc, T210_GPU_POST_FB_BASE, true) == TG_T210_DC_OK);
+    DisplayFrame(&model);
+    CHECK(tg_t210_dc_ack_vblank(&dc));
+    CHECK(tg_t210_dc_latched_scanout(&dc, &address, &visible) &&
+          address == T210_GPU_POST_FB_BASE && visible);
+    CHECK(tg_t210_dc_release(&dc) == TG_T210_DC_BUSY);
+    DisplayFrame(&model);
+    CHECK(tg_t210_dc_release(&dc) == TG_T210_DC_OK);
+    CHECK(!dc.owned && !dc.vblank && model.active_address == T210_GPU_POST_FB_BASE);
+    CHECK(model.regs[0x043] == 0x454 && model.regs[0x040] == 0);
+    CHECK(model.regs[0x038] == 0 && model.regs[0x039] == 1 && model.regs[0x037] == 1);
+}
+
 static void TestResources(void)
 {
     DXGKRNL_INTERFACE dxgk={0};TG_GPU_RESOURCES resources={0};
@@ -38,6 +285,28 @@ static void TestResources(void)
         CHECK(TgGpuReleaseResources(&dxgk,&resources)==STATUS_SUCCESS&&!resource_live);
     }
     CM_PARTIAL_RESOURCE_LIST *list=ResourceList(TRUE);
+    CM_PARTIAL_RESOURCE_DESCRIPTOR post = {0};
+    post.Type = CmResourceTypeMemory;
+    post.ShareDisposition = CmResourceShareDeviceExclusive;
+    post.u.Memory.Start.QuadPart = T210_GPU_POST_FB_BASE;
+    post.u.Memory.Length = T210_GPU_POST_FB_SIZE;
+    list->PartialDescriptors[list->Count++] = post;
+    CHECK(TgGpuAcquireResources(&dxgk,&resources)==STATUS_SUCCESS);
+    CHECK(resource_maps==T210_GPU_RESOURCE_COUNT+1);
+    CHECK(TgGpuReleaseResources(&dxgk,&resources)==STATUS_SUCCESS&&!resource_live);
+
+    list=ResourceList(TRUE);
+    list->PartialDescriptors[list->Count++] = post;
+    list->PartialDescriptors[list->Count++] = post;
+    CHECK(TgGpuAcquireResources(&dxgk,&resources)==STATUS_DEVICE_CONFIGURATION_ERROR&&!resource_maps);
+    --list->Count;
+    list->PartialDescriptors[list->Count-1].u.Memory.Length -= PAGE_SIZE;
+    CHECK(TgGpuAcquireResources(&dxgk,&resources)==STATUS_DEVICE_CONFIGURATION_ERROR&&!resource_maps);
+    list->PartialDescriptors[list->Count-1] = post;
+    list->PartialDescriptors[list->Count-1].Flags = CM_RESOURCE_MEMORY_READ_ONLY;
+    CHECK(TgGpuAcquireResources(&dxgk,&resources)==STATUS_DEVICE_CONFIGURATION_ERROR&&!resource_maps);
+
+    list=ResourceList(TRUE);
     list->PartialDescriptors[T210_GPU_RESOURCE_COUNT].u.Memory.Length=4;
     CHECK(TgGpuAcquireResources(&dxgk,&resources)==STATUS_DEVICE_CONFIGURATION_ERROR&&!resource_maps);
     ResourceList(TRUE);resource_fail_map=T210_GPU_RESOURCE_COUNT+1;
@@ -171,6 +440,14 @@ static void TestSegment(void)
     ptes[0].Valid = 1; ptes[0].Segment = 1; ptes[0].PageAddress = TG_GPU_TABLE_BYTES >> PAGE_SHIFT;
     CHECK(NT_SUCCESS(TgGpuUpdatePageTable(&update,&target)));
     CHECK(target.Entries[0] == UINT64_C(0x0090020500000000));
+    /* The live PAL4 fix must not relax CPU initialization. */
+    update.DriverProtection = 0xfe;
+    CHECK(TgGpuUpdatePageTable(&update,&target) == STATUS_NOT_SUPPORTED);
+    CHECK(target.Entries[0] == UINT64_C(0x0090020500000000));
+    update.DriverProtection = 0xff;
+    CHECK(TgGpuUpdatePageTable(&update,&target) == STATUS_NOT_SUPPORTED);
+    CHECK(target.Entries[0] == UINT64_C(0x0090020500000000));
+    update.DriverProtection = 0;
     /* Reject the whole batch when a later child table crosses the pool end. */
     update.StartIndex = 1; update.NumPageTableEntries = 2; ptes[1] = ptes[0];
     ptes[1].PageAddress = (sizeof(segment_bytes)-PAGE_SIZE) >> PAGE_SHIFT;
@@ -191,13 +468,32 @@ static void TestSegment(void)
 }
 
 struct tlb_model {
-    UINT32 Control, Root, Trigger; UINT Writes;
+    UINT32 Control, Root, Trigger; UINT Writes, ReadsAfterFault;
     volatile UINT64 *ExpectedEntry; UINT64 Expected;
+    BOOLEAN FaultLatched, LatchOnSpaceRead, LatchAfterTrigger;
 };
+static bool PagingTestAbort(void *Ctx)
+{
+    const struct tlb_model *m = Ctx;
+    return m->FaultLatched != FALSE;
+}
+static bool PagingTestAcquire(void *Ctx)
+{
+    const struct tlb_model *m = Ctx;
+    return m->FaultLatched == FALSE;
+}
+static void PagingTestWrite32(void *Ctx, const struct tg_gpu_power_io *Io,
+    uint32_t Reg, uint32_t Val, bool FinalStep)
+{
+    UNREFERENCED_PARAMETER(Ctx); UNREFERENCED_PARAMETER(FinalStep);
+    Io->write32(Io->context, Reg, Val);
+}
 static uint32_t TlbRead(void *Context, uint32_t Address)
 {
     struct tlb_model *m = Context;
     CHECK(Address == 0x57100c80);
+    if (m->FaultLatched) ++m->ReadsAfterFault;
+    if (m->LatchOnSpaceRead) m->FaultLatched = TRUE;
     return m->Control;
 }
 static void TlbWrite(void *Context, uint32_t Address, uint32_t Value)
@@ -206,7 +502,11 @@ static void TlbWrite(void *Context, uint32_t Address, uint32_t Value)
     if (m->ExpectedEntry) CHECK(*m->ExpectedEntry == m->Expected);
     ++m->Writes;
     if (Address == 0x57100cb8) m->Root = Value;
-    else { CHECK(Address == 0x57100cbc); m->Trigger = Value; }
+    else {
+        CHECK(Address == 0x57100cbc);
+        m->Trigger = Value;
+        if (m->LatchAfterTrigger) m->FaultLatched = TRUE;
+    }
 }
 static void TlbDelay(void *Context, uint32_t Us)
 { UNREFERENCED_PARAMETER(Context); CHECK(Us == 2); }
@@ -224,7 +524,7 @@ static void TestRoot(void)
     TG_GPU_ROOT_TABLE root = {0};
     DXGK_BUILDPAGINGBUFFER_FLUSHTLB flush = {.RootPageTableAddress={1,0,TG_GPU_TABLE_BYTES}};
     struct tlb_model model = {.Control=0x18000};
-    struct tg_gpu_power_io io = {&model,TlbRead,TlbWrite,NULL,NULL,TlbDelay};
+    struct tg_gpu_power_io io = {&model,TlbRead,TlbWrite,NULL,NULL,TlbDelay, NULL};
     struct tg_gpu_power power = {.owned=true,.ready=true};
     CHECK(TgGpuRootTableSize(&size)==PAGE_SIZE && size.NumberOfPte==512);
     size.NumberOfPte=513;
@@ -267,6 +567,37 @@ static void TestRoot(void)
     CHECK(instance[130]==0xfffff000 && instance[131]==0xff); /* no partial RAMIN write */
 }
 
+static void TestPitchMappings(void)
+{
+    static _Alignas(PAGE_SIZE) UINT64 entries[3 * TG_GPU_TABLE_ENTRIES];
+    const UINT64 physical = 0x90000000;
+    const UINT64 boundary = UINT64_C(1) << TG_GPU_DIRECTORY_SHIFT;
+    const TG_GPU_TABLE_SEGMENT segment = {
+        .Memory = {(HANDLE)2, entries, {.QuadPart=physical}, sizeof(entries)},
+        .SegmentId = 1
+    };
+    const DXGKARG_SETROOTPAGETABLE set = {.Address={1,0,0}, .NumEntries=2};
+    TG_GPU_ROOT_TABLE root;
+    UINT64 *first = entries + TG_GPU_TABLE_ENTRIES;
+    UINT64 *second = first + TG_GPU_TABLE_ENTRIES;
+    CHECK(NT_SUCCESS(TgGpuResolveRootTable(&segment, &set, &root)));
+    CHECK(tg_gpu_pde_small(physical + TG_GPU_TABLE_BYTES, &entries[0]));
+    CHECK(tg_gpu_pde_small(physical + 2 * TG_GPU_TABLE_BYTES, &entries[1]));
+    CHECK(tg_gpu_pte_4k(0x80000000, true, false, &first[TG_GPU_TABLE_ENTRIES - 1]));
+    CHECK(TgGpuCheckPitchRange(&segment, &root, boundary - 32, boundary, TG_GPU_PITCH_READ_ONLY));
+    CHECK(!TgGpuCheckPitchRange(&segment, &root, boundary - 32, boundary + 32, TG_GPU_PITCH_READ));
+    CHECK(tg_gpu_pte_4k(0x80001000, true, true, &second[0]));
+    CHECK(TgGpuCheckPitchRange(&segment, &root, boundary - 32, boundary + 32, TG_GPU_PITCH_READ_ONLY));
+    CHECK(tg_gpu_pte_4k(0x80001000, false, true, &second[0]));
+    CHECK(TgGpuCheckPitchRange(&segment, &root, boundary - 32, boundary + 32, TG_GPU_PITCH_READ));
+    CHECK(!TgGpuCheckPitchRange(&segment, &root, boundary - 32, boundary + 32, TG_GPU_PITCH_WRITE));
+    CHECK(TgGpuCheckPitchRange(&segment, &root, boundary, boundary + 32, TG_GPU_PITCH_WRITE));
+    CHECK(tg_gpu_pte_4k_kind(0x80001000, true, true, TG_GPU_PTE_KIND_GENERIC_16BX2, &second[0]));
+    CHECK(!TgGpuCheckPitchRange(&segment, &root, boundary - 32, boundary + 32, TG_GPU_PITCH_READ));
+    CHECK(tg_gpu_pde_small(physical + sizeof(entries), &entries[1]));
+    CHECK(!TgGpuCheckPitchRange(&segment, &root, boundary - 32, boundary + 32, TG_GPU_PITCH_READ));
+}
+
 static NTSTATUS Resolve(PVOID Context, UINT Segment, UINT64 Offset, SIZE_T Bytes, UINT64 *Address)
 {
     UNREFERENCED_PARAMETER(Context);
@@ -287,12 +618,12 @@ static void TestPagingBuffer(void)
     TG_GPU_ROOT_TABLE root = {0};
     DXGKARG_SETROOTPAGETABLE set = {.Address={1,0,TG_GPU_TABLE_BYTES},.NumEntries=1};
     TG_GPU_PAGING_BUILD build = {&segment,TG_GPU_TABLE_BYTES,&root,
-        scratch,TG_GPU_TABLE_ENTRIES,TRUE,TRUE};
+        scratch,TG_GPU_TABLE_ENTRIES,TRUE,TRUE,NULL};
     DXGK_PTE ptes[3] = {0};
     DXGKARG_BUILDPAGINGBUFFER args = {0}, flush = {0};
     UINT64 *entries = (UINT64 *)segment_bytes;
     struct tlb_model model = {.Control=0x18000,.ExpectedEntry=&entries[7],.Expected=UINT64_C(0x101700011)};
-    struct tg_gpu_power_io io = {&model,TlbRead,TlbWrite,NULL,NULL,TlbDelay};
+    struct tg_gpu_power_io io = {&model,TlbRead,TlbWrite,NULL,NULL,TlbDelay, NULL};
     struct tg_gpu_power power = {.owned=true,.ready=true};
     SIZE_T prefix, bytes, completed = 99;
     UINT saved, i;
@@ -378,17 +709,42 @@ static void TestPagingBuffer(void)
     CHECK(!completed && step.RecordBytes==end-copy_offset && !step.Operation.fill &&
         step.Operation.source==0x1030 && step.Operation.destination==0x2030 && step.Operation.bytes==4000);
 
-    /* VidMm carries an NVK image's block-linear kind in DriverProtection. */
+    /* VidMm carries an NVK color or depth/stencil kind in DriverProtection. */
     args.pDmaBuffer=commands;args.DmaSize=sizeof(commands);
     args.UpdatePageTable.StartIndex=10;args.UpdatePageTable.NumPageTableEntries=1;
     ptes[0]=(DXGK_PTE){.Valid=1,.ReadOnly=1,.Segment=1,.PageAddress=1};
     args.UpdatePageTable.DriverProtection=0xff;
     CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_NOT_SUPPORTED && args.pDmaBuffer==commands);
-    args.UpdatePageTable.DriverProtection=TG_GPU_PTE_KIND_GENERIC_16BX2;
+    args.UpdatePageTable.DriverProtection=0x02; /* Compressed Z16. */
+    CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_NOT_SUPPORTED && args.pDmaBuffer==commands);
+    args.UpdatePageTable.DriverProtection=0x101; /* Bits above the kind field. */
+    CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_NOT_SUPPORTED && args.pDmaBuffer==commands);
+    const UINT8 kinds[] = {0xfe, 0x01, 0x11, 0x2a, 0x46, 0x7b, 0xc3};
+    for (UINT i = 0; i < sizeof(kinds); i++) {
+        args.pDmaBuffer=commands;args.DmaSize=sizeof(commands);
+        args.UpdatePageTable.DriverProtection=kinds[i];
+        CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_SUCCESS);
+        bytes=(UCHAR *)args.pDmaBuffer-commands;
+        CHECK(TgGpuExecutePagingBuffer(&segment,commands,bytes,TRUE,&io,&power,&completed,NULL)==STATUS_SUCCESS);
+        CHECK(completed==bytes && entries[10]==(((UINT64)kinds[i]<<36)|UINT64_C(0x100900015)));
+    }
+
+    /* PAL4: level 1, GPU_PHYSICAL, NULL allocation, DriverProtection 0xfe.
+     * It must produce the same table pointer as the pitch-only request. */
+    args.pDmaBuffer=commands;args.DmaSize=sizeof(commands);
+    args.UpdatePageTable.PageTableLevel=1;
+    args.UpdatePageTable.hAllocation=NULL;
+    args.UpdatePageTable.DriverProtection=0xfe;
+    ptes[0]=(DXGK_PTE){.Valid=1,.Segment=1,.PageAddress=TG_GPU_TABLE_BYTES>>PAGE_SHIFT};
     CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_SUCCESS);
     bytes=(UCHAR *)args.pDmaBuffer-commands;
     CHECK(TgGpuExecutePagingBuffer(&segment,commands,bytes,TRUE,&io,&power,&completed,NULL)==STATUS_SUCCESS);
-    CHECK(completed==bytes && entries[10]==((UINT64_C(0xfe)<<36)|UINT64_C(0x100900015)));
+    CHECK(completed==bytes && entries[10]==UINT64_C(0x0090020500000000));
+    args.pDmaBuffer=commands;args.DmaSize=sizeof(commands);
+    args.UpdatePageTable.DriverProtection=0xff;
+    CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_NOT_SUPPORTED && args.pDmaBuffer==commands);
+    CHECK(entries[10]==UINT64_C(0x0090020500000000));
+    args.UpdatePageTable.PageTableLevel=0;
 
     /* Mandatory immediate initialization accepts a different CPU alias only
      * when every page resolves to the owned contiguous table span.
@@ -397,8 +753,12 @@ static void TestPagingBuffer(void)
     args.UpdatePageTable.UpdateMode=DXGK_PAGETABLEUPDATE_CPU_VIRTUAL;
     args.UpdatePageTable.PageTableAddress.CpuVirtual=alias_bytes;
     args.UpdatePageTable.StartIndex=12;args.UpdatePageTable.NumPageTableEntries=1;
-    ptes[0].Valid=1;ptes[0].Segment=1;ptes[0].PageAddress=1;
-    CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_NOT_SUPPORTED);
+    ptes[0]=(DXGK_PTE){.Valid=1,.ReadOnly=1,.Segment=1,.PageAddress=1};
+    UINT64 previous=entries[12];
+    args.UpdatePageTable.DriverProtection=0xfe;
+    CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_NOT_SUPPORTED && entries[12]==previous);
+    args.UpdatePageTable.DriverProtection=0xff;
+    CHECK(TgGpuBuildPagingBuffer(&args,&build)==STATUS_NOT_SUPPORTED && entries[12]==previous);
     args.UpdatePageTable.DriverProtection=0;ptes[0].ReadOnly=0;
     CHECK(NT_SUCCESS(TgGpuBuildPagingBuffer(&args,&build)));
     CHECK(entries[12]==UINT64_C(0x100900011));
@@ -422,6 +782,50 @@ static void TestPagingBuffer(void)
     for (i=0;i<sizeof(commands);++i) CHECK(commands[i]==0xcc);
     for (i=0;i<128;++i) CHECK(entries[i]==UINT64_C(0xa5a5a5a5a5a5a5a5));
     for (;i<TG_GPU_TABLE_ENTRIES;++i) CHECK(entries[i]==0);
+
+    /* B11 / T2 regression: UPDATE + FLUSH batch under TgGpuExecutePagingBufferChecked:
+     * latching fault on FLUSH's very first SPACE read MUST write 0 PDB/TRIGGER words
+     * and report CompletedBytes equal only to the preceding UPDATE record! */
+    {
+        DXGKARG_BUILDPAGINGBUFFER b = {0}, fl = {0};
+        DXGK_PTE p = {.Valid=1, .Segment=1, .PageAddress=1};
+        b.Operation = DXGK_OPERATION_UPDATE_PAGE_TABLE;
+        b.pDmaBuffer = commands; b.DmaSize = sizeof(commands);
+        b.UpdatePageTable.PageTableLevel = 0;
+        b.UpdatePageTable.UpdateMode = DXGK_PAGETABLEUPDATE_GPU_PHYSICAL;
+        b.UpdatePageTable.PageTableAddress.GpuPhysical = (D3DGPU_PHYSICAL_ADDRESS){1,0,0};
+        b.UpdatePageTable.StartIndex = 0; b.UpdatePageTable.NumPageTableEntries = 1;
+        b.UpdatePageTable.pPageTableEntries = &p;
+        CHECK(TgGpuBuildPagingBuffer(&b, &build) == STATUS_SUCCESS);
+        const SIZE_T update_len = (UCHAR *)b.pDmaBuffer - commands;
+        fl.Operation = DXGK_OPERATION_FLUSH_TLB;
+        fl.pDmaBuffer = b.pDmaBuffer;
+        fl.DmaSize = (UINT)(sizeof(commands) - update_len);
+        fl.FlushTlb.RootPageTableAddress = set.Address;
+        CHECK(TgGpuBuildPagingBuffer(&fl, &build) == STATUS_SUCCESS);
+        const SIZE_T batch_len = (UCHAR *)fl.pDmaBuffer - commands;
+
+        model = (struct tlb_model){.Control = 0x18000, .LatchOnSpaceRead = TRUE};
+        const struct tg_gpu_commit_guard guard = {
+            PagingTestAbort, PagingTestAcquire, PagingTestWrite32, &model
+        };
+        volatile LONG last_kind = 0;
+        completed = 0;
+        CHECK(TgGpuExecutePagingBufferChecked(&segment, commands, batch_len, TRUE,
+              &io, &power, &completed, NULL, &guard, &last_kind) == STATUS_DEVICE_DATA_ERROR);
+        CHECK(completed == update_len && model.Writes == 0 &&
+              model.ReadsAfterFault == 0 && last_kind == 2);
+
+        /* B11 v5 counterexample (T2): fault latches immediately after TRIGGER
+         * write -> 2 writes (PDB+TRIGGER), ZERO post-fault FB_MMU reads, and
+         * CompletedBytes retains only the finished UPDATE prefix! */
+        model = (struct tlb_model){.Control = 0x18000, .LatchAfterTrigger = TRUE};
+        completed = 0;
+        CHECK(TgGpuExecutePagingBufferChecked(&segment, commands, batch_len, TRUE,
+              &io, &power, &completed, NULL, &guard, &last_kind) == STATUS_DEVICE_DATA_ERROR);
+        CHECK(completed == update_len && model.Writes == 2 &&
+              model.ReadsAfterFault == 0 && last_kind == 2);
+    }
 }
 
 void start(void)
@@ -429,14 +833,18 @@ void start(void)
     DXGK_PTE ptes[3] = {0};
     DXGK_BUILDPAGINGBUFFER_UPDATEPAGETABLE u = {0};
     TG_GPU_PAGE_UPDATE_TARGET target = {table, sizeof(table), scratch,
-        TG_GPU_TABLE_ENTRIES, TRUE, TRUE, Resolve, NULL};
+        TG_GPU_TABLE_ENTRIES, TRUE, TRUE, Resolve, NULL, NULL};
     DXGK_PAGE_TABLE_LEVEL_DESC desc;
     UINT64 before;
     ULONG i, written;
     static const char message[] = "PASS: WDK physical system/table PTEs, multipass ordering, alias bounds and TLB failures\r\n";
     TestResources();
+    TestDisplayResources();
+    TestNvdecResources();
+    TestDisplayFlip();
     TestSegment();
     TestRoot();
+    TestPitchMappings();
     TestPagingBuffer();
     for (i = 0; i < TG_GPU_TABLE_ENTRIES; ++i) table[i] = UINT64_C(0xa5a5a5a5a5a5a5a5);
     u.PageTableAddress.CpuVirtual = table;

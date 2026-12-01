@@ -9,6 +9,9 @@ typedef struct _TG_GPU_PLATFORM {
     HANDLE Bridge;      /* SPB target 0x1C (MAX77621 GPU); nonzero = platform open */
     HANDLE Pmic620;     /* SPB target 0x3C (MAX77620, shared) */
     NTSTATUS IoStatus;
+    /* Set by the adapter when hardware isolation is proven (shared with the T214 layer;
+     * Erista has no cross-reload rail owner, so nothing consumes it beyond the adapter). */
+    BOOLEAN PreservedGpuIsolated;
 } TG_GPU_PLATFORM;
 
 /* PASSIVE, serialized lifetime; mappings remain owned by the caller.
@@ -22,4 +25,13 @@ NTSTATUS TgGpuPlatformPreflight(TG_GPU_PLATFORM *,UCHAR *PmicAddress);
  * delays that sleep are PASSIVE worker operations, as in the diagnostic.
  */
 struct tg_gpu_power_io TgGpuPlatformIo(TG_GPU_PLATFORM *);
+
+/* Entry points the T214 Windows layer calls for its SwitchFan-shared rail. Erista owns
+ * the MAX77621 rail directly through its own SPB targets, so these are intentionally
+ * inert: there is no provider to hand a rail to and no unresolved rail to retry. */
+VOID TgGpuSetPlatformDriverObject(PVOID DriverObject);
+NTSTATUS TgGpuPlatformAbandonRail(TG_GPU_PLATFORM *,UCHAR PmicAddress);
+VOID TgGpuPlatformRefreshIsolation(TG_GPU_PLATFORM *,const TG_GPU_RESOURCES *);
+VOID TgGpuHandOffUnresolvedRail(TG_GPU_PLATFORM *,BOOLEAN GpuIsolated);
+NTSTATUS TgGpuRetryUnresolvedRailRelease(VOID);
 #endif

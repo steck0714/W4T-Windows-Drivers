@@ -12,12 +12,12 @@ size/flag drift gives a KMD that misreads UMD requests. The headers carry _Stati
 so compiling them also checks the layout."""
 import argparse, hashlib, pathlib, subprocess, sys, tempfile
 
-UPSTREAM = "ruje0504-2/mesa-switch-woa 4b002d5"
+UPSTREAM = "ruje0504-2/mesa-switch-woa 2ba0c60"
 HERE = pathlib.Path(__file__).resolve().parent.parent
 KMD = HERE / "drivers/t210-icosa/drivers/TegraGpu/windows"
 UMD = HERE / "drivers/t210-icosa/drivers/TegraGpu/tools/nvkmd_windows"
 FILES = {  # file -> directory it must live in
-    "adapter_abi.h": KMD, "allocation_abi.h": KMD, "submit_abi.h": KMD, "nvdec_abi.h": KMD,
+    "adapter_abi.h": KMD, "allocation_abi.h": KMD, "submit_abi.h": KMD, "nvdec_abi.h": KMD, "nvdec_escape_abi.h": KMD,
     "kmt_abi.h": UMD,
 }
 # --- PINS (sha256 of the upstream file at the commit named in UPSTREAM) ---
@@ -26,6 +26,7 @@ PINS = {
     "allocation_abi.h": "860bbf9c80475c7a853d182cea53ef70a03ef9a5e662aa06c04cf9001aa31ecd",
     "kmt_abi.h": "23f93d58cde3f893463270d263ba07ef3ad5523dbf2692b93fd7b2a2a1255a41",
     "nvdec_abi.h": "4dc45cc8e525577f3684c2b96c42b4bbd6ad353f1bb054a83cc81a448ae95e39",
+    "nvdec_escape_abi.h": "75bb8efd6e74f659682da51abe72e993249dfec9017abdb4abeb9121f0beeca0",
     "submit_abi.h": "9359c37d2474e67363d24f1f87573015b5cf73ed1d926f55aac7876071de5d9f",
 }
 def sha(p): return hashlib.sha256(p.read_bytes()).hexdigest()

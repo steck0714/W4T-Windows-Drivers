@@ -40,6 +40,41 @@ NTSTATUS TgGpuResolveRootTable(const TG_GPU_TABLE_SEGMENT *Segment,
     return STATUS_SUCCESS;
 }
 
+BOOLEAN TgGpuCheckPitchRange(const TG_GPU_TABLE_SEGMENT *Segment,
+    const TG_GPU_ROOT_TABLE *Root, UINT64 Base, UINT64 End, enum tg_gpu_pitch_access Access)
+{
+    PVOID mapping;
+    UINT64 address;
+    PAGED_CODE();
+    if (!Segment || !Root || !Root->Valid || Root->Address.SegmentId != Segment->SegmentId ||
+        Root->Entries > TG_GPU_TABLE_ENTRIES || Root->Entries > Root->Bytes / sizeof(UINT64) ||
+        Root->VaLimit != (UINT64)Root->Entries << TG_GPU_DIRECTORY_SHIFT ||
+        Base >= End || End > Root->VaLimit)
+        return FALSE;
+    if (!NT_SUCCESS(TgGpuMapTableSegment(Segment, Root->Address.SegmentOffset,
+                                        Root->Bytes, &mapping, &address)) ||
+        address != Root->DeviceAddress)
+        return FALSE;
+    const volatile UINT64 *directory = mapping;
+    const UINT64 segment_base = (UINT64)Segment->Memory.SystemPhysicalAddress.QuadPart;
+    for (UINT64 va = Base & ~(UINT64)(PAGE_SIZE - 1); va < End;) {
+        struct tg_gpu_va_indices index;
+        if (!tg_gpu_va_indices(va, &index) ||
+            !tg_gpu_decode_pde_small(directory[index.directory], &address) ||
+            address < segment_base ||
+            !NT_SUCCESS(TgGpuMapTableSegment(Segment, address - segment_base,
+                                            TG_GPU_TABLE_BYTES, &mapping, &address)))
+            return FALSE;
+        const volatile UINT64 *leaf = mapping;
+        for (UINT page = index.small_page; page < TG_GPU_TABLE_ENTRIES && va < End;
+             ++page, va += PAGE_SIZE) {
+            if (!tg_gpu_pte_allows_pitch_access(leaf[page], Access))
+                return FALSE;
+        }
+    }
+    return TRUE;
+}
+
 NTSTATUS TgGpuWriteRootInstance(const TG_GPU_ROOT_TABLE *Root,
     const TG_GPU_PRIVATE_MEMORY *Instance, BOOLEAN ContextIdle)
 {
@@ -58,13 +93,14 @@ NTSTATUS TgGpuWriteRootInstance(const TG_GPU_ROOT_TABLE *Root,
     words[129] = (UINT32)(pdb >> 32);
     words[130] = (UINT32)limit & ~0xfffu;
     words[131] = (UINT32)(limit >> 32);
-    KeMemoryBarrier();
+    TgGpuDataSyncBarrier();
     return STATUS_SUCCESS;
 }
 
-NTSTATUS TgGpuFlushRootTable(const TG_GPU_ROOT_TABLE *Root,
+NTSTATUS TgGpuFlushRootTableChecked(const TG_GPU_ROOT_TABLE *Root,
     const DXGK_BUILDPAGINGBUFFER_FLUSHTLB *Args,
-    const struct tg_gpu_power_io *Io, const struct tg_gpu_power *Power)
+    const struct tg_gpu_power_io *Io, const struct tg_gpu_power *Power,
+    const struct tg_gpu_commit_guard *Guard)
 {
     enum tg_gpu_tlb_result result;
     if (!Root || !Root->Valid || !Args || TG_PA_PADDING(Args->RootPageTableAddress) ||
@@ -78,14 +114,21 @@ NTSTATUS TgGpuFlushRootTable(const TG_GPU_ROOT_TABLE *Root,
     /* Full-root invalidate covers the requested subrange too. Publish all
      * uncached CPU PTE writes before issuing the actual hardware operation.
      */
-    KeMemoryBarrier();
-    result = tg_gpu_tlb_invalidate(Io, Power, Root->DeviceAddress);
+    TgGpuDataSyncBarrier();
+    result = tg_gpu_tlb_invalidate_checked(Io, Power, Root->DeviceAddress, Guard);
     switch (result) {
     case TG_GPU_TLB_OK: return STATUS_SUCCESS;
     case TG_GPU_TLB_NOT_READY: return STATUS_DEVICE_NOT_READY;
     case TG_GPU_TLB_NO_SPACE:
     case TG_GPU_TLB_TIMEOUT: return STATUS_IO_TIMEOUT;
-    case TG_GPU_TLB_IO_ERROR: return STATUS_DEVICE_DATA_ERROR;
+    case TG_GPU_TLB_IO_ERROR:
+    case TG_GPU_TLB_FAULT: return STATUS_DEVICE_DATA_ERROR;
     default: return STATUS_INVALID_PARAMETER;
     }
+}
+NTSTATUS TgGpuFlushRootTable(const TG_GPU_ROOT_TABLE *Root,
+    const DXGK_BUILDPAGINGBUFFER_FLUSHTLB *Args,
+    const struct tg_gpu_power_io *Io, const struct tg_gpu_power *Power)
+{
+    return TgGpuFlushRootTableChecked(Root, Args, Io, Power, NULL);
 }

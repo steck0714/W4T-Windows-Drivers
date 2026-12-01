@@ -268,7 +268,7 @@ enum tg_gpu_frontend_result tg_gpu_frontend_gr_prepare(const struct tg_gpu_power
         put(io, t210_gr_force_run[i][0], t210_gr_force_run[i][1]);
     if (finish(io, s, TG_GPU_FE_OK) != TG_GPU_FE_OK)
         return (enum tg_gpu_frontend_result)s->result;
-    /* Both T214 engine slots use gm20b_therm_init_elcg_mode(ELCG_RUN):
+    /* Both T210 engine slots use gm20b_therm_init_elcg_mode(ELCG_RUN):
      * clock RUN plus power AUTO (required by hardware), preserving filters.
      */
     for (i = 0; i < 2; ++i) {

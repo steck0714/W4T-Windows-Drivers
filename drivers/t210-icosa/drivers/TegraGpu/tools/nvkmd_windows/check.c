@@ -36,7 +36,7 @@ int main(int argc, char **argv)
    if (r != VK_SUCCESS || api < VK_API_VERSION_1_0) { FreeLibrary(lib); return 7; }
    const VkApplicationInfo app = {
       .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
-      .pApplicationName = "T214 NVK identity check", .apiVersion = VK_API_VERSION_1_1,
+      .pApplicationName = "T210 NVK identity check", .apiVersion = VK_API_VERSION_1_1,
    };
    const VkInstanceCreateInfo ci = {
       .sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO, .pApplicationInfo = &app,

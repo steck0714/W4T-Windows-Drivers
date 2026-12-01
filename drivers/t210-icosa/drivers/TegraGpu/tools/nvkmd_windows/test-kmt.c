@@ -28,7 +28,7 @@ static LONG WINAPI query(const struct tg_kmt_query *q)
    *i = (struct tg_gpu_adapter_info){
       .version = TG_GPU_ADAPTER_ABI, .size = sizeof(*i), .flags = TG_GPU_ADAPTER_LUID_VALID,
       .memory_budget_bytes = TG_GPU_MEMORY_BUDGET_BYTES, .vendor = 0x10de,
-      .chipset = 0x12b, .sm = 53, .gr_class = 0xb197, .luid_low = 3, .luid_high = 4,
+      .chipset = 0x12e, .sm = 53, .gr_class = 0xb197, .luid_low = 3, .luid_high = 4,
    };
    switch (mode) {
    case 1: i->flags |= TG_GPU_ADAPTER_NATIVE_SUBMIT; break;

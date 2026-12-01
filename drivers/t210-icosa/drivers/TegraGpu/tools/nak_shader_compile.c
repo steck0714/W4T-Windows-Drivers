@@ -39,7 +39,7 @@ int main(int argc, char **argv)
    if (spv[0] != 0x07230203) return 1;
 
    struct nv_device_info dev = {
-      .type = NV_DEVICE_TYPE_SOC, .chipset = 0x12b,
+      .type = NV_DEVICE_TYPE_SOC, .chipset = 0x12e,
       .sm = 53, .gpc_count = 1, .tpc_count = 2, .mp_per_tpc = 1,
       .max_warps_per_mp = 64, .cls_eng3d = 0xb197,
    };

@@ -55,7 +55,7 @@ enum tg_gpu_frontend_result tg_gpu_frontend_flush_checked(const struct tg_gpu_po
  */
 enum tg_gpu_frontend_result tg_gpu_frontend_gr_prepare(const struct tg_gpu_power_io *,
     const struct tg_gpu_power *, struct tg_gpu_frontend_status *);
-/* Release the T214 copy engine sharing runlist zero before channel admission.
+/* Release the T210 copy engine sharing runlist zero before channel admission.
  * TOP must identify CE2/reset 21 on that runlist. Caller resets owned_mask
  * before draining/freeing any backing, including on a partial failure. */
 enum tg_gpu_frontend_result tg_gpu_frontend_ce_prepare(const struct tg_gpu_power_io *,

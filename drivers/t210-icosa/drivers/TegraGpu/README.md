@@ -8,6 +8,22 @@ The default build produces a kernel static library. `--probe` also builds a
 System-class KMDF test driver and its SwitchFan PMIC bridge. These are **not**
 a display miniport or Vulkan ICD. They keep the working POST display driver.
 
+## 2026-12-01: display / NVDEC / core sync from t214-hoag (unverified on hardware)
+
+The core, GM20B-shared platform code, display controller (DC, portrait scanout), NVDEC platform and the Windows
+layer were re-based on `drivers/t214-hoag/TegraGpu` (ruje0504-2/mesa-switch-woa `2ba0c60`, display-integrated).
+Erista-specific parts stay as before: MAX77621 GPU rail (SPB targets, GPIO6 of the MAX77620), legacy GPCPLL clock,
+chipset 0x12b, ACPI ID `SWOA0F02`. What differs from the Lite port:
+
+- No SwitchFan rail bridge, no DVFS and no EMC vote: `windows/dvfs.c` is an inert stub (fixed 460.8 MHz profile) and the
+  shared-rail entry points in `windows/platform_io.c` are no-ops.
+- NVDEC clock: `windows/host1x_clock.c` has no clock owner to lease from. It reports vdd_core read from MAX77620 SD0
+  (600 mV + reg x 12.5 mV; hekate `bdk/soc/hw_init.c` sets 1.125 V on Erista) and the adapter reads PLLP_BASE (0x600060A0)
+  and the Host1x source (0x60006180) through read-only resource views. CAR layout, NVDEC source 0x698 and enable bit Y[2]
+  match hekate `bdk/soc/clock.c`. The ACPI NVDEC bundle gained the `PllpBase` view (13 resources).
+- POST framebuffer 0xF5A00000, 720x1280 (hekate `bdk/memory_map.h`, same for Erista and Mariko).
+- The Windows layer is compiled only by CI; the display package and NVDEC were not run on a device.
+
 Build with LLVM and the official Windows WDK/SDK headers. `WDK_INCLUDE` and
 `SDK_INCLUDE` denote their versioned Include directories; the script targets
 ARM64 and the Windows 11 22H2 baseline, using WDDM 2.4 private-memory
@@ -20,10 +36,12 @@ repository or built into the `.sys`. The probe loads without them; the render ad
 From the repository root:
 
 ```sh
-git clone --depth 1 https://github.com/danfromtico/mesa-switch.git build/mesa-switch
-git -C build/mesa-switch checkout 0ff52079ca9e9e837ed27eb95a8d239f439a1864
-python3 drivers/TegraGpu/tools/build.py \
-  --mesa build/mesa-switch \
+git init -q build/mesa-switch-woa
+git -C build/mesa-switch-woa remote add origin https://github.com/ruje0504-2/mesa-switch-woa.git
+git -C build/mesa-switch-woa fetch --depth 1 origin 2ba0c602ba2a57fb79567a50e5b5508b667bbae0
+git -C build/mesa-switch-woa checkout FETCH_HEAD
+python3 drivers/t210-icosa/drivers/TegraGpu/tools/build.py \
+  --mesa build/mesa-switch-woa \
   --wdk-include "$WDK_INCLUDE" --sdk-include "$SDK_INCLUDE" \
   --out build/tegra-gpu --probe
 # optional, host tests on the real files: --gr-firmware "$GR_FIRMWARE" --acr-firmware "$ACR_FIRMWARE"
