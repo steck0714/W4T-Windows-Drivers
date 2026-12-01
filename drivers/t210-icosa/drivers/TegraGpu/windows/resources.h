@@ -7,12 +7,25 @@
 #include "nvdec_abi.h"
 #include "../platform/t210_resources.h"
 
+/* Opt-in, hardware-unverified Erista NVDEC/NVJPG cold power-up (build.py
+ * --erista-nvdec-cold-power). Off: PMC and the CAR X bank stay write-denied. */
+#ifndef TG_ERISTA_NVDEC_COLD_POWER
+#define TG_ERISTA_NVDEC_COLD_POWER 0
+#endif
+
 enum tg_nvdec_aperture_resource {
 #define NVDEC_APERTURE(name, base, size, writable) TgNvdec##name,
     T210_NVDEC_RESOURCES(NVDEC_APERTURE)
 #undef NVDEC_APERTURE
     TgNvdecApertureCount
 };
+/* CarOvr (CAR 0x554) is needed only by the opt-in cold power-up. An ACPI
+ * bundle without it stays fully usable for the inherited-idle path. */
+#if TG_ERISTA_NVDEC_COLD_POWER
+#define TG_NVDEC_REQUIRED_MASK ((1u << TgNvdecApertureCount) - 1u)
+#else
+#define TG_NVDEC_REQUIRED_MASK (((1u << TgNvdecApertureCount) - 1u) & ~(1u << TgNvdecCarOvr))
+#endif
 
 enum tg_gpu_aperture {
     TgGpuRegisters,

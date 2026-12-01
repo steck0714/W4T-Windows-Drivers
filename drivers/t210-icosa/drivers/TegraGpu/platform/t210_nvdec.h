@@ -95,14 +95,26 @@ bool tg_nvdec_platform_direct_dma(const struct tg_nvdec_platform_io *io);
  * This intersects normal/SLT B01 limits and keeps NVDEC at204MHz. No writes. */
 bool tg_nvdec_platform_clocks_supported(uint32_t pllp_base, uint32_t host_source,
                                       uint32_t core_boot_floor_uv);
+/* Register-write policy for the Windows adapter: true only for a write the
+ * Erista cold power-up sequence itself issues (PMC toggle/remove-clamping for
+ * ids 25/26, CAR X/Y clock set/clear limited to the SLCG, NVDEC and NVJPG bits,
+ * Y reset set/clear for NVDEC/NVJPG, CAR 0x554 changing only bits 9|31, MC 0x970
+ * clearing only the NVDEC (5) / NVJPG (8) hot-reset bits). `old`
+ * is the current register value, used only for 0x554. Callers apply it only
+ * when cold power-up is enabled; the inherited-idle writes stay separate. */
+bool tg_nvdec_platform_cold_write_allowed(enum tg_nvdec_aperture ap,
+                                          uint32_t offset, uint32_t value,
+                                          uint32_t old);
 /* p must be freshly zeroed or successfully shut down. The caller holds the
  * adapter's lifecycle/MC lock and reserves channel/syncpt until shutdown
  * succeeds. A failed init may retain ownership: call shutdown, never zero it.
  * Only the validated inherited-idle state is admitted. Cold partition
- * power-up runs only on Erista with owner->allow_erista_cold_power, and only
- * when both partitions are gated; a partially powered pair returns POWER with
- * no writes. A cold attempt that fails after a partition powered on leaves it
- * powered (never power-gated back); retry needs a restart. */
+ * power-up runs only on Erista with owner->allow_erista_cold_power. It follows
+ * L4T tegra210_pg_nvdec_unpowergate(): NVJPG first, then NVDEC; an already
+ * powered NVJPG (unclamped, in reset) is skipped, while NVDEC without NVJPG,
+ * a clamped NVJPG or a busy PMC toggle return POWER/OWNERSHIP with no writes.
+ * A cold attempt that fails after a partition powered on leaves it powered
+ * (never power-gated back); retry needs a restart. */
 enum tg_nvdec_platform_result tg_nvdec_platform_init(
     const struct tg_nvdec_platform_io *io, struct tg_nvdec_platform *p,
     uint32_t channel, uint32_t syncpt,

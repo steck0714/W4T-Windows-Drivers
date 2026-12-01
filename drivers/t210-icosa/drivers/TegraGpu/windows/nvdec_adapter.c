@@ -59,6 +59,10 @@ static volatile ULONG *register_address(TG_GPU_ADAPTER *a,
         phys=0x70019000u+off; break;
     default: goto invalid;
     }
+    /* CAR X clock words 0x280..0x28c belong to the GPU's own CarX view. */
+    if (ap==TG_NVDEC_AP_CAR && TG_ERISTA_NVDEC_COLD_POWER && phys>=0x60006280u &&
+        phys<=0x6000628cu && r->Mapping[TgGpuCarX])
+        return (volatile ULONG *)((PUCHAR)r->Mapping[TgGpuCarX]+phys-0x60006280u);
     for (UINT i=0;i<TgNvdecApertureCount;++i)
         if (phys>=bases[i] && phys-bases[i]<=sizes[i]-sizeof(ULONG) && r->NvdecMapping[i])
             return (volatile ULONG *)((PUCHAR)r->NvdecMapping[i]+phys-bases[i]);
@@ -76,11 +80,18 @@ static void write32(void *ctx, enum tg_nvdec_aperture ap, uint32_t off, uint32_t
     TG_GPU_ADAPTER *a=ctx;
     BOOLEAN allowed=FALSE;
     if (ap==TG_NVDEC_AP_NVDEC) allowed=TRUE;
-    else if (ap==TG_NVDEC_AP_CAR) {
-        allowed=off==0x698u || ((off==0x29cu || off==0x2a0u || off==0x2a8u || off==0x2acu) && value==(1u<<2));
+    else if (ap==TG_NVDEC_AP_CAR || ap==TG_NVDEC_AP_PMC) {
+        if (ap==TG_NVDEC_AP_CAR)
+            allowed=off==0x698u || ((off==0x29cu || off==0x2a0u || off==0x2a8u || off==0x2acu) && value==(1u<<2));
+        if (!allowed && TG_ERISTA_NVDEC_COLD_POWER) {
+            ULONG old=off==0x554u ? read32(ctx,ap,off) : 0;
+            allowed=tg_nvdec_platform_cold_write_allowed(ap,off,value,old);
+        }
     } else if (ap==TG_NVDEC_AP_MC && off==0x970u) {
         ULONG old=read32(ctx,ap,off);
         allowed=old!=MAXULONG && !((old^value)&~(1u<<5));
+        if (!allowed && TG_ERISTA_NVDEC_COLD_POWER)
+            allowed=tg_nvdec_platform_cold_write_allowed(ap,off,value,old);
     } else if (ap==TG_NVDEC_AP_HOST1X) {
         if (off==0x21acu) {
             ULONG old=read32(ctx,ap,off);
@@ -273,7 +284,7 @@ static NTSTATUS create_locked(TG_GPU_ADAPTER *a, TG_GPU_DEVICE *device)
     v->Operation="assigned resources";
     v->HostSource=v->PllpBase=v->CoreBootFloorUv=0;
     for (UINT i=0;i<TgNvdecApertureCount;++i)
-        if (!a->Resources.NvdecMapping[i]) return STATUS_DEVICE_NOT_READY;
+        if (!a->Resources.NvdecMapping[i] && (TG_NVDEC_REQUIRED_MASK & (1u<<i))) return STATUS_DEVICE_NOT_READY;
     if (!a->Resources.Mapping[TgGpuHidrev] || !a->Resources.Mapping[TgGpuMcFlush]) return STATUS_DEVICE_NOT_READY;
     struct tg_nvdec_platform_io io={a,read32,write32,delay_us};
     v->Operation="live SMMU route";
@@ -302,9 +313,9 @@ static NTSTATUS create_locked(TG_GPU_ADAPTER *a, TG_GPU_DEVICE *device)
             struct tg_nvdec_platform_owner owner={a,
                 READ_REGISTER_ULONG((PULONG)a->Resources.Mapping[TgGpuHidrev]),
                 pllp,clock_acquire,clock_release,clock_live,
-                /* write32 above denies PMC and the CAR X bank, so the cold
-                 * power-up path cannot run here even if this were set. */
-                false};
+                /* Cold power-up runs only in a build that opted in; write32
+                 * above then admits exactly the writes that sequence issues. */
+                TG_ERISTA_NVDEC_COLD_POWER != 0};
             status=TgNvdecCreate(&a->Engine.Dxgk,&io,&owner,VIDEO_CHANNEL,VIDEO_SYNCPOINT,&v->Backend);
         }
     }

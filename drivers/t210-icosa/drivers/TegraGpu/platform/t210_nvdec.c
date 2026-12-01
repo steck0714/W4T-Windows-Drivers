@@ -16,8 +16,10 @@
  * Optional Erista cold power-up (owner->allow_erista_cold_power, off by
  * default, never run for T210B01): follows CTCaer/switch-l4t-kernel-4.9
  * drivers/platform/tegra/powergate/powergate-t21x.c __tegra1xx_unpowergate().
- *  - PMC REMOVE_CLAMPING 0x34. Order per partition: toggle, partition clock,
- *    reset assert, clamp removal, reset release, SLCG workaround, clocks off.
+ *  - PMC REMOVE_CLAMPING 0x34. Partition order NVJPG, then NVDEC
+ *    (tegra210_pg_nvdec_unpowergate). Order per partition: toggle, partition clock,
+ *    reset assert, clamp removal, reset release, MC flush_done (hot-reset bit
+ *    5 NVDEC / 8 NVJPG of MC 0x970), SLCG workaround, clocks off.
  *  - SLCG workaround: clocks mc_capa/mc_cbpa (CAR X bits 7/8), mc_cdpa/mc_ccpa
  *    (CAR Y bits 8/9) and the sibling video clock are enabled, CAR 0x554
  *    LVL2_CLK_GATE_OVRE bits 9|31 are set, then both are undone. Clock bank
@@ -27,8 +29,8 @@
  *  - Deviations: only clocks this sequence turned on are turned off again
  *    (the L4T clk framework refcounts; raw SET/CLR here must not gate a clock
  *    another owner enabled), CAR 0x554 bits are restored to their prior value,
- *    and the MC hot-reset release stays with the existing NVDEC init below
- *    (NVJPG's is left untouched). The pair ends power-on, unclamped, reset
+ *    and NVDEC's MC hot-reset bit is cleared by flush_done as in L4T, then set
+ *    and cleared again by the existing NVDEC init below. The pair ends power-on, unclamped, reset
  *    asserted and clock-gated: exactly the inherited-idle state.
  * Not verified on hardware.
  */
@@ -75,6 +77,7 @@
 #define MC_FLUSH             0x970u
 #define MC_FLUSH_STATUS      0x974u
 #define MC_NVDEC_BIT         (1u << 5)
+#define MC_NVJPG_BIT         (1u << 8)   /* same MC_CLIENT_HOTRESET_CTRL word, mainline tegra210.c */
 #define HOST1X_CHANNEL_DMASTART 0x14u
 #define HOST1X_CHANNEL_DMAPUT   0x18u
 #define HOST1X_CHANNEL_DMAGET   0x1cu
@@ -323,6 +326,22 @@ static enum tg_nvdec_platform_result cold_slcg(
     return r;
 }
 
+/* L4T tegra210_pg_mc_flush_done(): after reset release and before the SLCG
+ * step the partition's MC hot-reset bit is cleared (mainline: unblock DMA =
+ * control &= ~bit). Only that one bit is cleared, and only if it is set. */
+static bool cold_mc_flush_done(const struct tg_nvdec_platform_io *io, uint32_t bit)
+{
+    uint32_t value = r32(io, TG_NVDEC_AP_MC, MC_FLUSH);
+
+    if (value == UINT32_MAX)
+        return false;
+    if (!(value & bit))
+        return true;
+    w32(io, TG_NVDEC_AP_MC, MC_FLUSH, value & ~bit);
+    value = r32(io, TG_NVDEC_AP_MC, MC_FLUSH);
+    return value != UINT32_MAX && !(value & bit);
+}
+
 /* One partition, L4T __tegra1xx_unpowergate() order. On failure after the
  * partition has powered on it stays powered (no power-gate-back path exists
  * here); clocks this sequence enabled are released and reset is re-asserted. */
@@ -363,6 +382,11 @@ static enum tg_nvdec_platform_result cold_partition(
         goto fail;
     io->delay_us(io->ctx, 10);
 
+    r = TG_NVDEC_PLATFORM_RESET;
+    if (!cold_mc_flush_done(io, pmc_id == PMC_NVDEC ? MC_NVDEC_BIT : MC_NVJPG_BIT))
+        goto fail;
+    io->delay_us(io->ctx, 10);
+
     r = cold_slcg(io, &c, own, sibling);
     if (r != TG_NVDEC_PLATFORM_OK)
         goto fail;
@@ -384,10 +408,11 @@ fail:
     return r;
 }
 
-/* Only when both video partitions are power-gated and no video clock is on.
- * Already powered pairs fall through to the normal admission; a partial pair
- * or a busy PMC toggle is refused without a single write. NVDEC first, then
- * NVJPG, which its SLCG step lists as a clock dependency. */
+/* L4T tegra210_pg_nvdec_unpowergate(): NVJPG's partition first, then NVDEC
+ * (NVDEC depends on NVJPG). Like L4T, a partition that is already powered is
+ * skipped. An NVJPG-only pair is completed only if NVJPG is unclamped and in
+ * reset; NVDEC powered without NVJPG, a busy PMC toggle or any live video
+ * clock is refused without a single write. */
 static enum tg_nvdec_platform_result erista_cold_power_up(
     const struct tg_nvdec_platform_io *io)
 {
@@ -403,14 +428,62 @@ static enum tg_nvdec_platform_result erista_cold_power_up(
         return TG_NVDEC_PLATFORM_ARGUMENT;
     if ((power & PMC_VIDEO_BITS) == PMC_VIDEO_BITS)
         return TG_NVDEC_PLATFORM_OK;
-    if ((power & PMC_VIDEO_BITS) || (toggle & PMC_TOGGLE_START))
+    if ((toggle & PMC_TOGGLE_START) || (power & (1u << PMC_NVDEC)))
         return TG_NVDEC_PLATFORM_POWER;
     if (gate & video_clocks)
         return TG_NVDEC_PLATFORM_OWNERSHIP;
-    r = cold_partition(io, PMC_NVDEC, CAR_NVDEC_BIT, CAR_NVJPG_BIT);
-    if (r != TG_NVDEC_PLATFORM_OK)
-        return r;
-    return cold_partition(io, PMC_NVJPG, CAR_NVJPG_BIT, CAR_NVDEC_BIT);
+    if (power & (1u << PMC_NVJPG)) {
+        const uint32_t clamp = r32(io, TG_NVDEC_AP_PMC, PMC_CLAMP_STATUS);
+        const uint32_t reset = r32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y);
+
+        if (clamp == UINT32_MAX || (clamp & (1u << PMC_NVJPG)))
+            return TG_NVDEC_PLATFORM_POWER;
+        if (reset == UINT32_MAX || !(reset & CAR_NVJPG_BIT))
+            return TG_NVDEC_PLATFORM_OWNERSHIP;
+    } else {
+        r = cold_partition(io, PMC_NVJPG, CAR_NVJPG_BIT, CAR_NVDEC_BIT);
+        if (r != TG_NVDEC_PLATFORM_OK)
+            return r;
+    }
+    return cold_partition(io, PMC_NVDEC, CAR_NVDEC_BIT, CAR_NVJPG_BIT);
+}
+
+bool tg_nvdec_platform_cold_write_allowed(enum tg_nvdec_aperture ap,
+                                          uint32_t offset, uint32_t value,
+                                          uint32_t old)
+{
+    const uint32_t y_clocks = CAR_NVDEC_BIT | CAR_NVJPG_BIT | CAR_SLCG_Y;
+
+    if (ap == TG_NVDEC_AP_PMC) {
+        if (offset == PMC_PWRGATE_TOGGLE)
+            return value == (PMC_TOGGLE_START | PMC_NVDEC) ||
+                   value == (PMC_TOGGLE_START | PMC_NVJPG);
+        if (offset == PMC_REMOVE_CLAMPING)
+            return value == (1u << PMC_NVDEC) || value == (1u << PMC_NVJPG);
+        return false;
+    }
+    if (ap == TG_NVDEC_AP_MC) {
+        /* flush_done: clear NVDEC (5) and/or NVJPG (8) hot-reset bits, nothing else. */
+        return offset == MC_FLUSH && old != UINT32_MAX &&
+               !((old ^ value) & ~(MC_NVDEC_BIT | MC_NVJPG_BIT)) && !(value & ~old);
+    }
+    if (ap != TG_NVDEC_AP_CAR)
+        return false;
+    switch (offset) {
+    case CAR_CLK_OUT_ENB_X_SET:
+    case CAR_CLK_OUT_ENB_X_CLR:
+        return value != 0 && !(value & ~CAR_SLCG_X);
+    case CAR_CLK_OUT_ENB_Y_SET:
+    case CAR_CLK_OUT_ENB_Y_CLR:
+        return value != 0 && !(value & ~y_clocks);
+    case CAR_RST_DEV_Y_SET:
+    case CAR_RST_DEV_Y_CLR:
+        return value == CAR_NVDEC_BIT || value == CAR_NVJPG_BIT;
+    case CAR_LVL2_CLK_GATE_OVRE:
+        return old != UINT32_MAX && !((old ^ value) & ~CAR_VIDEO_LVL2_OVR);
+    default:
+        return false;
+    }
 }
 
 enum tg_nvdec_platform_result tg_nvdec_platform_init(

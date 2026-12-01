@@ -40,6 +40,9 @@ parser.add_argument("--paging-stop-probe", action="store_true",
                     help="capture one unsupported paging return on the stop screen in a native trial")
 parser.add_argument("--render-gpu-khz", type=int, choices=(460800, 768000), default=460800,
                     help="fixed GPU clock; 460800 is the Erista default, 768000 the opt-in profile")
+parser.add_argument("--erista-nvdec-cold-power", action="store_true",
+                    help="EXPERIMENTAL, hardware-unverified: let the adapter run the Erista NVDEC/NVJPG PMC cold power-up "
+                         "(widens PMC/CAR write access; a wrong sequence can hang or brick a test console)")
 parser.add_argument("--nvdec-firmware", type=Path,
                     help="external nvidia/tegra210/nvdec.bin for NVDEC host tests")
 parser.add_argument("--nvdec-sample", type=Path,
@@ -49,6 +52,8 @@ if args.native_test_version is not None and (not (args.display or args.render) o
     parser.error("--native-test-version requires --display or --render and a version from 1 to 65535")
 if args.paging_stop_probe and args.native_test_version is None:
     parser.error("--paging-stop-probe requires --native-test-version")
+if args.erista_nvdec_cold_power and not (args.display or args.render):
+    parser.error("--erista-nvdec-cold-power requires --display or --render")
 if args.render_gpu_khz != 460800 and not (args.display or args.render):
     parser.error("the low-power render clock requires --display or --render")
 build_miniport = args.render or args.display
@@ -329,6 +334,7 @@ flags = ["--target=aarch64-pc-windows-msvc", "/nologo", "/c", "/kernel",
          "/D_ARM64_", "/DARM64", "/D_WIN64", "/D_WIN32_WINNT=0x0A00",
          "/DNTDDI_VERSION=0x0A00000C", "/DNDEBUG",
          f"/DTG_GPU_RENDER_KHZ={args.render_gpu_khz}",
+         *(["/DTG_ERISTA_NVDEC_COLD_POWER=1"] if args.erista_nvdec_cold_power else []),
          "/DDXGKDDI_INTERFACE_VERSION=DXGKDDI_INTERFACE_VERSION_WDDM2_6",
          *pa_defs,
          *[f"/I{p}" for p in mesa_includes], *[f"/imsvc{p}" for p in includes]]

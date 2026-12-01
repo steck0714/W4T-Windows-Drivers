@@ -53,7 +53,10 @@
 #define T210_GPU_EXTRA_RESOURCES(X) T210_GPU_POWER_RESOURCES(X) T210_GPU_ID_RESOURCES(X)
 #define T210_GPU_RESOURCE_COUNT 11
 
-/* Optional decode bundle, assigned to the same GPU0 PnP device. Erista has no
+/* CarOvr (CAR LVL2_CLK_GATE_OVRE 0x554) is written only by the opt-in Erista cold
+ * power-up SLCG step (bits 9|31, restored before it returns). CAR X words
+ * 0x280..0x28c reuse the GPU's own CarX mapping, not a new view.
+ * Optional decode bundle, assigned to the same GPU0 PnP device. Erista has no
  * SwitchFan clock owner, so the two CAR L words it needs (Host1x source, PLLP base)
  * are read-only views; nothing in CAR L is written. MC flush is already owned above.
  * SMMU views are read-only until an actual translation contract is selected.
@@ -71,8 +74,9 @@
     X(SmmuEn01,  0x70019228, 0x00000008, 0) \
     X(SmmuEn3,   0x70019234, 0x00000004, 0) \
     X(HostSource,0x60006180, 0x00000004, 0) \
-    X(PllpBase,  0x600060A0, 0x00000004, 0)
-#define T210_NVDEC_RESOURCE_COUNT 13
+    X(PllpBase,  0x600060A0, 0x00000004, 0) \
+    X(CarOvr,    0x60006554, 0x00000004, 1)
+#define T210_NVDEC_RESOURCE_COUNT 14
 
 /* Optional cold external-display bundle, Icosa/Iowa/Aula only. DCB/SOR1/
  * DPAUX1 from the fixed Switchroot SoC DTS. Narrow CAR/PMC/MC slices cover

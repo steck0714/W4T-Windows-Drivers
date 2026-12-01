@@ -26,7 +26,7 @@ static const struct { ULONG Base, Bytes; BOOLEAN Writable; } NvdecRanges[] = {
 #undef NVDEC_RANGE
 };
 _Static_assert(TgNvdecApertureCount == T210_NVDEC_RESOURCE_COUNT, "NVDEC resources");
-#define NVDEC_ALL_RESOURCES ((1u << TgNvdecApertureCount) - 1u)
+#define NVDEC_ALL_RESOURCES TG_NVDEC_REQUIRED_MASK
 static const struct { ULONG Base,Bytes;BOOLEAN Writable; } DockRanges[]={
 #define DOCK_RANGE(name,base,size,writable) {base,size,writable},
     T210_DOCK_RESOURCES(DOCK_RANGE)
@@ -56,14 +56,17 @@ static VOID map_nvdec_resources(const DXGKRNL_INTERFACE *Dxgk,
     ULONG i;
     if (s->status == TG_NVDEC_RESOURCES_INVALID)
         return;
-    if (s->resource_mask != NVDEC_ALL_RESOURCES) {
+    if ((s->resource_mask & NVDEC_ALL_RESOURCES) != NVDEC_ALL_RESOURCES) {
         s->status = s->resource_mask ? TG_NVDEC_RESOURCES_PARTIAL : TG_NVDEC_RESOURCES_ABSENT;
         return;
     }
     s->flags = TG_NVDEC_QUERY_RESOURCES_VALID;
     for (i = 0; i < TgNvdecApertureCount; i++) {
         PVOID mapping = NULL;
-        NTSTATUS status = Dxgk->DxgkCbMapMemory(Dxgk->DeviceHandle,
+        NTSTATUS status;
+        if (!(s->resource_mask & (1u << i)))
+            continue;   /* optional CarOvr absent from this ACPI bundle */
+        status = Dxgk->DxgkCbMapMemory(Dxgk->DeviceHandle,
             r->NvdecMemory[i].u.Memory.Start, NvdecRanges[i].Bytes,
             FALSE, FALSE, MmNonCached, &mapping);
         if (NT_SUCCESS(status) && !mapping)
@@ -75,7 +78,7 @@ static VOID map_nvdec_resources(const DXGKRNL_INTERFACE *Dxgk,
              * render device. Retain any failed-unmap pointer for StopDevice. */
             while (i) {
                 --i;
-                if (NT_SUCCESS(Dxgk->DxgkCbUnmapMemory(Dxgk->DeviceHandle,
+                if (r->NvdecMapping[i] && NT_SUCCESS(Dxgk->DxgkCbUnmapMemory(Dxgk->DeviceHandle,
                                                       r->NvdecMapping[i])))
                     r->NvdecMapping[i] = NULL;
             }

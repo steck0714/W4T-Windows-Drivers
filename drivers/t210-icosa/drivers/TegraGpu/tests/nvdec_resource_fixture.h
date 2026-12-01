@@ -103,6 +103,8 @@ static void TestNvdecResources(void)
     dxgk.DxgkCbMapMemory = NvdecResourceMap;
     dxgk.DxgkCbUnmapMemory = NvdecResourceUnmap;
     for (UINT count = 0; count < TgNvdecApertureCount; ++count) {
+        /* Without the cold power-up build, CarOvr is optional: 13 views are complete. */
+        if (count == TgNvdecCarOvr && !TG_ERISTA_NVDEC_COLD_POWER) continue;
         NvdecResourceList(count, FALSE);
         CHECK(TgGpuAcquireResources(&dxgk, &r) == STATUS_SUCCESS);
         CHECK(r.NvdecInfo.version == TG_NVDEC_QUERY_ABI && r.NvdecInfo.size == 64);
@@ -110,6 +112,15 @@ static void TestNvdecResources(void)
         CHECK(r.NvdecInfo.status == (count ? TG_NVDEC_RESOURCES_PARTIAL : TG_NVDEC_RESOURCES_ABSENT));
         CHECK(!r.NvdecInfo.flags && !nvdec_maps && resource_maps == T210_GPU_RESOURCE_COUNT + 1);
         CHECK(TgGpuReleaseResources(&dxgk, &r) == STATUS_SUCCESS && !resource_live);
+    }
+    if (!TG_ERISTA_NVDEC_COLD_POWER) {
+        /* An ACPI bundle from before CarOvr still maps all 13 views, and CarOvr stays unmapped. */
+        NvdecResourceList(TgNvdecCarOvr, TRUE);
+        CHECK(TgGpuAcquireResources(&dxgk, &r) == STATUS_SUCCESS);
+        CHECK(r.NvdecInfo.status == TG_NVDEC_RESOURCES_CAPTURED);
+        CHECK(r.NvdecInfo.resource_mask == TG_NVDEC_REQUIRED_MASK && nvdec_maps == TgNvdecCarOvr);
+        CHECK(!r.NvdecMapping[TgNvdecCarOvr] && r.NvdecMapping[TgNvdecPmc]);
+        CHECK(TgGpuReleaseResources(&dxgk, &r) == STATUS_SUCCESS && !resource_live && !nvdec_live);
     }
     for (UINT malformed = 0; malformed < 4; ++malformed) {
         CM_PARTIAL_RESOURCE_LIST *list = NvdecResourceList(TgNvdecApertureCount, FALSE);
