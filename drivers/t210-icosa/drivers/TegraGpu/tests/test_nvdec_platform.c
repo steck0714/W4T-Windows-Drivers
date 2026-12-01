@@ -220,8 +220,18 @@ static void test_refuse_foreign_or_unknown_state(void)
         CHECK(m.acquire_calls == (bad >= 10 ? 1u : 0u));
     }
     struct tg_nvdec_platform p = {0}; struct tg_nvdec_platform_owner invalid = owner;
-    prepare(); invalid.hidrev = 0x2110;
+    prepare(); invalid.hidrev = 0x2130;
     CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &invalid) == TG_NVDEC_PLATFORM_UNSUPPORTED);
+    /* Erista is admitted only with the same inherited-idle state; a cold
+     * (power-gated) partition still fails without any write. */
+    invalid = owner; invalid.hidrev = 0x2110;
+    {
+        struct tg_nvdec_platform pe = {0};
+        enum tg_nvdec_platform_result r = tg_nvdec_platform_init(&io, &pe, CHANNEL, SYNCPT, &invalid);
+        CHECK(r == TG_NVDEC_PLATFORM_OK);
+        CHECK(tg_nvdec_platform_shutdown(&io, &pe) == TG_NVDEC_PLATFORM_OK && !m.held);
+    }
+    prepare(); invalid = owner; invalid.hidrev = 0x2110;
     invalid = owner; invalid.pllp_base = 0;
     CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &invalid) == TG_NVDEC_PLATFORM_CLOCK);
     invalid = owner; invalid.acquire_host1x = NULL;

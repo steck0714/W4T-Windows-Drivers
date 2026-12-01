@@ -21,6 +21,9 @@ chipset 0x12b, ACPI ID `SWOA0F02`. What differs from the Lite port:
   (600 mV + reg x 12.5 mV; hekate `bdk/soc/hw_init.c` sets 1.125 V on Erista) and the adapter reads PLLP_BASE (0x600060A0)
   and the Host1x source (0x60006180) through read-only resource views. CAR layout, NVDEC source 0x698 and enable bit Y[2]
   match hekate `bdk/soc/clock.c`. The ACPI NVDEC bundle gained the `PllpBase` view (13 resources).
+- NVDEC platform admits HIDREV 0x2110 (Erista) as well as 0x2120, but only when NVDEC/NVJPG are already powered, unclamped, in reset and clock-gated.
+  A cold (power-gated) partition still returns `POWER` and nothing is written: cold PMC power-up (SLCG/MBIST workaround on T210)
+  needs a serialized PMC owner and hardware verification, so it is not implemented.
 - POST framebuffer 0xF5A00000, 720x1280 (hekate `bdk/memory_map.h`, same for Erista and Mariko).
 - The Windows layer is compiled only by CI; the display package and NVDEC were not run on a device.
 

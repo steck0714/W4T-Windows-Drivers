@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  *
- * T210B01 inherited NVDEC power, clock, reset and Host1x submission.
+ * T210 / T210B01 inherited NVDEC power, clock, reset and Host1x submission.
  *
  * Register contract:
  *  - PMC NVDEC/NVJPG ids 25/26, CLAMP_STATUS 0x2c, PWRGATE_TOGGLE 0x30,
@@ -209,7 +209,9 @@ enum tg_nvdec_platform_result tg_nvdec_platform_init(
         return TG_NVDEC_PLATFORM_ARGUMENT;
     if (p->captured || p->host1x_lease || p->nvdec_touched)
         return TG_NVDEC_PLATFORM_OWNERSHIP;
-    if ((owner->hidrev & 0xfff0u) != 0x2120u)
+    /* T210 (0x2110) and T210B01 (0x2120) share the Host1x05/NVDEC layout.
+     * Both are admitted only through the same inherited-idle checks below. */
+    if ((owner->hidrev & 0xfff0u) != 0x2120u && (owner->hidrev & 0xfff0u) != 0x2110u)
         return TG_NVDEC_PLATFORM_UNSUPPORTED;
     if ((owner->pllp_base & ((1u << 31) | (1u << 30) | (1u << 27))) !=
         ((1u << 30) | (1u << 27)))
