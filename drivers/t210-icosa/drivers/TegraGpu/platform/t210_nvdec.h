@@ -114,7 +114,8 @@ bool tg_nvdec_platform_cold_write_allowed(enum tg_nvdec_aperture ap,
  * powered NVJPG (unclamped, in reset) is skipped, while NVDEC without NVJPG,
  * a clamped NVJPG or a busy PMC toggle return POWER/OWNERSHIP with no writes.
  * A cold attempt that fails after a partition powered on leaves it powered
- * (never power-gated back); retry needs a restart. */
+ * (never power-gated back). A retry completes an NVJPG-only pair (NVJPG done,
+ * NVDEC not yet toggled); NVDEC already powered needs a restart. */
 enum tg_nvdec_platform_result tg_nvdec_platform_init(
     const struct tg_nvdec_platform_io *io, struct tg_nvdec_platform *p,
     uint32_t channel, uint32_t syncpt,

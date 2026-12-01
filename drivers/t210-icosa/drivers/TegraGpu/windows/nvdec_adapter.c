@@ -84,7 +84,7 @@ static void write32(void *ctx, enum tg_nvdec_aperture ap, uint32_t off, uint32_t
         if (ap==TG_NVDEC_AP_CAR)
             allowed=off==0x698u || ((off==0x29cu || off==0x2a0u || off==0x2a8u || off==0x2acu) && value==(1u<<2));
         if (!allowed && TG_ERISTA_NVDEC_COLD_POWER) {
-            ULONG old=off==0x554u ? read32(ctx,ap,off) : 0;
+            ULONG old=(ap==TG_NVDEC_AP_CAR && off==0x554u) ? read32(ctx,ap,off) : 0;
             allowed=tg_nvdec_platform_cold_write_allowed(ap,off,value,old);
         }
     } else if (ap==TG_NVDEC_AP_MC && off==0x970u) {
