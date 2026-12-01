@@ -249,6 +249,15 @@ static bool wait_mc_drained(const struct tg_nvdec_platform_io *io)
 
 /* CAR X/Y clock gates this cold sequence itself turned on. Only these are
  * ever turned off again; a gate another owner already had on is left alone. */
+/* L4T clk.c / clk-periph-gate.c follow every CAR enable, reset set/clear and
+ * LVL2 override write with a read-back and fence_udelay(2). */
+static void car_w32(const struct tg_nvdec_platform_io *io, uint32_t offset,
+                    uint32_t value)
+{
+    w32(io, TG_NVDEC_AP_CAR, offset, value);
+    io->delay_us(io->ctx, 2);
+}
+
 struct cold_clocks {
     uint32_t x, y;
 };
@@ -267,9 +276,9 @@ static bool cold_clocks_on(const struct tg_nvdec_platform_io *io,
     c->x |= nx;   /* recorded before the write so cleanup covers a failed enable */
     c->y |= ny;
     if (nx)
-        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X_SET, nx);
+        car_w32(io, CAR_CLK_OUT_ENB_X_SET, nx);
     if (ny)
-        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y_SET, ny);
+        car_w32(io, CAR_CLK_OUT_ENB_Y_SET, ny);
     return poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X, nx, nx, 100) &&
            poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y, ny, ny, 100);
 }
@@ -282,9 +291,9 @@ static bool cold_clocks_off(const struct tg_nvdec_platform_io *io,
     c->x &= ~nx;
     c->y &= ~ny;
     if (nx)
-        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X_CLR, nx);
+        car_w32(io, CAR_CLK_OUT_ENB_X_CLR, nx);
     if (ny)
-        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y_CLR, ny);
+        car_w32(io, CAR_CLK_OUT_ENB_Y_CLR, ny);
     return poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X, nx, 0, 100) &&
            poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y, ny, 0, 100);
 }
@@ -304,7 +313,7 @@ static enum tg_nvdec_platform_result cold_slcg(
     ovr = r32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE);
     if (ovr == UINT32_MAX)
         return TG_NVDEC_PLATFORM_MBIST;
-    w32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE, ovr | CAR_VIDEO_LVL2_OVR);
+    car_w32(io, CAR_LVL2_CLK_GATE_OVRE, ovr | CAR_VIDEO_LVL2_OVR);
     value = r32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE);
     if (value == UINT32_MAX || (value & CAR_VIDEO_LVL2_OVR) != CAR_VIDEO_LVL2_OVR)
         r = TG_NVDEC_PLATFORM_MBIST;
@@ -316,7 +325,7 @@ static enum tg_nvdec_platform_result cold_slcg(
         if (r == TG_NVDEC_PLATFORM_OK)
             r = TG_NVDEC_PLATFORM_MBIST;
     } else {
-        w32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE,
+        car_w32(io, CAR_LVL2_CLK_GATE_OVRE,
             (value & ~CAR_VIDEO_LVL2_OVR) | (ovr & CAR_VIDEO_LVL2_OVR));
         value = r32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE);
         if ((value & CAR_VIDEO_LVL2_OVR) != (ovr & CAR_VIDEO_LVL2_OVR) &&
@@ -364,7 +373,7 @@ static enum tg_nvdec_platform_result cold_partition(
     if (!cold_clocks_on(io, &c, 0, own))
         goto fail;
     r = TG_NVDEC_PLATFORM_RESET;
-    w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_SET, own);
+    car_w32(io, CAR_RST_DEV_Y_SET, own);
     if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, own, 100))
         goto fail;
     io->delay_us(io->ctx, 10);
@@ -377,7 +386,7 @@ static enum tg_nvdec_platform_result cold_partition(
 
     r = TG_NVDEC_PLATFORM_RESET;
     reset_released = true;   /* set first: a failed release must be re-asserted */
-    w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_CLR, own);
+    car_w32(io, CAR_RST_DEV_Y_CLR, own);
     if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, 0, 100))
         goto fail;
     io->delay_us(io->ctx, 10);
@@ -396,7 +405,7 @@ static enum tg_nvdec_platform_result cold_partition(
         goto fail;
     /* Back to the inherited-idle contract: reset asserted, clock gated. */
     r = TG_NVDEC_PLATFORM_RESET;
-    w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_SET, own);
+    car_w32(io, CAR_RST_DEV_Y_SET, own);
     if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, own, 100))
         goto fail;
     return TG_NVDEC_PLATFORM_OK;
@@ -404,7 +413,7 @@ static enum tg_nvdec_platform_result cold_partition(
 fail:
     (void)cold_clocks_off(io, &c, c.x, c.y);
     if (reset_released)
-        w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_SET, own);
+        car_w32(io, CAR_RST_DEV_Y_SET, own);
     return r;
 }
 
