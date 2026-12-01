@@ -43,6 +43,13 @@ struct tg_nvdec_platform_owner {
     bool (*acquire_host1x)(void *ctx);
     bool (*release_host1x)(void *ctx);
     bool (*host1x_live)(void *ctx); /* production admission; no provider I/O */
+    /* Opt-in, Erista (HIDREV 0x2110) only, default false. When both NVDEC and
+     * NVJPG partitions are power-gated, bring them up with the L4T T210
+     * sequence (see t210_nvdec.c) before the normal inherited-idle admission.
+     * Setting it asserts that the caller serializes every PMC power-gate
+     * toggle and that its io window permits the PMC/CAR writes involved.
+     * Any other HIDREV returns UNSUPPORTED. Hardware-unverified. */
+    bool allow_erista_cold_power;
 };
 
 enum tg_nvdec_platform_result {
@@ -91,8 +98,11 @@ bool tg_nvdec_platform_clocks_supported(uint32_t pllp_base, uint32_t host_source
 /* p must be freshly zeroed or successfully shut down. The caller holds the
  * adapter's lifecycle/MC lock and reserves channel/syncpt until shutdown
  * succeeds. A failed init may retain ownership: call shutdown, never zero it.
- * Only the validated B01 inherited-idle state is admitted; cold partition
- * power sequencing requires a separate, serialized PMC owner. */
+ * Only the validated inherited-idle state is admitted. Cold partition
+ * power-up runs only on Erista with owner->allow_erista_cold_power, and only
+ * when both partitions are gated; a partially powered pair returns POWER with
+ * no writes. A cold attempt that fails after a partition powered on leaves it
+ * powered (never power-gated back); retry needs a restart. */
 enum tg_nvdec_platform_result tg_nvdec_platform_init(
     const struct tg_nvdec_platform_io *io, struct tg_nvdec_platform *p,
     uint32_t channel, uint32_t syncpt,

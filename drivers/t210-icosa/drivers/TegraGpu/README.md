@@ -22,6 +22,7 @@ chipset 0x12b, ACPI ID `SWOA0F02`. What differs from the Lite port:
   and the Host1x source (0x60006180) through read-only resource views. CAR layout, NVDEC source 0x698 and enable bit Y[2]
   match hekate `bdk/soc/clock.c`. The ACPI NVDEC bundle gained the `PllpBase` view (13 resources).
 - NVDEC platform admits HIDREV 0x2110 (Erista) as well as 0x2120, but only when NVDEC/NVJPG are already powered, unclamped, in reset and clock-gated.
+- Opt-in Erista cold power-up (`allow_erista_cold_power`, default off): when both NVDEC and NVJPG partitions are power-gated, `t210_nvdec.c` runs a rewritten L4T `powergate-t21x.c` sequence (toggle, clock, reset, clamp removal, SLCG workaround) and returns the pair to the inherited-idle state. Hardware-unverified. The Windows adapter still denies PMC and CAR X-bank/0x554 writes, so it is unreachable in production until the adapter, ACPI windows and policy are widened.
   A cold (power-gated) partition still returns `POWER` and nothing is written: cold PMC power-up (SLCG/MBIST workaround on T210)
   needs a serialized PMC owner and hardware verification, so it is not implemented.
 - POST framebuffer 0xF5A00000, 720x1280 (hekate `bdk/memory_map.h`, same for Erista and Mariko).

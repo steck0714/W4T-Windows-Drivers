@@ -301,7 +301,10 @@ static NTSTATUS create_locked(TG_GPU_ADAPTER *a, TG_GPU_DEVICE *device)
             v->Operation="B01 backend initialize";
             struct tg_nvdec_platform_owner owner={a,
                 READ_REGISTER_ULONG((PULONG)a->Resources.Mapping[TgGpuHidrev]),
-                pllp,clock_acquire,clock_release,clock_live};
+                pllp,clock_acquire,clock_release,clock_live,
+                /* write32 above denies PMC and the CAR X bank, so the cold
+                 * power-up path cannot run here even if this were set. */
+                false};
             status=TgNvdecCreate(&a->Engine.Dxgk,&io,&owner,VIDEO_CHANNEL,VIDEO_SYNCPOINT,&v->Backend);
         }
     }

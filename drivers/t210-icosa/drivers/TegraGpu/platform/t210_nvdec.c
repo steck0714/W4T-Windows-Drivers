@@ -12,6 +12,25 @@
  *    0x2100, SYNCPT(id) at 0x2100+0xf80+4*id.  Linux drivers/gpu/host1x.
  * Noble powergate-t21x.c skips the SLCG/MBIST workaround on T210B01 and
  * retains a reference for already-powered partitions, including NVJPG.
+ *
+ * Optional Erista cold power-up (owner->allow_erista_cold_power, off by
+ * default, never run for T210B01): follows CTCaer/switch-l4t-kernel-4.9
+ * drivers/platform/tegra/powergate/powergate-t21x.c __tegra1xx_unpowergate().
+ *  - PMC REMOVE_CLAMPING 0x34. Order per partition: toggle, partition clock,
+ *    reset assert, clamp removal, reset release, SLCG workaround, clocks off.
+ *  - SLCG workaround: clocks mc_capa/mc_cbpa (CAR X bits 7/8), mc_cdpa/mc_ccpa
+ *    (CAR Y bits 8/9) and the sibling video clock are enabled, CAR 0x554
+ *    LVL2_CLK_GATE_OVRE bits 9|31 are set, then both are undone. Clock bank
+ *    and bit positions come from clk-tegra-periph.c ids 167/168/200/201/194/195
+ *    and clk.c bank offsets (X 0x280.., Y 0x298..). No handle_lvl2_ovr hook
+ *    exists for NVDEC/NVJPG in that file.
+ *  - Deviations: only clocks this sequence turned on are turned off again
+ *    (the L4T clk framework refcounts; raw SET/CLR here must not gate a clock
+ *    another owner enabled), CAR 0x554 bits are restored to their prior value,
+ *    and the MC hot-reset release stays with the existing NVDEC init below
+ *    (NVJPG's is left untouched). The pair ends power-on, unclamped, reset
+ *    asserted and clock-gated: exactly the inherited-idle state.
+ * Not verified on hardware.
  */
 #include "t210_nvdec.h"
 
@@ -37,6 +56,15 @@
 #define CAR_NVDEC_MUX_PLLP    (4u << 29)
 #define CAR_NVDEC_SOURCE      (CAR_NVDEC_MUX_PLLP | 2u) /* U7.1:408MHz ->204MHz */
 #define CAR_NVDEC_MUX_MASK    0xe00000ffu
+
+#define PMC_REMOVE_CLAMPING   0x34u
+#define CAR_CLK_OUT_ENB_X     0x280u
+#define CAR_CLK_OUT_ENB_X_SET 0x284u
+#define CAR_CLK_OUT_ENB_X_CLR 0x288u
+#define CAR_LVL2_CLK_GATE_OVRE 0x554u
+#define CAR_VIDEO_LVL2_OVR    ((1u << 9) | (1u << 31))
+#define CAR_SLCG_X            ((1u << 7) | (1u << 8))  /* mc_capa, mc_cbpa */
+#define CAR_SLCG_Y            ((1u << 8) | (1u << 9))  /* mc_cdpa, mc_ccpa */
 
 #define HOST1X_CHANNEL_STRIDE 0x4000u
 #define HOST1X_SYNC_BASE      0x2100u
@@ -95,6 +123,26 @@ static bool poll_bit(const struct tg_nvdec_platform_io *io,
             return false;
         io->delay_us(io->ctx, step);
         elapsed += step;
+    }
+}
+
+/* Wait until (register & mask) == want. */
+static bool poll_mask(const struct tg_nvdec_platform_io *io,
+                      enum tg_nvdec_aperture ap, uint32_t offset,
+                      uint32_t mask, uint32_t want, uint32_t timeout_ms)
+{
+    uint32_t elapsed = 0;
+
+    for (;;) {
+        const uint32_t value = r32(io, ap, offset);
+        if (value == UINT32_MAX)
+            return false;
+        if ((value & mask) == want)
+            return true;
+        if (elapsed >= timeout_ms * 1000u)
+            return false;
+        io->delay_us(io->ctx, 10);
+        elapsed += 10;
     }
 }
 
@@ -196,6 +244,175 @@ static bool wait_mc_drained(const struct tg_nvdec_platform_io *io)
     return false;
 }
 
+/* CAR X/Y clock gates this cold sequence itself turned on. Only these are
+ * ever turned off again; a gate another owner already had on is left alone. */
+struct cold_clocks {
+    uint32_t x, y;
+};
+
+static bool cold_clocks_on(const struct tg_nvdec_platform_io *io,
+                           struct cold_clocks *c, uint32_t x, uint32_t y)
+{
+    const uint32_t cx = r32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X);
+    const uint32_t cy = r32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y);
+    uint32_t nx, ny;
+
+    if (cx == UINT32_MAX || cy == UINT32_MAX)
+        return false;
+    nx = x & ~cx;
+    ny = y & ~cy;
+    c->x |= nx;   /* recorded before the write so cleanup covers a failed enable */
+    c->y |= ny;
+    if (nx)
+        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X_SET, nx);
+    if (ny)
+        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y_SET, ny);
+    return poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X, nx, nx, 100) &&
+           poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y, ny, ny, 100);
+}
+
+static bool cold_clocks_off(const struct tg_nvdec_platform_io *io,
+                            struct cold_clocks *c, uint32_t x, uint32_t y)
+{
+    const uint32_t nx = x & c->x, ny = y & c->y;
+
+    c->x &= ~nx;
+    c->y &= ~ny;
+    if (nx)
+        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X_CLR, nx);
+    if (ny)
+        w32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y_CLR, ny);
+    return poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_X, nx, 0, 100) &&
+           poll_mask(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y, ny, 0, 100);
+}
+
+/* T210 SLCG/MBIST workaround for one freshly ungated partition. The caller's
+ * partition clock `own` stays on; the extra gates and the CAR override bits
+ * are returned to their previous state before this returns, even on error. */
+static enum tg_nvdec_platform_result cold_slcg(
+    const struct tg_nvdec_platform_io *io, struct cold_clocks *c,
+    uint32_t own, uint32_t sibling)
+{
+    enum tg_nvdec_platform_result r = TG_NVDEC_PLATFORM_OK;
+    uint32_t ovr, value;
+
+    if (!cold_clocks_on(io, c, CAR_SLCG_X, CAR_SLCG_Y | sibling))
+        return TG_NVDEC_PLATFORM_CLOCK;
+    ovr = r32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE);
+    if (ovr == UINT32_MAX)
+        return TG_NVDEC_PLATFORM_MBIST;
+    w32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE, ovr | CAR_VIDEO_LVL2_OVR);
+    value = r32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE);
+    if (value == UINT32_MAX || (value & CAR_VIDEO_LVL2_OVR) != CAR_VIDEO_LVL2_OVR)
+        r = TG_NVDEC_PLATFORM_MBIST;
+    /* L4T order: drop the SLCG clocks first, then clear the override. */
+    if (!cold_clocks_off(io, c, c->x, c->y & ~own) && r == TG_NVDEC_PLATFORM_OK)
+        r = TG_NVDEC_PLATFORM_CLOCK;
+    value = r32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE);
+    if (value == UINT32_MAX) {
+        if (r == TG_NVDEC_PLATFORM_OK)
+            r = TG_NVDEC_PLATFORM_MBIST;
+    } else {
+        w32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE,
+            (value & ~CAR_VIDEO_LVL2_OVR) | (ovr & CAR_VIDEO_LVL2_OVR));
+        value = r32(io, TG_NVDEC_AP_CAR, CAR_LVL2_CLK_GATE_OVRE);
+        if ((value & CAR_VIDEO_LVL2_OVR) != (ovr & CAR_VIDEO_LVL2_OVR) &&
+            r == TG_NVDEC_PLATFORM_OK)
+            r = TG_NVDEC_PLATFORM_MBIST;
+    }
+    return r;
+}
+
+/* One partition, L4T __tegra1xx_unpowergate() order. On failure after the
+ * partition has powered on it stays powered (no power-gate-back path exists
+ * here); clocks this sequence enabled are released and reset is re-asserted. */
+static enum tg_nvdec_platform_result cold_partition(
+    const struct tg_nvdec_platform_io *io, uint32_t pmc_id,
+    uint32_t own, uint32_t sibling)
+{
+    const uint32_t pmc_bit = 1u << pmc_id;
+    struct cold_clocks c = {0, 0};
+    bool reset_released = false;
+    enum tg_nvdec_platform_result r = TG_NVDEC_PLATFORM_POWER;
+
+    w32(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_TOGGLE, PMC_TOGGLE_START | pmc_id);
+    if (!poll_mask(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_TOGGLE, PMC_TOGGLE_START, 0, 10) ||
+        !poll_mask(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_STATUS, pmc_bit, pmc_bit, 10))
+        return TG_NVDEC_PLATFORM_POWER;
+    io->delay_us(io->ctx, 10);
+
+    r = TG_NVDEC_PLATFORM_CLOCK;
+    if (!cold_clocks_on(io, &c, 0, own))
+        goto fail;
+    r = TG_NVDEC_PLATFORM_RESET;
+    w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_SET, own);
+    if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, own, 100))
+        goto fail;
+    io->delay_us(io->ctx, 10);
+
+    r = TG_NVDEC_PLATFORM_POWER;
+    w32(io, TG_NVDEC_AP_PMC, PMC_REMOVE_CLAMPING, pmc_bit);
+    if (!poll_mask(io, TG_NVDEC_AP_PMC, PMC_CLAMP_STATUS, pmc_bit, 0, 10))
+        goto fail;
+    io->delay_us(io->ctx, 10);
+
+    r = TG_NVDEC_PLATFORM_RESET;
+    reset_released = true;   /* set first: a failed release must be re-asserted */
+    w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_CLR, own);
+    if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, 0, 100))
+        goto fail;
+    io->delay_us(io->ctx, 10);
+
+    r = cold_slcg(io, &c, own, sibling);
+    if (r != TG_NVDEC_PLATFORM_OK)
+        goto fail;
+
+    r = TG_NVDEC_PLATFORM_CLOCK;
+    if (!cold_clocks_off(io, &c, c.x, c.y))
+        goto fail;
+    /* Back to the inherited-idle contract: reset asserted, clock gated. */
+    r = TG_NVDEC_PLATFORM_RESET;
+    w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_SET, own);
+    if (!poll_mask(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, own, own, 100))
+        goto fail;
+    return TG_NVDEC_PLATFORM_OK;
+
+fail:
+    (void)cold_clocks_off(io, &c, c.x, c.y);
+    if (reset_released)
+        w32(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y_SET, own);
+    return r;
+}
+
+/* Only when both video partitions are power-gated and no video clock is on.
+ * Already powered pairs fall through to the normal admission; a partial pair
+ * or a busy PMC toggle is refused without a single write. NVDEC first, then
+ * NVJPG, which its SLCG step lists as a clock dependency. */
+static enum tg_nvdec_platform_result erista_cold_power_up(
+    const struct tg_nvdec_platform_io *io)
+{
+    const uint32_t video_clocks = CAR_NVDEC_BIT | CAR_NVJPG_BIT;
+    const uint32_t power = r32(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_STATUS);
+    const uint32_t toggle = r32(io, TG_NVDEC_AP_PMC, PMC_PWRGATE_TOGGLE);
+    const uint32_t gate = r32(io, TG_NVDEC_AP_CAR, CAR_CLK_OUT_ENB_Y);
+    enum tg_nvdec_platform_result r;
+
+    if (power == UINT32_MAX || toggle == UINT32_MAX)
+        return TG_NVDEC_PLATFORM_POWER;
+    if (gate == UINT32_MAX)
+        return TG_NVDEC_PLATFORM_ARGUMENT;
+    if ((power & PMC_VIDEO_BITS) == PMC_VIDEO_BITS)
+        return TG_NVDEC_PLATFORM_OK;
+    if ((power & PMC_VIDEO_BITS) || (toggle & PMC_TOGGLE_START))
+        return TG_NVDEC_PLATFORM_POWER;
+    if (gate & video_clocks)
+        return TG_NVDEC_PLATFORM_OWNERSHIP;
+    r = cold_partition(io, PMC_NVDEC, CAR_NVDEC_BIT, CAR_NVJPG_BIT);
+    if (r != TG_NVDEC_PLATFORM_OK)
+        return r;
+    return cold_partition(io, PMC_NVJPG, CAR_NVJPG_BIT, CAR_NVDEC_BIT);
+}
+
 enum tg_nvdec_platform_result tg_nvdec_platform_init(
     const struct tg_nvdec_platform_io *io, struct tg_nvdec_platform *p,
     uint32_t channel, uint32_t syncpt,
@@ -216,6 +433,14 @@ enum tg_nvdec_platform_result tg_nvdec_platform_init(
     if ((owner->pllp_base & ((1u << 31) | (1u << 30) | (1u << 27))) !=
         ((1u << 30) | (1u << 27)))
         return TG_NVDEC_PLATFORM_CLOCK;
+    if (owner->allow_erista_cold_power) {
+        enum tg_nvdec_platform_result cold;
+        if ((owner->hidrev & 0xfff0u) != 0x2110u)
+            return TG_NVDEC_PLATFORM_UNSUPPORTED;
+        cold = erista_cold_power_up(io);
+        if (cold != TG_NVDEC_PLATFORM_OK)
+            return cold;
+    }
 
     /* Already powered is not evidence of a foreign owner. Admit only a
      * powered, unclamped, reset and clock-gated firmware handoff, with both
