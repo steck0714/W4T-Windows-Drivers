@@ -80,9 +80,15 @@ try:
         errors.append("T210 HIDREV differs between t210_power.c and GpuHandoff.h")
 except (KeyError, ValueError) as e:
     errors.append(f"t210 HIDREV: {e}")
-m = re.search(r"&\s*(0x[0-9a-fA-F]+)u?\)\s*!=\s*(0x[0-9a-fA-F]+)u?\)\s*\n?\s*return TG_GPU_POWER_UNSUPPORTED_BOARD",
-              t214.read_text())
-if not m:
+t214_text = t214.read_text()
+m = re.search(r"&\s*(0x[0-9a-fA-F]+)u?\)\s*!=\s*(0x[0-9a-fA-F]+)u?\)\s*\n?\s*return TG_GPU_POWER_UNSUPPORTED_BOARD", t214_text)
+m2 = re.search(r"&\s*(0x[0-9a-fA-F]+)u;\s*\n\s*if \(hidrev != \(t210 \? (0x[0-9a-fA-F]+)u : (0x[0-9a-fA-F]+)u\)\)\s*\n?\s*return TG_GPU_POWER_UNSUPPORTED_BOARD", t214_text)
+if m2:
+    # shared t214 backend: Erista (MAX77621) and Mariko selected by PMIC address
+    if (int(m2.group(1), 16) != value("GH_HIDREV_MASK", H) or int(m2.group(2), 16) != value("GH_HIDREV_T210", H)
+            or int(m2.group(3), 16) != value("GH_HIDREV_T210B01", H)):
+        errors.append("t214 HIDREV pair differs from GpuHandoff.h")
+elif not m:
     errors.append("t214_power.c: HIDREV check not found")
 else:
     if int(m.group(1), 16) != value("GH_HIDREV_MASK", H) or int(m.group(2), 16) != value("GH_HIDREV_T210B01", H):

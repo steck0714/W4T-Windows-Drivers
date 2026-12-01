@@ -76,10 +76,12 @@ foreach($comparison in $comparisons){
 }
 foreach($fault in $ledger.faults){
     foreach($reference in $fault.evidence){
-        $parts=$reference -split '#',2
+        $referencePath=if($reference -is [string]){$reference}else{$reference.file}
+        $parts=$referencePath -split '#',2
         if($parts[0] -notmatch '^tegra-x1-wddm/docs/[a-z0-9_./-]+$' -or $parts[0].Split('/') -contains '..'){throw "Invalid fault evidence reference: $reference"}
         $file=Join-Path $root $parts[0]
         if(![IO.File]::Exists($file)){throw "Missing fault evidence: $reference"}
+        if($reference -isnot [string] -and (Get-FileHash -LiteralPath $file).Hash -ne $reference.sha256){throw "Mismatched structured fault evidence: $referencePath"}
         if($parts.Count -eq 2 -and !(Read-SwitchPolicyJson $file).PSObject.Properties[$parts[1]]){throw "Missing fault evidence section: $reference"}
     }
     if ($fault.PSObject.Properties['verified_fix']) {
@@ -215,6 +217,9 @@ if ($Action -eq 'Publish') {
              'tegra-x1-wddm/tools/Select-GraphicsBaseline.ps1','tegra-x1-wddm/tools/tgd3d-default/Baseline-Promotion.ps1')
     $prefix=$Qualification.Substring(0,$Qualification.LastIndexOf('/')+1)
     $paths+=@(@($e.Data.cases)+@($e.Data.system_log.restarts)|ForEach-Object {$prefix+$_.evidence_file})
+    if($e.Data.trial.arm64x_implementation){
+        $paths+=@($prefix+$e.Data.trial.arm64x_implementation.evidence_file)
+    }
     if($e.Data.PSObject.Properties['baseline_cases']){
         $paths+=@($e.Data.baseline_cases | ForEach-Object {$prefix+$_.evidence_file})
     }
