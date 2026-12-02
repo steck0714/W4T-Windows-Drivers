@@ -22,7 +22,7 @@ What W4T keeps on top of upstream, unchanged in intent:
 
 **Build input changed:** `--mesa` must now be a **mesa-switch-woa** checkout (it carries `src/nouveau/vulkan/nvk_mme_slots.h`
 that the core includes) and must contain the tested base mesa-switch `0ff52079...`. A depth-1 checkout is accepted when that
-header exists. The pinned `tools/ci/mesa-switch-woa.rev` is 69360f7 (matches the tgd3d-vulkan tree this TegraGpu was merged from).
+header exists. The pinned `tools/ci/mesa-switch-woa.rev` is ae35198 (matches the tgd3d-vulkan tree this TegraGpu was merged from).
 `--display` builds the WDDM display package (adds `/DTG_GPU_PANEL_WDDM`); `--render` keeps the MCDM render-only package. The
 display package needs the panel/POST-framebuffer/Display A resources in the ACPI node; without them the render-only path works
 as before (`PanelAvailable` stays false).
