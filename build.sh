@@ -2,10 +2,15 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--no-fsdrv] [--woa] [--erista-gpu]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--no-fsdrv] [--woa] [--erista-gpu] [--ruje-uefi] [--hayato-extras]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : EHCI stack (SWITCH_USB=1 -> PciEmulation + EhciDxeTegra, USB keyboard in UEFI), no xHCI, SWOA ACPI devices kept.
 #             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA must NOT be set here: it removes
 #             PciEmulation/EhciDxeTegra from the FDF and pulls in XhciDxe + UsbPowerAuditDxe instead.
+#   --ruje-uefi    : build NintendoSwitchPkg from ruje0504-2/winx (hdh001-hekate-sd) MERGED with steck0714/winx instead of
+#                    steck0714/winx alone. ruje is ahead (B01 UsbPrepare, board detect, JoyCon/Aula/Iowa ACPI, GPU power ASL,
+#                    wifi 0.5.8 records). Nothing of steck's is dropped; a merge conflict stops the build.
+#   --hayato-extras: also build hayato41200/Windows-for-Switch SwitchTouchDxe (touch as EFI_ABSOLUTE_POINTER) and
+#                    SwitchMenuApp (boot menu app). Copied only if the package does not already have them.
 #   --woa   : hayato41200 WOA build (XhciDxe + UsbPowerAuditDxe, needs \tegra21x_xusb_firmware on the ESP).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -14,11 +19,13 @@ EDK2_TAG=edk2-stable202611
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-FSDRV=1; WOA=0; ERISTA_GPU=0
+FSDRV=1; WOA=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
     --woa)      WOA=1 ;;
+    --ruje-uefi)  RUJE_UEFI=1 ;;
+    --hayato-extras) HAYATO_EXTRAS=1 ;;
     --erista-gpu) ERISTA_GPU=1 ;;   # adds ACPI\SWOA0F02 (W4T TegraGpu for Erista); see tools/erista-gpu
     *) echo "unknown option: $a" >&2; exit 1 ;;
   esac
@@ -30,13 +37,30 @@ rm -rf "$WORK" "$OUT"; mkdir -p "$WORK" "$OUT"; cd "$WORK"
 python3 -m venv venv >/dev/null && . venv/bin/activate     # tools use only the stdlib; venv keeps the host clean
 
 echo "== fetch (always fresh) =="
-git clone -q --depth 1 https://github.com/steck0714/winx NintendoSwitchPkg
-git clone -q --depth 1 https://github.com/ruje0504-2/winx ref_ruje
+if [ $RUJE_UEFI = 1 ]; then
+  git clone -q --depth 300 https://github.com/steck0714/winx NintendoSwitchPkg
+  git clone -q --depth 300 https://github.com/ruje0504-2/winx ref_ruje
+else
+  git clone -q --depth 1 https://github.com/steck0714/winx NintendoSwitchPkg
+  git clone -q --depth 1 https://github.com/ruje0504-2/winx ref_ruje
+fi
 git clone -q --depth 1 https://github.com/hayato41200/Windows-for-Switch ref_hayato
 git clone -q --depth 1 https://github.com/hayato41200/Windows-for-Switch-Drivers ref_hayato_drivers
 git clone -q --depth 1 --branch "$EDK2_TAG" https://github.com/tianocore/edk2 edk2
 git -C edk2 submodule update --init --depth 1 -q
 { for d in NintendoSwitchPkg ref_ruje ref_hayato ref_hayato_drivers edk2; do echo "$d $(git -C $d rev-parse HEAD)"; done; } | tee "$OUT/sources.txt"
+if [ $RUJE_UEFI = 1 ]; then
+  echo "== NintendoSwitchPkg = ruje (hdh001-hekate-sd) + steck, merged =="
+  git -C ref_ruje fetch -q ../NintendoSwitchPkg HEAD
+  git -C ref_ruje -c user.name=winx-builder -c user.email=builder@invalid merge -q --no-edit FETCH_HEAD   # conflict = failure (set -e)
+  { echo "merged_ruje $(git -C ref_ruje rev-parse HEAD)"; } >> "$OUT/sources.txt"
+  rm -rf NintendoSwitchPkg && mkdir NintendoSwitchPkg
+  git -C ref_ruje archive HEAD | tar -x -C NintendoSwitchPkg
+  # keep the UEFI package only: Windows driver sources, docs, prebuilt images and release archives are not inputs
+  ( cd NintendoSwitchPkg && rm -rf WindowsDrivers WindowsSetup docs release archive contingency winx-display winpe bl33 bl33_fsdrv.bin bl33_xusbd.bin )
+else
+  rm -rf NintendoSwitchPkg/.git
+fi
 rm -rf NintendoSwitchPkg/.git
 
 pin() { # dir url sha  -> fetch exactly that commit, verify
@@ -64,6 +88,11 @@ if [ $ERISTA_GPU = 1 ]; then
   python3 -I "$HERE/tools/erista-gpu/apply_gpu_patch.py" NintendoSwitchPkg/OperatingSystems/Windows/Acpi/SwitchExtensions.asl
 fi
 
+if [ $HAYATO_EXTRAS = 1 ]; then
+  echo "== hayato41200 extras (SwitchTouchDxe, SwitchMenuApp) =="
+  python3 -I "$HERE/tools/hayato_extras.py" ref_hayato NintendoSwitchPkg
+fi
+
 echo "== migrate DSC/FDF to $EDK2_TAG =="
 python3 -I "$HERE/tools/migrate_edk2_202611.py" NintendoSwitchPkg edk2
 python3 -I "$HERE/tools/check_refs.py" "$WORK"
@@ -77,6 +106,7 @@ else
   ARGS+=(-D SWITCH_USB=1 -D SWITCH_ACPI_SWOA=1 -D SWITCH_ACPI_EHCI=1) # EHCI stack: EhciDxeTegra, no xHCI
 fi
 [ $FSDRV = 1 ] && ARGS+=(-D SWITCH_FSDRV=1)
+[ $HAYATO_EXTRAS = 1 ] && ARGS+=(-D SWITCH_HAYATO_EXTRAS=1)
 [ $ERISTA_GPU = 1 ] && ARGS+=(-D SWITCH_ERISTA_GPU=1)   # leave SWITCH_ERISTA_GPU_IRQ off until the interrupt path is tested
 cd edk2; set +u; . edksetup.sh >/dev/null; set -u
 make -C BaseTools -j"$(nproc)" >/dev/null

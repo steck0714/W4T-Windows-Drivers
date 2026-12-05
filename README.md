@@ -26,6 +26,15 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
    Ubuntu/Fedora/GRUB 等を探して起動項目に追加（0バイト・ディレクトリは除外、既存項目と重複しない）。
 4. ビルド修正: MouseCursorDxe に DevicePathLib、SidebandButtons.c のインクルード順。
 
+## ruje の UEFI と hayato の部品（追加のみ。既定の動作は変えない）
+- `./build.sh --ruje-uefi`: `NintendoSwitchPkg` を steck0714/winx 単体ではなく、ruje0504-2/winx（`hdh001-hekate-sd`）に steck を**マージ**したものにする。
+  ruje は steck より先に進んでいる（B01 UsbPrepare、ボード判別、JoyCon/Aula/Iowa の ACPI、GPU 電源 ASL など）。steck 側は何も落とさない。マージが衝突したらビルドが止まる。
+- `./build.sh --hayato-extras`: hayato41200/Windows-for-Switch の `SwitchTouchDxe`（タッチを EFI_ABSOLUTE_POINTER に）と `SwitchMenuApp`（メニューアプリ）を足す。
+  パッケージに既にあるものは上書きしない。DSC/FDF には `!ifdef SWITCH_HAYATO_EXTRAS` で入るので、付けなければ何も変わらない（`tools/hayato_extras.py`）。
+  steck 側の `TouchPanelDxe` は残るので、タッチの提供元が 2 つになる。実機でどちらを使うか決めてから既定にすること。
+- 確認したこと: 両方付けた EDK2 フルビルド（edk2-stable202611、aarch64 gcc）が通り、`make-bl33.py --verify` も通った（静的検査のみ）。FV 使用率 92%（0xeb128 / 0xff000）で余裕は少ない。
+  未確認: 実機、`--woa` との組み合わせ。`--no-fsdrv` では従来から `check_refs.py` が EfiFs の参照不足で止まる（今回の変更とは無関係）。
+
 ## Erista GPU ノード（`--erista-gpu`）
 `./build.sh --erista-gpu`（Actions の手動実行では `erista_gpu`）で、DSDT に GPU0（`ACPI\SWOA0F02`、W4T の `TegraGpu` Erista 用）を足す。
 `tools/erista-gpu/apply_gpu_patch.py` が `SwitchExtensions.asl` の CPUC の CAR 窓を 0x100 に狭め、PWRB の MAX77620 接続を Shared にして、GPU0 を入れる
