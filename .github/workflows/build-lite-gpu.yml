@@ -29,9 +29,6 @@ on:
 permissions:
   contents: read   # the 'release' job below raises this to write for itself only
 
-env:
-  MESA_REV: 0ff52079ca9e9e837ed27eb95a8d239f439a1864
-
 jobs:
   driver:
     runs-on: windows-2022
@@ -75,13 +72,11 @@ jobs:
           bundle-url: ${{ inputs.firmware_url || secrets.FW_BUNDLE_URL || secrets.NVIDIA_FW_URL }}
           bundle-sha256: ${{ secrets.FW_BUNDLE_SHA256 }}
           auth-header: ${{ secrets.FW_BUNDLE_AUTH_HEADER }}
-      - name: mesa-switch + the nine GPU files
+      - name: the nine GPU files (optional bundle)
         shell: pwsh
         env:
           GPU_DIR: ${{ steps.fw.outputs.gpu-dir }}
         run: |
-          git clone https://github.com/danfromtico/mesa-switch.git mesa-switch
-          git -C mesa-switch checkout $env:MESA_REV
           if ($env:GPU_DIR) {
             $need = 'NETB_img.bin','fecs.bin','gpccs.bin','nv_acr_ucode_prod.bin','pmu_bl.bin','gpmu_ucode_image.bin','gpmu_ucode_desc.bin','pmu_sig.bin','fecs_sig.bin'
             $miss = @($need | Where-Object { -not (Test-Path (Join-Path $env:GPU_DIR $_)) })

@@ -32,10 +32,8 @@ on:
     inputs:
       firmware_url: { description: "URL of the firmware zip (optional)", required: false, default: "" }
   push:
-    paths: ['drivers/t214-hoag/TegraGpu/**', 'drivers/t214-hoag/SwitchFan/**', '.github/workflows/build-aula-gpu.yml']
+    paths: ['drivers/t214-hoag/TegraGpu/**', 'drivers/t214-hoag/SwitchFan/**', 'tools/ci/mesa-switch-woa.rev', '.github/workflows/build-aula-gpu.yml']
 
-env:
-  MESA_REV: 0ff52079ca9e9e837ed27eb95a8d239f439a1864
 
 jobs:
   driver:
@@ -80,13 +78,18 @@ jobs:
           bundle-url: ${{ inputs.firmware_url || secrets.FW_BUNDLE_URL || secrets.NVIDIA_FW_URL }}
           bundle-sha256: ${{ secrets.FW_BUNDLE_SHA256 }}
           auth-header: ${{ secrets.FW_BUNDLE_AUTH_HEADER }}
-      - name: mesa-switch + the nine GPU files
+      - name: mesa-switch-woa + the nine GPU files
         shell: pwsh
         env:
           GPU_DIR: ${{ steps.fw.outputs.gpu-dir }}
         run: |
-          git clone https://github.com/danfromtico/mesa-switch.git mesa-switch
-          git -C mesa-switch checkout $env:MESA_REV
+          # TegraGpu builds against ruje0504-2/mesa-switch-woa (needs src/nouveau/vulkan/nvk_mme_slots.h), pinned in tools/ci/mesa-switch-woa.rev
+          $rev = (Get-Content tools/ci/mesa-switch-woa.rev -Raw).Trim()
+          git init -q mesa-switch
+          git -C mesa-switch remote add origin https://github.com/ruje0504-2/mesa-switch-woa.git
+          git -C mesa-switch fetch -q --depth 1 origin $rev
+          git -C mesa-switch checkout -q FETCH_HEAD
+          if ((git -C mesa-switch rev-parse HEAD).Trim() -ne $rev) { throw "mesa-switch-woa is not at $rev" }
           if ($env:GPU_DIR) {
             $need = 'NETB_img.bin','fecs.bin','gpccs.bin','nv_acr_ucode_prod.bin','pmu_bl.bin','gpmu_ucode_image.bin','gpmu_ucode_desc.bin','pmu_sig.bin','fecs_sig.bin'
             $miss = @($need | Where-Object { -not (Test-Path (Join-Path $env:GPU_DIR $_)) })

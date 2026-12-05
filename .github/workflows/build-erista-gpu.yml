@@ -22,11 +22,10 @@ on:
     inputs:
       firmware_url: { description: "URL of the firmware zip (optional)", required: false, default: "" }
   push:
-    paths: ['drivers/t210-icosa/drivers/TegraGpu/**', 'acpi/t210/**', '.github/workflows/build-erista-gpu.yml']
+    paths: ['drivers/t210-icosa/drivers/TegraGpu/**', 'acpi/t210/**', 'tools/ci/mesa-switch-woa.rev', '.github/workflows/build-erista-gpu.yml']
 
-env:
-  # ruje0504-2/mesa-switch-woa (tgd3d-vulkan): the display/NVDEC-integrated core needs its NVK tree, not plain mesa-switch.
-  MESA_REV: 2ba0c602ba2a57fb79567a50e5b5508b667bbae0
+# ruje0504-2/mesa-switch-woa (tgd3d-vulkan): the display/NVDEC-integrated core needs its NVK tree, not plain mesa-switch.
+# The commit is pinned in ONE place for every TegraGpu workflow: tools/ci/mesa-switch-woa.rev.
 
 jobs:
   host:
@@ -38,8 +37,10 @@ jobs:
         run: |
           git init -q mesa-switch
           git -C mesa-switch remote add origin https://github.com/ruje0504-2/mesa-switch-woa.git
+          MESA_REV=$(tr -d '[:space:]' < tools/ci/mesa-switch-woa.rev)
           git -C mesa-switch fetch -q --depth 1 origin "$MESA_REV"
           git -C mesa-switch checkout -q FETCH_HEAD
+          test "$(git -C mesa-switch rev-parse HEAD)" = "$MESA_REV"
       - name: Host tests (power, legacy GPCPLL, core)
         run: python3 drivers/t210-icosa/drivers/TegraGpu/tools/build.py --mesa mesa-switch --out build/host --host-only --cc clang
       - name: ACPI node consistency + syntax
@@ -99,8 +100,10 @@ jobs:
         run: |
           git init -q mesa-switch
           git -C mesa-switch remote add origin https://github.com/ruje0504-2/mesa-switch-woa.git
-          git -C mesa-switch fetch -q --depth 1 origin $env:MESA_REV
+          $rev = (Get-Content tools/ci/mesa-switch-woa.rev -Raw).Trim()
+          git -C mesa-switch fetch -q --depth 1 origin $rev
           git -C mesa-switch checkout -q FETCH_HEAD
+          if ((git -C mesa-switch rev-parse HEAD).Trim() -ne $rev) { throw "mesa-switch-woa is not at $rev" }
           if ($env:GPU_DIR) {
             $need = 'NETB_img.bin','fecs.bin','gpccs.bin','nv_acr_ucode_prod.bin','pmu_bl.bin','gpmu_ucode_image.bin','gpmu_ucode_desc.bin','pmu_sig.bin','fecs_sig.bin'
             $miss = @($need | Where-Object { -not (Test-Path (Join-Path $env:GPU_DIR $_)) })

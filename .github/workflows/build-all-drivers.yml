@@ -85,19 +85,17 @@ on:
 permissions:
   contents: read
 
-env:
-  MESA_REV: 0ff52079ca9e9e837ed27eb95a8d239f439a1864
-
 jobs:
   host:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang acpica-tools
-      - name: mesa-switch at the pinned commit (needed by the TegraGpu host tests)
+      - name: mesa-switch-woa at the pinned commit (needed by the TegraGpu host tests; tools/ci/mesa-switch-woa.rev)
         run: |
+          MESA_REV=$(tr -d '[:space:]' < tools/ci/mesa-switch-woa.rev)
           git init -q mesa-switch
-          git -C mesa-switch remote add origin https://github.com/danfromtico/mesa-switch.git
+          git -C mesa-switch remote add origin https://github.com/ruje0504-2/mesa-switch-woa.git
           git -C mesa-switch fetch -q --depth 1 origin "$MESA_REV"
           git -C mesa-switch checkout -q FETCH_HEAD
       - name: Host tests
