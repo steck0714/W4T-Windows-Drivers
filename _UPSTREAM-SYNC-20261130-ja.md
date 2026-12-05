@@ -6,7 +6,7 @@
 | 上流 | ブランチ/コミット | 内容 |
 |---|---|---|
 | hayato41200/Windows-for-Switch-Drivers | main d462dc9 | SwitchCenter 0.11.0 / SwitchPatcher 0.7.0(app/Shared/Ui.cs 追加)、release notes 2026.11.29 |
-| 同 | gpu-h3 ebe0b13 | SwitchGpu 0.19.5(H1〜H3、vktest、kits/Switch-Gpu の Cube/D3D/Vk/H3 等 .cmd、mesa/ ビルド環境+NVKパッチ) |
+| 同 | gpu-h3 3e80631 | SwitchGpu 0.20.0 (W0: NVK をシステムの Vulkan ドライバに、GPUコンテキスト11個。ebe0b13=0.19.5 を含む)(H1〜H3、vktest、kits/Switch-Gpu の Cube/D3D/Vk/H3 等 .cmd、mesa/ ビルド環境+NVKパッチ) |
 | ruje0504-2/Windows-for-Switch-Drivers | hdh001-winarm-bounded-write afff225 | SwitchWifi DMA 所有者(dma_owner.c/h)、SwitchAudio DMA 退役、SwitchBattery 一時停止クエリ、PowerTray 更新、INF更新 |
 
 ## 手動判断
@@ -17,3 +17,5 @@
 
 ## 未確認
 ビルド(WDK/ARM64)・実機は未実施。Wifi DMA の host テストはサニタイザ無しで通過(この環境に asan が無い)。
+
+(2026-12-05 の再照合と追加取り込みは `_UPSTREAM-SYNC-20261205-ja.md`)
