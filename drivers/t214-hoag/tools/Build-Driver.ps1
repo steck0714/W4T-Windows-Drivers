@@ -84,6 +84,18 @@ foreach ($fi in $ForceInclude) {
 
 if (-not $NoWarnAsError) { $cflags += '/WX' }
 
+$liteDump = $Wdm -and $Name -eq 'nvtsdhc' -and $Defines -contains 'NV_T214_SDR104=1'
+if ($liteDump) {
+  $repo = Split-Path $PSScriptRoot -Parent
+  $commit = (git -C $repo rev-parse HEAD)
+  if ($LASTEXITCODE -ne 0) { throw 'Cannot identify nvtsdhc source commit' }
+  $changes = git -C $repo status --porcelain --untracked-files=normal
+  if ($LASTEXITCODE -ne 0) { throw 'Cannot determine nvtsdhc worktree state' }
+  $id = $commit.Substring(0, 12)
+  if ($changes) { $id += '_dirty' }
+  $cflags += "/DNV_T214_BUILD_ID=$id", "/DNV_T214_BUILD_TIME_UTC=$([DateTime]::UtcNow.ToFileTimeUtc())ULL"
+}
+
 $objs = @()
 foreach ($s in @($Sources) + (Join-Path $PSScriptRoot 'kmdf_support.c')) {
   $src = (Resolve-Path $s).Path
@@ -95,6 +107,14 @@ foreach ($s in @($Sources) + (Join-Path $PSScriptRoot 'kmdf_support.c')) {
   & "$Llvm\clang-cl.exe" @cflags @perFile @extra $src "/Fo$obj"
   if ($LASTEXITCODE -ne 0) { throw "compile failed: $src" }
   $objs += $obj
+}
+
+if ($liteDump) {
+  $versionRc = Join-Path $repo 'Tegra210Sdhc\winarm\nvtsdhc.rc'
+  $versionRes = Join-Path $OutDir 'nvtsdhc-version.res'
+  & "$Llvm\llvm-rc.exe" '/no-preprocess' '/FO' $versionRes $versionRc
+  if ($LASTEXITCODE -ne 0) { throw "resource compile failed: $versionRc" }
+  $objs += $versionRes
 }
 
 $sys = Join-Path $OutDir "$Name.sys"

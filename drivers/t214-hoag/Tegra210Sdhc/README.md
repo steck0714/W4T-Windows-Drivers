@@ -55,6 +55,27 @@ For WinPE deployment, use the matching R3 BL33, generated startnet.cmd and the s
 
 ### Switch Lite runtime baseline
 
+On December 4, 2026, the owner retained **nvtsdhc Lite 0.5.1.12** for SD boot
+and normal WINARM I/O on HDH-001. Windows bound `oem30.inf` and the SD
+controller started with Code 0 on boot `158238`. The loaded DriverStore SYS
+and the final System32 copy both had
+SHA-256 `0b2103caacf9275cd36a2ee59da15152ba10cc3bdb5eed7a41c1bf749f733663`.
+The INF and PE version are 0.5.1.12. The signed package keeps PMC stage scratch disabled.
+
+| Check on boot `158238` | Result |
+| --- | --- |
+| SD runtime | Tuned SDR104, 199.68 MHz, 4-bit, 1.8 V. At closeout ADMA had completed 71,796 requests / 3,229,223 blocks with zero ADMA errors. The command-error count stayed at one (CMD5) across the I/O test. |
+| Shared I²C5 | Timeouts / errors / NACKs were 0/0/0 before and after I/O, around the Pacecar captures and at closeout. |
+| Deployment verifier | `verify-deployment.py --manifest` from `04522484` exited 0 on native ARM64 Python. Runtime, LastPrepare and LastRelease were all v2, with `BuildId=a07b0989ca97`, `DriverVer=0x0005010C`, status 0 and timestamps in this boot. LastPrepare had `Ready=1` and `Refs=1`. |
+| WINARM file integrity | Wrote 128 MiB of seeded random data with `NO_BUFFERING` and `WRITE_THROUGH`, called `FlushFileBuffers`, closed the file and reopened it for unbuffered reads. Every byte matched. Write, read and independent host reconstruction all produced SHA-256 `f12f8348ca12042b8bf12427fa2cceb6135fabf863a86d1e5aa2f45d39b54d39`. |
+
+**A real `0xE2` crash dump still requires independent verification.** Boot
+`158238` exercised deployment, dump preparation and normal I/O. Acceptance
+of crash capture requires a new dump from a controlled crash and a debugger
+check of its bugcheck code. [Board and package identities](../../docs/hdh001/README.md#wave2a-on-boot-158238)
+
+### Previous runtime baseline (0.5.1.11)
+
 On November 27, 2026, the owner selected the bounded WINARM driver **0.5.1.11** for SD boot and normal storage on HDH-001. Windows bound `oem47.inf` to the SD controller and reported Code 0 on boot records 105469 and 105542. The installed SYS had the same SHA-256 on both boots. The signed 0.5.1.10 package remains available to the owner for rollback. [Board results and package hashes](tests/physical-board-20261127.json)
 
 **Crash-dump capture remains open.** On the first boot, with GPU Code 43, the dump miniport reported `Status=0`, `Refs=1` and `Ready=1`. The owner manually restarted the Lite after one controlled `0xE2`. Windows had no Minidump on the next boot. The last stage reached by the dump stack on hardware is unknown.
@@ -475,3 +496,84 @@ Earlier boots repeatedly logged volmgr 46. The absence of a new initialization
 error is progress, but **no forced crash or actual dump capture was performed**.
 The retained postboot JSON is 14,769 bytes, SHA256
 `80a13bbce2f0d8e70915ac0463dfd7b449a144915c7198ae5b7f6603d1a2f407`.
+
+### Offline dump identity and deployment
+
+The per-card build records the first 12 Git hex digits, a `_dirty` suffix for
+local changes, and a UTC FILETIME in the v2 dump receipts. The original 64
+bytes are the v1 registry ABI. Bytes 64–87 hold BuildId, 88–95 BuildTimeUtc,
+and 96–99 ExtensionSize. The v2 record is 104 bytes. The dump slot extension
+is capped at 60 KiB. Runtime, LastPrepare and LastRelease are separate values
+under the nvtsdhc service's Parameters\\DumpPreparation key.
+
+For the local WDK build, run `python3 build-arm64.py ddr200 OUT --target PATH/winarm-target.h`
+from this directory, or choose `generic OUT` for the non-Lite sample. Use the
+target header generated for the physical card. The Windows WDM build entry
+also supplies the identity for the bounded SDR104 and DDR200 variants.
+
+On the target, disable hibernation with `powercfg /h off` and perform a full
+boot. Run `python winarm/verify-deployment.py --manifest packages.json` with
+native Windows Python. It resolves the bound INF through SetupAPI and checks
+the active and DriverStore SYS hashes, both loaded identities and preparation
+state against the signed Lite package. Both receipt SystemTime values must be
+at least the current kernel boot FILETIME. An earlier boot's LastRelease is
+ignored. A current-boot LastRelease must have Action 2, a strictly earlier QPC
+and a SystemTime at or before LastPrepare. Seq restarts on each dump image load.
+Offline snapshot JSON requires
+BootTimeUtc (an integer Windows FILETIME) and LastRelease (a binary receipt
+path or null for an observed absent value). The optional `--disable-hibernation`
+switch runs powercfg before checking. Use `--read-receipt FILE` to read a
+saved v1 or v2 receipt.
+
+### Dump stage log
+
+The dump image keeps the last 64 32-bit stage words in
+`g_T214DumpStageLog.Words`. Next is the next write index, modulo 64.
+Bits 31–28 contain 0xD, bits 27–20 the stage from `t214_dump_stage.h`,
+bits 19–12 the last on-wire CMD (0xFF before the first), and bits 11–0
+a reason or saturating completed-write count. Reset-all follows clock
+takeover and precedes the physical power cycle on this controller.
+
+The default build writes the ring in RAM. An owner-confirmed regular
+PMC_SCRATCH **number** can be supplied as `NV_T214_DUMP_STAGE_SCRATCH`.
+The 4 KiB window starts at RTC 0x7000E000. PMC register offsets add 0x400.
+The driver excludes 0–191 and 200–299 conservatively around the BootROM/RCM,
+warmboot SDRAM, loader and UEFI handoff registers. The remaining numbers
+have no implicit allocation. Only a board profile whose boot chain explicitly
+assigns its mailbox via NV_T214_BOARD_DUMP_SCRATCH may select the matching
+number. Check the exact BootROM, hekate, Atmosphère, UEFI and OS reservation
+before defining that board field. The public host test models a fictitious allocation.
+No register has been selected for the development packages. When enabled,
+the normal driver reinitialization callback verifies HIDREV and persists a recognized word as
+REG_DWORD LastDumpStage under DumpPreparation at PASSIVE. LastDumpStageCapture
+pairs the word with the OS loader's BootId. The first boot retains scratch even
+after a successful early flush. Only a later boot that reads both matching
+records and rechecks the scratch word clears it. Warm/cold reset
+retention requires measurement. The RAM ring is local to the current boot.
+
+### Dump fail-fast policy
+
+The dump slot charges each miniport stall in microseconds. A command gets
+2 seconds without progress, a data phase gets 10. The first of the charged
+budget and the monotonic interrupt-time deadline expires. Moving a PIO block,
+completing the command phase, or completing a request starts the next window.
+A stale buffer-ready edge or a retry of an untouched block cannot renew it.
+
+Before yielding a new pending operation, the miniport polls the required
+hardware events without acknowledging them. The port still consumes them
+through its ISR/DPC. A missing event can therefore fail the submission even
+when no further interrupt callback arrives. A first terminal reason survives
+resets for the lifetime of the dump slot. The DPC retires an already-owned
+request with an error, and subsequent submissions return STATUS_IO_DEVICE_ERROR.
+Hardware errors complete their request. Three failed CMD24/25 writes latch
+the slot. A confirmed complete write clears that count. Three consecutive
+non-data commands with hardware command timeouts also latch the slot. A
+successful command or a different completed outcome breaks that streak.
+Reset-all detaches a leftover request before clock takeover. An abandoned
+CMD24 or CMD25 consumes one write attempt before the port is notified.
+The third failure latches the slot and terminates recovery. A reset with
+no pending write consumes no write attempt.
+
+LOST detail codes 1 through 8 mean command timeout, data timeout, exhausted
+writes, clock, power, LDO2, card identity and reset respectively. Detail 9
+identifies exhaustion of non-data command retries.
