@@ -38,11 +38,12 @@ param(
   [ValidateSet('Install', 'Status', 'Resident', 'ResidentStatus', 'ResidentStop',
                'Submit', 'Irq', 'Copy', 'Blit', 'Cycle', 'InstallDisplay',
                'F3On', 'F3Off', 'F3Status', 'F4On', 'F4Off', 'Remove', 'VerboseOn', 'VerboseOff',
-               'Mem', 'MemWorker', 'Chan', 'ChanWorker', 'Fault', 'FaultWorker', 'H3', 'H3Leak', 'Vk', 'Tri', 'Cube', 'CubeDump', 'Feat', 'D3D', 'VkInstall', 'VkRemove', 'VkMulti')]
+               'Mem', 'MemWorker', 'Chan', 'ChanWorker', 'Fault', 'FaultWorker', 'H3', 'H3Leak', 'Vk', 'Tri', 'Cube', 'CubeDump', 'Feat', 'D3D', 'VkInstall', 'VkRemove', 'VkMulti', 'GL', 'Present', 'Soak', 'GLLoop', 'SleepCheck', 'RecoverCheck')]
   [string]$Mode,
   [switch]$Detail,
   [int]$Seed = 0,
-  [switch]$Leak
+  [switch]$Leak,
+  [int]$Minutes = 30
 )
 
 $ErrorActionPreference = 'Continue'
@@ -1185,6 +1186,10 @@ function Invoke-H2Fault {
   if ($after -notmatch 'slots in use 0;') { $pass = $false }
   $q = Get-ItemProperty $Key -ErrorAction SilentlyContinue
   $rec = if ($null -ne $q.H2Recoveries) { [int]$q.H2Recoveries } else { 0 }
+  # H2Recoveries is the driver's count since it loaded, kept in the registry
+  # across reboots: a smaller value than before means the count started
+  # again at 0 after a reboot, so this run made all of it.
+  if ($rec -lt $rec0) { $rec0 = 0 }
   Sum ('H2c recoveries this run {0} (refused {1}); last: reason {2} (1 fault 2 hang 3 reset 4 G1), culprit chid {3}, MMU fault {4}, fault inst {5}, engine {6}, PBDMA channel {7}, result {8}, {9} us, channels rebuilt {10}' -f `
     ($rec - $rec0), $q.H2RecoverRefused, $q.H2LastReason, $q.H2LastCulprit, (Hex $q.H2LastMmuFault), (Hex $q.H2LastFaultInst), (Hex $q.H2LastEngineStatus), (Hex $q.H2LastPbdmaChannel), (Hex $q.H2LastRecoverResult), $q.H2LastRecoverUs, $q.H2LastRebuilt)
   if (($rec - $rec0) -lt 2) { Sum 'H2c expected at least 2 recoveries'; $pass = $false }
@@ -1299,7 +1304,7 @@ function Invoke-Tri {
   if (Test-Path $png) { try { Start-Process -FilePath $png } catch { } }
 }
 
-function Invoke-Cube([bool]$Dump = $false) {
+function Invoke-Cube([bool]$Dump = $false, [bool]$Present = $false) {
   # H5: vkcube in a window through Mesa NVK. The Windows WSI path without
   # D3D12 copies each frame with the CPU (StretchBlt). vkcube stops by itself
   # after $frames frames; the frame rate comes from the wall time.
@@ -1313,6 +1318,16 @@ function Invoke-Cube([bool]$Dump = $false) {
     $frames = 3; $sizes = @(,@(500, 500))
     $env:NVK_DEBUG = 'push_dump,push_sync'
   } else { Remove-Item Env:NVK_DEBUG -ErrorAction SilentlyContinue }
+  # W1: SWGPU_PRESENT makes the Mesa WSI print the time of each step of the
+  # CPU present (fence wait, copy out of the GPU mapping, StretchBlt) and can
+  # skip steps, to see which one limits the frame rate.
+  $pmodes = @('')
+  if ($Present) {
+    $frames = 400; $sizes = @(,@(960, 540))
+    # Since driver 0.21.1 the readback buffer is cacheable by default;
+    # 'wc|...' sets SWGPU_CACHED=0 (write-combined, the old path) to compare.
+    $pmodes = @('wc|stats', 'stats', 'stats,noblt', 'stats,nowait')
+  }
   $env:VK_DRIVER_FILES = Join-Path $vk 'nouveau_icd.json'
   $env:VK_LOADER_DEBUG = 'error'
   $env:NVK_I_WANT_A_BROKEN_VULKAN_DRIVER = '1'
@@ -1320,6 +1335,23 @@ function Invoke-Cube([bool]$Dump = $false) {
   $env:MESA_LOG_FILE = 'C:\SwitchWOA-Mesa.txt'
   $env:RUST_BACKTRACE = '1'
   Remove-Item 'C:\SwitchWOA-Mesa.txt', 'C:\SwitchWOA-Cube.txt' -ErrorAction SilentlyContinue
+  if ($Present) {
+    # W1: check that HOST_CACHED memory is kept in step with the GPU (driver
+    # cache maintenance, vkh5 19) before the frame rate runs use it.
+    foreach ($c in @('1', '0')) {
+      $env:SWGPU_CACHED = $c
+      $out = & (Join-Path $vk 'vkh5.exe') 19 2>&1
+      Remove-Item Env:SWGPU_CACHED -ErrorAction SilentlyContinue
+      Sum ('  cached test with SWGPU_CACHED=' + $c + $(if ($c -eq '0') { ' (write-combined, for comparison)' } else { '' }))
+      $h5 = @($out | Where-Object { "$_" -like 'H5*' })
+      if ($h5.Count -gt 10) { $h5 = $h5[0..4] + @('...') + $h5[($h5.Count - 4)..($h5.Count - 1)] }
+      $h5 | ForEach-Object { Sum ('    ' + $_) }
+    }
+  }
+  foreach ($pm in $pmodes) {
+  Remove-Item Env:SWGPU_CACHED -ErrorAction SilentlyContinue
+  if ($pm -like 'wc|*') { $env:SWGPU_CACHED = '0'; $pm = $pm.Substring(3) }
+  if ($pm -ne '') { $env:SWGPU_PRESENT = $pm; Sum ('----- SWGPU_PRESENT=' + $pm + $(if ($env:SWGPU_CACHED) { ' SWGPU_CACHED=0 (write-combined)' } else { ' (cached)' })) } else { Remove-Item Env:SWGPU_PRESENT -ErrorAction SilentlyContinue }
   foreach ($size in $sizes) {
     $trace = 'C:\SwitchWOA-Trace-{0}.txt' -f $size[0]
     Remove-Item $trace -ErrorAction SilentlyContinue
@@ -1349,7 +1381,8 @@ function Invoke-Cube([bool]$Dump = $false) {
       $p.Kill(); [void]$p.WaitForExit(5000)
     }
     $text = $so.Result + "`r`n--- stderr ---`r`n" + $se.Result
-    Add-Content -Path 'C:\SwitchWOA-Cube.txt' -Value ('===== vkcube ' + $psi.Arguments) -Encoding UTF8
+    Add-Content -Path 'C:\SwitchWOA-Cube.txt' -Value ('===== vkcube ' + $psi.Arguments + ' SWGPU_PRESENT=' + $pm) -Encoding UTF8
+    ($se.Result -split "`r?`n") | Where-Object { $_ -like 'wsi-stats:*' } | ForEach-Object { Sum ('  ' + $_) }
     Add-Content -Path 'C:\SwitchWOA-Cube.txt' -Value $text -Encoding UTF8
     $tail = @(($so.Result + "`n" + $se.Result) -split "`r?`n" | Where-Object { $_ -ne '' })
     if ($tail.Count -gt 25) { $tail = $tail[($tail.Count - 25)..($tail.Count - 1)] }
@@ -1368,8 +1401,11 @@ function Invoke-Cube([bool]$Dump = $false) {
       break
     }
     Sum ('Cube {0}x{1}: {2} frames in {3:N1} s = {4:N1} fps (including start-up)' -f $size[0], $size[1], $frames, $sec, ($frames / $sec))
-    if ($size[0] -eq 960) { Sum 'H5 RESULT PASS (check that the cube turned smoothly and looked right)' }
+    if ($size[0] -eq 960 -and -not $Present) { Sum 'H5 RESULT PASS (check that the cube turned smoothly and looked right)' }
   }
+  }
+  Remove-Item Env:SWGPU_PRESENT, Env:SWGPU_CACHED -ErrorAction SilentlyContinue
+  if ($Present) { Sum 'W1 PRESENT RESULT DONE (compare the fps and the step times above)' }
   if (Test-Path 'C:\SwitchWOA-Mesa.txt') { Sum 'Cube: Mesa log:'; Get-Content 'C:\SwitchWOA-Mesa.txt' -TotalCount 40 | ForEach-Object { Sum ('  ' + $_) } }
   Sum 'Cube: full vkcube output in C:\SwitchWOA-Cube.txt, driver trace in C:\SwitchWOA-Trace-*.txt'
   # Driver recovery state (fault address, GR/PBDMA status) from the trace values.
@@ -1386,7 +1422,7 @@ function Invoke-Cube([bool]$Dump = $false) {
     Set-Content -Path 'C:\SwitchWOA-CubeDriver.txt' -Value $lines -Encoding ascii
     Sum ('Cube: driver recoveries {0}, last reason {1}, culprit chid {2}, MMU fault {3} at {4}:{5} info {6}' -f $q.H2Recoveries, $q.H2LastReason, $q.H2LastCulprit, (Hex $q.H2LastMmuFault), (Hex $q.H2LastFaultHi), (Hex $q.H2LastFaultLo), (Hex $q.H2LastFaultInfo))
   }
-  Send-Logs @('C:\SwitchWOA-Cube.txt', 'C:\SwitchWOA-Mesa.txt', 'C:\SwitchWOA-Trace-500.txt', 'C:\SwitchWOA-Trace-960.txt', 'C:\SwitchWOA-CubeDriver.txt')
+  Send-Logs @($Log, 'C:\SwitchWOA-Cube.txt', 'C:\SwitchWOA-Mesa.txt', 'C:\SwitchWOA-Trace-500.txt', 'C:\SwitchWOA-Trace-960.txt', 'C:\SwitchWOA-CubeDriver.txt')
 }
 
 function Send-Logs([string[]]$Files) {
@@ -1510,6 +1546,58 @@ function Invoke-VkMulti {
   Send-Logs @($Log, 'C:\SwitchWOA-Vulkaninfo-System.txt')
 }
 
+function Invoke-GL {
+  # A: OpenGL -> Mesa WGL + Zink (kit vulkan\gl) -> Vulkan -> Mesa NVK.
+  # Runs twice: normally, then with every GPU command decoded and each
+  # submission waited for (NVK_DEBUG=push_dump,push_sync) plus the shaders
+  # (NAK_DEBUG=print), to see where a hang starts.
+  $gl = Join-Path $Here 'vulkan\gl'
+  $exe = Join-Path $gl 'glza.exe'
+  if (-not (Test-Path $exe)) { Sum 'GL: the kit has no vulkan\gl\glza.exe'; return }
+  $log = 'C:\SwitchWOA-GL.txt'
+  Remove-Item $log, 'C:\SwitchWOA-Trace-GL.txt' -ErrorAction SilentlyContinue
+  $env:VK_DRIVER_FILES = Join-Path $Here 'vulkan\nouveau_icd.json'
+  $env:VK_LOADER_DEBUG = 'error'
+  $env:GALLIUM_DRIVER = 'zink'
+  $env:SWGPU_TRACE = 'C:\SwitchWOA-Trace-GL.txt'
+  Remove-Item Env:NVK_DEBUG, Env:NAK_DEBUG, Env:MESA_DEBUG -ErrorAction SilentlyContinue
+  foreach ($zmode in @('normal', 'dump')) {
+    Remove-Item Env:ZINK_DESCRIPTORS, Env:NVK_DEBUG, Env:NAK_DEBUG -ErrorAction SilentlyContinue
+    if ($zmode -eq 'dump') { $env:NVK_DEBUG = 'push_dump,push_sync'; $env:NAK_DEBUG = 'print' }
+    Sum ('GL: --- ' + $zmode + ' ---')
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.WorkingDirectory = $gl
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $before = (Get-ItemProperty $Key -ErrorAction SilentlyContinue).H2Recoveries
+    $p = [System.Diagnostics.Process]::Start($psi)
+    $so = $p.StandardOutput.ReadToEndAsync()
+    $se = $p.StandardError.ReadToEndAsync()
+    $finished = $p.WaitForExit(60000)
+    if (-not $finished) { $p.Kill(); [void]$p.WaitForExit(5000) }
+    Add-Content -Path $log -Value ("===== $zmode`r`n" + $so.Result + "`r`n--- stderr ---`r`n" + $se.Result) -Encoding UTF8
+    foreach ($l in ($so.Result -split "`r?`n")) { if ($l -ne '') { Sum $l } }
+    foreach ($l in ($se.Result -split "`r?`n")) { if ($l -match 'ZINK|zink|MESA|error|ERROR') { Sum ('  ' + $l.Trim()) } }
+    if (-not $finished) { Sum 'GLZ RESULT FAIL (timeout)' }
+    elseif (-not ($so.Result -match 'GLZ RESULT')) { Sum ('GLZ RESULT FAIL: glza.exe exited with 0x{0:X8}' -f $p.ExitCode) }
+    $q = Get-ItemProperty $Key -ErrorAction SilentlyContinue
+    if ($q.H2Recoveries -ne $before) {
+      $fault = ('GL: GPU FAULT: MMU {0} addr {1}:{2} info {3}; GR exc {4} trap {5}; GPC exc {6}' -f (Hex $q.H2LastMmuFault), (Hex $q.H2LastFaultHi), (Hex $q.H2LastFaultLo), (Hex $q.H2LastFaultInfo), (Hex $q.H2LastGrException), (Hex $q.H2LastGrTrapAddr), (Hex $q.H2LastGpcException))
+      Sum $fault
+      Add-Content -Path $log -Value $fault -Encoding UTF8
+      # all recovery values (engine/PBDMA status, culprit) for the hang
+      foreach ($n in ($q.PSObject.Properties | Where-Object { $_.Name -like 'H2Last*' } | Sort-Object Name)) {
+        Add-Content -Path $log -Value ('{0} = {1}' -f $n.Name, (Hex $n.Value)) -Encoding UTF8
+      }
+      Start-Sleep -Seconds 13
+    }
+  }
+  Remove-Item Env:ZINK_DESCRIPTORS, Env:NVK_DEBUG, Env:NAK_DEBUG -ErrorAction SilentlyContinue
+  Send-Logs @($log, 'C:\SwitchWOA-Trace-GL.txt')
+}
+
 function Invoke-D3D {
   # H6: Direct3D 11 -> DXVK (ARM64 build in vulkan\) -> Vulkan -> Mesa NVK.
   # d3dh6.exe draws offscreen, checks pixels and writes C:\SwitchWOA-D3D.png.
@@ -1568,11 +1656,173 @@ function Invoke-D3D {
   Send-Logs (@($log, 'C:\SwitchWOA-D3D.png', 'C:\SwitchWOA-Trace-D3D.txt') + @($dxlogs | ForEach-Object { $_.FullName }))
 }
 
+function Invoke-SoakRun([string]$Name, [string]$Exe, [string]$ArgLine, [string]$Dir, [int]$TimeoutSec, [string]$Pass) {
+  $psi = New-Object System.Diagnostics.ProcessStartInfo
+  $psi.FileName = $Exe
+  $psi.Arguments = $ArgLine
+  $psi.WorkingDirectory = $Dir
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $before = (Get-ItemProperty $Key -ErrorAction SilentlyContinue).H2Recoveries
+  $sw = [System.Diagnostics.Stopwatch]::StartNew()
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $so = $p.StandardOutput.ReadToEndAsync()
+  $se = $p.StandardError.ReadToEndAsync()
+  $finished = $p.WaitForExit($TimeoutSec * 1000)
+  if (-not $finished) { $p.Kill(); [void]$p.WaitForExit(5000) }
+  $sw.Stop()
+  $out = $so.Result + "`n" + $se.Result
+  $after = (Get-ItemProperty $Key -ErrorAction SilentlyContinue).H2Recoveries
+  $ok = $finished -and $p.ExitCode -eq 0 -and ($Pass -eq '' -or $out -match $Pass) -and $after -eq $before
+  $why = ''
+  if (-not $finished) { $why = ' TIMEOUT' }
+  elseif ($p.ExitCode -ne 0) { $why = (' exit 0x{0:X8}' -f $p.ExitCode) }
+  elseif ($Pass -ne '' -and -not ($out -match $Pass)) { $why = ' no PASS line' }
+  if ($after -ne $before) { $why += (' GPU recovery {0} -> {1}, MMU fault {2}' -f $before, $after, (Hex (Get-ItemProperty $Key).H2LastMmuFault)) }
+  if (-not $ok) {
+    Add-Content -Path 'C:\SwitchWOA-Soak.txt' -Value ("===== FAIL $Name $ArgLine`r`n" + $out) -Encoding UTF8
+  }
+  return [pscustomobject]@{ Ok = $ok; Sec = $sw.Elapsed.TotalSeconds; Why = $why }
+}
+
+function Invoke-Soak([int]$Minutes) {
+  # W2: run vkcube, the D3D11 window, OpenGL (Zink) and the cached-memory
+  # test in turn until $Minutes have passed. Every run must exit cleanly,
+  # print its PASS line and cause no GPU recovery. Free memory and the
+  # driver's pool use are logged each round to see leaks.
+  $vk = Join-Path $Here 'vulkan'
+  $gl = Join-Path $vk 'gl'
+  Remove-Item 'C:\SwitchWOA-Soak.txt', 'C:\SwitchWOA-Mesa.txt' -ErrorAction SilentlyContinue
+  $env:VK_DRIVER_FILES = Join-Path $vk 'nouveau_icd.json'
+  $env:VK_LOADER_DEBUG = 'error'
+  $env:NVK_I_WANT_A_BROKEN_VULKAN_DRIVER = '1'
+  $env:MESA_LOG = 'file'
+  $env:MESA_LOG_FILE = 'C:\SwitchWOA-Mesa.txt'
+  Remove-Item Env:SWGPU_TRACE, Env:SWGPU_PRESENT, Env:SWGPU_CACHED, Env:NVK_DEBUG, Env:NAK_DEBUG, Env:GALLIUM_DRIVER, Env:DXVK_LOG_PATH -ErrorAction SilentlyContinue
+  $env:DXVK_LOG_LEVEL = 'none'
+  $tests = @(
+    @('vkcube', (Join-Path $vk 'vkcube.exe'), '--c 3000 --width 960 --height 540', $vk, 180, ''),
+    @('d3d11 window', (Join-Path $vk 'd3dh6w.exe'), '', $vk, 180, 'H6W RESULT PASS'),
+    @('d3d11 offscreen', (Join-Path $vk 'd3dh6.exe'), '', $vk, 120, 'H6 RESULT PASS'),
+    @('opengl zink', (Join-Path $gl 'glza.exe'), '', $gl, 60, 'GLZ RESULT PASS'),
+    @('cached memory', (Join-Path $vk 'vkh5.exe'), '19', $vk, 120, 'H5 RESULT PASS'))
+  foreach ($t in $tests) { if (-not (Test-Path $t[1])) { Sum ('Soak: the kit has no ' + $t[1]); return } }
+  $dv = 'unknown'
+  try { $dv = (Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop | Where-Object { $_.DeviceID -like 'ACPI\SWOA0F01*' } | Select-Object -First 1).DriverVersion } catch { }
+  Sum ('Soak: switchgpu ' + $dv + ', ' + $Minutes + ' minutes, start ' + (Get-Date -Format 'HH:mm:ss'))
+  $stat = @{}
+  foreach ($t in $tests) { $stat[$t[0]] = @(0, 0) }
+  $total = [System.Diagnostics.Stopwatch]::StartNew()
+  $round = 0; $fails = 0
+  while ($total.Elapsed.TotalMinutes -lt $Minutes) {
+    $round++
+    $line = ('round {0,3} {1,5:N1} min:' -f $round, $total.Elapsed.TotalMinutes)
+    foreach ($t in $tests) {
+      $r = Invoke-SoakRun $t[0] $t[1] $t[2] $t[3] $t[4] $t[5]
+      $s = $stat[$t[0]]
+      if ($r.Ok) { $s[0]++ } else { $s[1]++; $fails++; Sum ('  FAIL ' + $t[0] + $r.Why) }
+      $line += (' {0} {1:N0}s{2}' -f $t[0].Split(' ')[0], $r.Sec, $(if ($r.Ok) { '' } else { '!' }))
+      if ($total.Elapsed.TotalMinutes -ge $Minutes) { break }
+    }
+    $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+    $np = 0; try { $np = [math]::Round((Get-Counter '\Memory\Pool Nonpaged Bytes' -ErrorAction Stop).CounterSamples[0].CookedValue / 1MB, 1) } catch { }
+    $temp = ''
+    try { $z = Get-CimInstance -Namespace root/wmi -ClassName MSAcpi_ThermalZoneTemperature -ErrorAction Stop | Select-Object -First 1; $temp = (' {0:N0}C' -f ($z.CurrentTemperature / 10 - 273.15)) } catch { }
+    $line += (' | free {0:N0} MB, nonpaged {1} MB{2}' -f ($os.FreePhysicalMemory / 1KB), $np, $temp)
+    Sum $line
+    if ($fails -ge 5) { Sum 'Soak: 5 failures, stopping early'; break }
+  }
+  Sum ('Soak: ' + $round + ' rounds in ' + ('{0:N1}' -f $total.Elapsed.TotalMinutes) + ' min')
+  foreach ($t in $tests) { Sum ('  {0}: {1} pass, {2} fail' -f $t[0], $stat[$t[0]][0], $stat[$t[0]][1]) }
+  $q = Get-ItemProperty $Key -ErrorAction SilentlyContinue
+  Sum ('Soak: driver recoveries {0}' -f $q.H2Recoveries)
+  if ($fails -eq 0) { Sum 'W2 SOAK RESULT PASS' } else { Sum ('W2 SOAK RESULT FAIL (' + $fails + ' failed runs, output in C:\SwitchWOA-Soak.txt)') }
+  Send-Logs @($Log, 'C:\SwitchWOA-Soak.txt', 'C:\SwitchWOA-Mesa.txt')
+}
+
+function Invoke-GLLoop {
+  # W2: glza.exe sometimes reads back the clear colour without the triangle.
+  # Run it 15 times in each setting: default (only the WSI readback buffer
+  # is cached), SWGPU_CACHED=all (every HOST_CACHED allocation cached, the
+  # first W1 build) and SWGPU_CACHED=0 (write-combined everywhere).
+  $gl = Join-Path $Here 'vulkan\gl'
+  $exe = Join-Path $gl 'glza.exe'
+  if (-not (Test-Path $exe)) { Sum 'GLLoop: the kit has no vulkan\gl\glza.exe'; return }
+  Remove-Item 'C:\SwitchWOA-Soak.txt' -ErrorAction SilentlyContinue
+  $env:VK_DRIVER_FILES = Join-Path $Here 'vulkan\nouveau_icd.json'
+  $env:VK_LOADER_DEBUG = 'error'
+  $env:NVK_I_WANT_A_BROKEN_VULKAN_DRIVER = '1'
+  Remove-Item Env:SWGPU_TRACE, Env:SWGPU_PRESENT, Env:NVK_DEBUG, Env:NAK_DEBUG, Env:GALLIUM_DRIVER -ErrorAction SilentlyContinue
+  foreach ($set in @('default', 'all', 'wc')) {
+    Remove-Item Env:SWGPU_CACHED, Env:NVK_DEBUG -ErrorAction SilentlyContinue
+    if ($set -eq 'wc') { $env:SWGPU_CACHED = '0' }
+    if ($set -eq 'all') { $env:SWGPU_CACHED = 'all' }
+    $pass = 0; $fail = 0; $other = 0
+    for ($i = 0; $i -lt 15; $i++) {
+      $r = Invoke-SoakRun ('opengl ' + $set) $exe '' $gl 60 'GLZ RESULT PASS'
+      if ($r.Ok) { $pass++ } else { $fail++; if ($r.Why -notlike '*no PASS*' -and $r.Why -notlike '*exit 0x00000001*') { $other++; Sum ('  ' + $set + ':' + $r.Why) } }
+    }
+    Sum ('GLLoop {0,-12}: {1} pass, {2} fail ({3} not just a wrong picture)' -f $set, $pass, $fail, $other)
+  }
+  Remove-Item Env:SWGPU_CACHED, Env:NVK_DEBUG -ErrorAction SilentlyContinue
+  Sum 'W2 GLLOOP RESULT DONE'
+  Send-Logs @($Log, 'C:\SwitchWOA-Soak.txt')
+}
+
+function Invoke-SleepCheck([string]$Tag = 'SLEEP') {
+  # W2: one quick round of the soak tests (vkcube 600 frames, D3D11 window
+  # and offscreen, OpenGL via Zink, cached memory), with the last sleep /
+  # hibernate / wake events from the System log. Run it once before sleep
+  # and again after waking: both rounds must pass with no new GPU recovery.
+  $vk = Join-Path $Here 'vulkan'
+  $gl = Join-Path $vk 'gl'
+  $env:VK_DRIVER_FILES = Join-Path $vk 'nouveau_icd.json'
+  $env:VK_LOADER_DEBUG = 'error'
+  $env:NVK_I_WANT_A_BROKEN_VULKAN_DRIVER = '1'
+  Remove-Item Env:SWGPU_TRACE, Env:SWGPU_PRESENT, Env:SWGPU_CACHED, Env:NVK_DEBUG, Env:NAK_DEBUG, Env:GALLIUM_DRIVER, Env:DXVK_LOG_PATH -ErrorAction SilentlyContinue
+  $env:DXVK_LOG_LEVEL = 'none'
+  $dv = 'unknown'
+  try { $dv = (Get-CimInstance Win32_PnPSignedDriver -ErrorAction Stop | Where-Object { $_.DeviceID -like 'ACPI\SWOA0F01*' } | Select-Object -First 1).DriverVersion } catch { }
+  $os = Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue
+  Sum ('SleepCheck: switchgpu ' + $dv + ', now ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ', last boot ' + $os.LastBootUpTime)
+  # Sleep and wake events: Kernel-Power 42 (going to sleep), 107 (resumed),
+  # 506/507 (modern standby enter/exit), Power-Troubleshooter 1 (woke up).
+  try {
+    $ev = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 1, 42, 107, 506, 507 } -MaxEvents 12 -ErrorAction Stop |
+            Where-Object { $_.ProviderName -like '*Kernel-Power*' -or $_.ProviderName -like '*Power-Troubleshooter*' })
+    if ($ev.Count -eq 0) { Sum '  no sleep or wake events in the System log' }
+    foreach ($e in ($ev | Select-Object -First 6)) {
+      $msg = ($e.Message -split "`r?`n" | Where-Object { $_ -ne '' } | Select-Object -First 1)
+      Sum ('  event {0} {1} {2}: {3}' -f $e.TimeCreated.ToString('MM-dd HH:mm:ss'), ($e.ProviderName -replace 'Microsoft-Windows-', ''), $e.Id, $msg)
+    }
+  } catch { Sum ('  could not read the System log: ' + $_.Exception.Message) }
+  $tests = @(
+    @('vkcube', (Join-Path $vk 'vkcube.exe'), '--c 600 --width 960 --height 540', $vk, 120, ''),
+    @('d3d11 window', (Join-Path $vk 'd3dh6w.exe'), '', $vk, 180, 'H6W RESULT PASS'),
+    @('d3d11 offscreen', (Join-Path $vk 'd3dh6.exe'), '', $vk, 120, 'H6 RESULT PASS'),
+    @('opengl zink', (Join-Path $gl 'glza.exe'), '', $gl, 60, 'GLZ RESULT PASS'),
+    @('cached memory', (Join-Path $vk 'vkh5.exe'), '19', $vk, 120, 'H5 RESULT PASS'))
+  Remove-Item 'C:\SwitchWOA-Soak.txt' -ErrorAction SilentlyContinue
+  $fails = 0
+  foreach ($t in $tests) {
+    if (-not (Test-Path $t[1])) { Sum ('  the kit has no ' + $t[1]); $fails++; continue }
+    $r = Invoke-SoakRun $t[0] $t[1] $t[2] $t[3] $t[4] $t[5]
+    if ($r.Ok) { Sum ('  {0}: PASS ({1:N1} s)' -f $t[0], $r.Sec) } else { $fails++; Sum ('  {0}: FAIL{1}' -f $t[0], $r.Why) }
+  }
+  $q = Get-ItemProperty $Key -ErrorAction SilentlyContinue
+  Sum ('SleepCheck: driver recoveries {0}, last reason {1}' -f $q.H2Recoveries, $q.H2LastReason)
+  if ($fails -eq 0) { Sum ('W2 ' + $Tag + ' RESULT PASS') } else { Sum ('W2 ' + $Tag + ' RESULT FAIL (' + $fails + ' of 5, output in C:\SwitchWOA-Soak.txt)') }
+  Send-Logs @($Log, 'C:\SwitchWOA-Soak.txt')
+}
+
 function Invoke-Feat {
   # H5: vkh5.exe draws the H4 triangle with one vkcube feature at a time
   # (0 plain, 1 barrier first, 2 depth D16, 3 uniform buffer, 4 texture,
-  # 5 all). Each variant is its own process; after each one the driver's
-  # recovery counter and fault registers are logged.
+  # 5 all), plus compute UBO/SSBO, push constants, dynamic UBO, buffer device
+  # addresses, pointer chases and BaseInstance. Each variant is its own
+  # process; after each one the driver's recovery counter and fault
+  # registers are logged.
   $vk = Join-Path $Here 'vulkan'
   $exe = Join-Path $vk 'vkh5.exe'
   if (-not (Test-Path $exe)) { Sum 'Feat: the kit has no vulkan\vkh5.exe'; return }
@@ -1583,14 +1833,27 @@ function Invoke-Feat {
   $env:NVK_I_WANT_A_BROKEN_VULKAN_DRIVER = '1'
   $env:SWGPU_TRACE = 'C:\SwitchWOA-Trace-Feat.txt'
   Remove-Item Env:NVK_DEBUG -ErrorAction SilentlyContinue
-  $env:MESA_SHADER_CACHE_DISABLE = 'true'   # the A/B below changes code generation
+  $env:MESA_SHADER_CACHE_DISABLE = 'true'   # the A/B options below change code generation
   # arg, name, mode: 0 normal, 1 NVK_DEBUG=no_cbuf (descriptors read with global loads everywhere),
   # 2 shader + pushbuffer dump (NAK_DEBUG=print, NVK_DEBUG=push_dump,push_sync)
-  # + [3] H3PteAperture (registry, read per GPU VM: 0 like nouveau, 3 sysmem non-coherent like nvgpu)
-  # + [4] 1 = NVK_SWGPU_NO_SET_CBUF (turn the H5 descriptor-set cbuf workaround off)
-  $runs = @(@(0, 'plain triangle', 0), @(2, 'depth D16', 0), @(4, 'texture', 0), @(3, 'vertex shader reads a UBO', 0),
-            @(9, 'vertex dynamic UBO', 0), @(8, 'vertex push constant', 0), @(10, 'vertex buffer device address', 0),
-            @(6, 'compute reads a UBO', 0), @(7, 'compute reads an SSBO', 0), @(5, 'all (like vkcube)', 0))
+  # + [3] H3PteAperture (registry, read per GPU VM: 0 like nouveau, 3 sysmem non-coherent like nvgpu;
+  #       -1 leaves it as it is)
+  # + [4] 1 = NVK_SWGPU_CB_UPDATES (stock CB0 updates instead of the root table upload: the
+  #       H5 bug comes back, for diagnostics)
+  $runs = @(@(0, 'plain triangle', 0),
+            @(1, 'barrier first', 0),
+            @(2, 'depth D16', 0),
+            @(3, 'uniform buffer', 0),
+            @(4, 'texture', 0),
+            @(5, 'all (like vkcube)', 0),
+            @(6, 'compute reads a UBO', 0),
+            @(7, 'compute reads an SSBO', 0),
+            @(8, 'push constant', 0),
+            @(9, 'dynamic UBO', 0),
+            @(10, 'VS buffer device address', 0),
+            @(13, 'VS pointer chase, plain loads', 0),
+            @(14, 'VS pointer chase, read-only (constant) loads', 0),
+            @(18, 'BaseInstance (draw parameter in the root table)', 0))
   $aperBefore = (Get-ItemProperty $Key -ErrorAction SilentlyContinue).H3PteAperture
   $names = @($runs | ForEach-Object { $_[1] })
   $results = @()
@@ -1599,8 +1862,8 @@ function Invoke-Feat {
     Remove-Item Env:NVK_DEBUG, Env:NAK_DEBUG -ErrorAction SilentlyContinue
     if ($runs[$r][2] -eq 1) { $env:NVK_DEBUG = 'no_cbuf' }
     if ($runs[$r][2] -eq 2) { $env:NVK_DEBUG = 'push_dump,push_sync'; $env:NAK_DEBUG = 'print' }
-    if ($runs[$r].Count -gt 3) { Set-ItemProperty -Path $Key -Name H3PteAperture -Value ([int]$runs[$r][3]) -Type DWord }
-    if ($runs[$r].Count -gt 4 -and $runs[$r][4]) { $env:NVK_SWGPU_NO_SET_CBUF = '1' } else { Remove-Item Env:NVK_SWGPU_NO_SET_CBUF -ErrorAction SilentlyContinue }
+    if ($runs[$r].Count -gt 3 -and $runs[$r][3] -ge 0) { Set-ItemProperty -Path $Key -Name H3PteAperture -Value ([int]$runs[$r][3]) -Type DWord }
+    if ($runs[$r].Count -gt 4 -and $runs[$r][4]) { $env:NVK_SWGPU_CB_UPDATES = '1' } else { Remove-Item Env:NVK_SWGPU_CB_UPDATES -ErrorAction SilentlyContinue }
     $before = (Get-ItemProperty $Key -ErrorAction SilentlyContinue).H2Recoveries
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = $exe
@@ -1628,7 +1891,7 @@ function Invoke-Feat {
     $results += $ok
     Start-Sleep -Seconds 1
   }
-  Remove-Item Env:NVK_DEBUG, Env:NAK_DEBUG, Env:MESA_SHADER_CACHE_DISABLE, Env:NVK_SWGPU_NO_SET_CBUF -ErrorAction SilentlyContinue
+  Remove-Item Env:NVK_DEBUG, Env:NAK_DEBUG, Env:MESA_SHADER_CACHE_DISABLE, Env:NVK_SWGPU_CB_UPDATES -ErrorAction SilentlyContinue
   if ($null -eq $aperBefore) { Remove-ItemProperty -Path $Key -Name H3PteAperture -ErrorAction SilentlyContinue }
   else { Set-ItemProperty -Path $Key -Name H3PteAperture -Value ([int]$aperBefore) -Type DWord }
   Sum ('H5 FEAT RESULT {0} of {1} OK' -f (@($results | Where-Object { $_ }).Count), $names.Count)
@@ -1645,6 +1908,15 @@ switch ($Mode) {
   'Cube' { Invoke-Cube; Show-Device }
   'CubeDump' { Invoke-Cube $true; Show-Device }
   'D3D' { Invoke-D3D; Show-Device }
+  'GL' { Invoke-GL; Show-Device }
+  'Present' { Invoke-Cube $false $true }
+  'Soak' { Invoke-Soak $Minutes; Show-Device }
+  'GLLoop' { Invoke-GLLoop; Show-Device }
+  'SleepCheck' { Invoke-SleepCheck; Show-Device }
+  # W2: the H2c fault test (a channel faults, another hangs; both are
+  # recovered), then one quick round of the soak tests, which must all pass
+  # with no further recovery.
+  'RecoverCheck' { Invoke-H2Fault; Sum '----- after the recoveries -----'; Invoke-SleepCheck 'RECOVER'; Show-Device }
   'VkInstall' { Invoke-VkInstall }
   'VkRemove' { Invoke-VkRemove }
   'VkMulti' { Invoke-VkMulti; Show-Device }

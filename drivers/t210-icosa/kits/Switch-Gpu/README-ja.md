@@ -26,7 +26,7 @@ Nintendo Switch（Erista）の GM20B を Windows ARM64 で起動し、描画、�
 | H3b (0.19.1) | `H3.cmd` が通ったあと → `Vk.cmd` | キットの `vulkan` フォルダーの vulkaninfo を、Mesa NVK（`vulkan_nouveau.dll`）で動かす。`VK_DRIVER_FILES` で NVK を指定するので、システムには何も入れず、登録もしない（管理者として動かしても VK_DRIVER_FILES が効くように、キットの vulkan-1.dll は LOADER_USE_UNSAFE_FILE_SEARCH を付けてビルドしてある。試験専用）。`NVK_I_WANT_A_BROKEN_VULKAN_DRIVER=1` も設定する（NVK はそのままでは Tegra を断るため）。最後に `Vk RESULT PASS`（GM20B が出る）が出れば成功。出力の全文は `C:\SwitchWOA-Vulkaninfo.txt`、Mesa のログは `C:\SwitchWOA-Mesa.txt`。 |
 | H4 (0.19.1) | `Vk.cmd` が通ったあと → `Tri.cmd` | キットの `vulkan\vkh4.exe` で、NVK を通して GPU に初めて仕事をさせる。(1) compute シェーダーで 4096 個の値（i*3+7）を書かせて確かめる。(2) 256x256 の画像に赤・緑・青の三角形を描き、PNG（`C:\SwitchWOA-Tri.png`）に保存して、いくつかの画素の色を確かめる。シェーダーは NAK（NVK のコンパイラー）がその場で GM20B 用に変換する。最後に `H4 RESULT PASS` が出れば成功で、終わると PNG が開く。出力は `C:\SwitchWOA-Tri.txt`、Mesa のログは `C:\SwitchWOA-Mesa.txt`。 |
 | H5 (0.19.4) | `Tri.cmd` が通ったあと → `Cube.cmd` | キットの `vulkan\vkcube.exe`（Khronos の回る立方体）を、NVK を通してウィンドウに描く。500x500 と 960x540 で 300 フレームずつ動かし、終わると自分で閉じる。D3D12 が無いので、1 フレームごとに GPU の画像を CPU でウィンドウにコピーして表示する。最後に `H5 RESULT PASS` と fps が出て、立方体がテクスチャー付きで正しく回っていれば成功。NVK と switchgpu のやり取りを `C:\SwitchWOA-Trace-*.txt` に記録し、ログは共有フォルダーの `logs` に送る。実機（2026-11-29）: 500x500 で約 107 fps、960x540 で約 59 fps。 |
-| H5 診断 | `Feat.cmd` / `CubeDump.cmd` | `Feat.cmd`: `vulkan\vkh5.exe` で、三角形に vkcube の機能を 1 つずつ足して試す（デプス、テクスチャー、UBO、動的 UBO、push constant、compute の UBO/SSBO）。フォルトしたら、その都度ドライバーのフォルト記録（アドレス、種類、GR の例外）を残す。`CubeDump.cmd`: vkcube を 3 フレームだけ、GPU へのコマンドを全部解読して書き出しながら動かす（`NVK_DEBUG=push_dump,push_sync`）。 |
+| H5 診断 | `Feat.cmd` / `CubeDump.cmd` | `Feat.cmd`: `vulkan\vkh5.exe` で、三角形に vkcube の機能を 1 つずつ足して試す（デプス、テクスチャー、UBO、動的 UBO、push constant、compute の UBO/SSBO、バッファーのデバイスアドレス、ポインターをたどる読み込み、BaseInstance。全 14 種類）。フォルトしたら、その都度ドライバーのフォルト記録（アドレス、種類、GR の例外）を残す。`CubeDump.cmd`: vkcube を 3 フレームだけ、GPU へのコマンドを全部解読して書き出しながら動かす（`NVK_DEBUG=push_dump,push_sync`）。 |
 | H6 (0.19.5) | `D3D.cmd` | Direct3D 11 → DXVK 2.7.1（ARM64 版、キットの `vulkan` に `d3d11.dll` / `dxgi.dll` など）→ Vulkan → NVK。`vulkan\d3dh6.exe` が画面に出さずに三角形を描き、定数バッファーで画面外へ動かして、画素を確かめる。シェーダーは Windows の `d3dcompiler_47.dll` でコンパイルする。最後に `H6 RESULT PASS` が出れば成功。PNG は `C:\SwitchWOA-D3D.png`、DXVK のログは `C:\SwitchWOA-DXVK`。DXVK はアプリにはベンダー ID を AMD（0x1002）と見せる（DXVK の標準の動き）。実機（2026-11-29）: PASS、画素は GTX 1060 と同じ。続けて `vulkan\d3dh6w.exe` が 800x480 のウィンドウで三角形を回す（DXGI の FLIP_DISCARD スワップチェーン、毎フレーム書き換える定数バッファー、600 フレーム）。最後に `H6W RESULT PASS` と fps が出れば成功。実機: 約 80 fps。 |
 | W0 (0.20.0) | `VkInstall.cmd` → `VkMulti.cmd`（外すときは `VkRemove.cmd`） | `VkInstall.cmd`: NVK を `C:\Program Files\SwitchWOA\Vulkan` にコピーして、Vulkan のドライバー（ICD）として登録する（`HKLM\SOFTWARE\Khronos\Vulkan\Drivers`）。Windows に Vulkan ローダーが無ければ、Khronos の標準のローダーを `System32` に入れる（入れたことを記録し、`VkRemove.cmd` のときだけ消す）。登録すると、キットの設定なしで、管理者のアプリも含めて Vulkan と DXVK のアプリが GM20B を使える。ドライバー 0.20.0 で NVK 用のコンテキストは 11 個（チャンネル 5〜15）になり、複数のアプリが同時に使える。`VkMulti.cmd`: キットの設定を使わずに、vulkaninfo の確認と、vkcube と d3dh6w の同時実行を行う。最後に `W0 RESULT PASS` が出れば成功。実機（2026-11-30〜12-01）: 2 つのアプリの同時実行は 3 回とも成功（d3dh6w は約 65〜69 fps、GPU の障害なし）。 |
 
@@ -123,3 +123,21 @@ Mesa の NVK（Vulkan）を switchgpu の上で動かすための IOCTL です�
 - 新しい SMMU の PTE を書いたら、次に GPU を使う前に PTC/TLB を flush する。
 - ハングの判定で、フェンスが進んだことも「進んだ」と数える。
 - GPU がリセットされた状態でも、H3 の IOCTL はハンドラーまで届き、結果を構造体で返す。
+
+## W2 耐久試験（Soak.cmd）
+
+`Soak.cmd` は vkcube（960x540、3000 フレーム）、D3D11 のウィンドウとオフスクリーン、OpenGL（Zink）、キャッシュ付きメモリーの試験（vkh5 19）を順番に 30 分間くり返します。どの実行も正常に終わり、PASS の行を出し、GPU の回復が起きないことを確かめます。周回ごとに空きメモリー、非ページプール、温度を記録します。失敗が 5 回になると早めに止め、最後に `W2 SOAK RESULT PASS` か `FAIL` を出します。失敗した実行の出力は `C:\SwitchWOA-Soak.txt` に残ります。時間を変えるには `Gpu.ps1 -Mode Soak -Minutes 60` のように実行します。
+
+## W2 スリープの試験（SleepCheck.cmd）
+
+`SleepCheck.cmd` は、vkcube（600 フレーム）、D3D11 のウィンドウとオフスクリーン、OpenGL（Zink）、キャッシュ付きメモリーの試験を 1 回ずつ実行します。システムログにある直近のスリープ・休止状態・復帰の記録も出します。手順は次のとおりです。
+
+1. `SleepCheck.cmd` を実行する（スリープ前の確認）。
+2. 電源ボタンなどでスリープにし、復帰させてから `SleepCheck.cmd` をもう一度実行する。
+3. 休止状態（Hibernate）でも同じように試す。
+
+どの回も `W2 SLEEP RESULT PASS` が出て、ドライバーの回復回数（recoveries）が増えていなければ合格です。
+
+## W2 回復の試験（RecoverCheck.cmd）
+
+`RecoverCheck.cmd` は、まず H2c の試験（1 つのチャンネルがメモリー違反を起こし、別のチャンネルが止まる。ドライバーが両方を回復する）を実行します。そのあと SleepCheck と同じ 5 つの試験を 1 回ずつ実行し、回復の後も GPU が普通に使えるかを確かめます。`H2c RESULT PASS` と `W2 RECOVER RESULT PASS` の両方が出れば合格です。

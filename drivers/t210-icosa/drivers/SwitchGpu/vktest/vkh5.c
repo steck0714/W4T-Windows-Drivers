@@ -344,6 +344,9 @@ static int write_png(const char *path, const uint8_t *rgba, int w, int h)
    vkGetPhysicalDeviceFeatures2(pd, &f2);
    VkPhysicalDeviceVulkan12Features want12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
    want12.bufferDeviceAddress = f12.bufferDeviceAddress;
+   VkPhysicalDeviceVulkan11Features want11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
+   want11.shaderDrawParameters = VK_TRUE;
+   want12.pNext = &want11;
    dci.pNext = &want12;
    CHECK(vkCreateDevice(pd, &dci, NULL, &dev));
    vkGetDeviceQueue(dev, qfam, 0, &queue);
@@ -362,7 +365,12 @@ static int write_png(const char *path, const uint8_t *rgba, int w, int h)
 #define F_BARRIER 8u   /* layout barrier as the first command (like vkcube) */
 #define F_PUSH    16u  /* vertex shader adds a vec4 push constant (root table CB0) */
 #define F_BDA     64u  /* vertex shader adds a vec4 read through a buffer device address (push constant) */
+#define F_BDA2   128u  /* pointer chase: push -> P, *P = Q, *Q = vec4 (like a descriptor load) */
+#define F_BI     256u  /* vertex shader adds BaseInstance (root CB0+0x4, DRAW macro); drawn with firstInstance 5 */
 #define F_DYN     32u  /* with F_UBO: UNIFORM_BUFFER_DYNAMIC (descriptor lives in the root table) */
+
+static uint32_t g_bda_off;
+static int g_bda_ro;          /* use vert_bda3 (NonWritable -> constant loads) */   /* byte offset of the vec4 inside the BDA buffer */
 
 static void teardown(void)
 {
@@ -562,9 +570,9 @@ static int test_variant(const char *name, unsigned flags, const char *png_path)
    }
    VkPushConstantRange pcr = { VK_SHADER_STAGE_VERTEX_BIT, 0, 16 };
    uint64_t bda = 0;
-   if (flags & F_BDA) {
+   if (flags & (F_BDA | F_BDA2)) {
       VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
-      bci.size = 256;
+      bci.size = 8192;
       bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
       VkBuffer bbuf;
       CHECK(vkCreateBuffer(dev, &bci, NULL, &bbuf));
@@ -582,13 +590,27 @@ static int test_variant(const char *name, unsigned flags, const char *png_path)
       CHECK(vkBindBufferMemory(dev, bbuf, bmem, 0));
       float *bp;
       CHECK(vkMapMemory(dev, bmem, 0, VK_WHOLE_SIZE, 0, (void **)&bp));
+      memset(bp, 0, 8192);
+      bp += g_bda_off / 4;
       bp[0] = 5.0f; bp[1] = bp[2] = bp[3] = 0.0f;   /* moves the triangle off screen */
       VkBufferDeviceAddressInfo dai = { VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO };
       dai.buffer = bbuf;
-      bda = vkGetBufferDeviceAddress(dev, &dai);
+      bda = vkGetBufferDeviceAddress(dev, &dai) + g_bda_off;
+      if (flags & F_BDA2) {
+         /* P = base + 0xf00 holds Q = base + 0x1000, which holds the vec4 */
+         uint64_t base = vkGetBufferDeviceAddress(dev, &dai);
+         char *b0 = (char *)bp - g_bda_off;   /* bp was advanced by g_bda_off above */
+         memset(b0, 0, 8192);
+         uint64_t qa = base + 0x1000;
+         memcpy(b0 + 0xf00, &qa, 8);
+         float *v = (float *)(b0 + 0x1000);
+         v[0] = 5.0f; v[1] = v[2] = v[3] = 0.0f;
+         bda = base + 0xf00;
+         printf("H5:   pointer P 0x%llx -> Q 0x%llx\n", (unsigned long long)bda, (unsigned long long)qa);
+      }
       printf("H5:   buffer device address 0x%llx\n", (unsigned long long)bda);
    }
-   if (flags & (F_PUSH | F_BDA)) {
+   if (flags & (F_PUSH | F_BDA | F_BDA2)) {
       pli.pushConstantRangeCount = 1;
       pli.pPushConstantRanges = &pcr;
    }
@@ -647,9 +669,10 @@ static int test_variant(const char *name, unsigned flags, const char *png_path)
 
    /* pipeline */
    VkShaderModule vs, fs;
-   const uint32_t *vcode = (flags & F_UBO) ? vert_ubo_spv : (flags & F_PUSH) ? vert_pc_spv : (flags & F_BDA) ? vert_bda_spv : vert_spv;
-   const size_t vsize = (flags & F_UBO) ? sizeof(vert_ubo_spv) : (flags & F_PUSH) ? sizeof(vert_pc_spv) :
-                        (flags & F_BDA) ? sizeof(vert_bda_spv) : sizeof(vert_spv);
+   const uint32_t *vcode = (flags & F_BI) ? vert_bi_spv : (flags & F_UBO) ? vert_ubo_spv : (flags & F_PUSH) ? vert_pc_spv : (flags & F_BDA2) ? (g_bda_ro ? vert_bda3_spv : vert_bda2_spv) :
+                           (flags & F_BDA) ? vert_bda_spv : vert_spv;
+   const size_t vsize = (flags & F_BI) ? sizeof(vert_bi_spv) : (flags & F_UBO) ? sizeof(vert_ubo_spv) : (flags & F_PUSH) ? sizeof(vert_pc_spv) :
+                        (flags & F_BDA2) ? (g_bda_ro ? sizeof(vert_bda3_spv) : sizeof(vert_bda2_spv)) : (flags & F_BDA) ? sizeof(vert_bda_spv) : sizeof(vert_spv);
    if (!make_shader(vcode, vsize, &vs) ||
        !make_shader((flags & F_TEXTURE) ? frag_tex_spv : frag_spv, (flags & F_TEXTURE) ? sizeof(frag_tex_spv) : sizeof(frag_spv), &fs))
       return 0;
@@ -761,16 +784,16 @@ static int test_variant(const char *name, unsigned flags, const char *png_path)
       const uint32_t dyn_off = 0;
       vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pl, 0, 1, &ds, (flags & F_DYN) ? 1 : 0, &dyn_off);
    }
-   if (flags & (F_PUSH | F_BDA)) {
+   if (flags & (F_PUSH | F_BDA | F_BDA2)) {
       /* Moves the whole triangle off screen: the middle must stay clear.
        * If the shader read 0 from CB0 instead, the triangle would show. */
       const float push4[4] = { 5.0f, 0.0f, 0.0f, 0.0f };
-      if (flags & F_BDA)
+      if (flags & (F_BDA | F_BDA2))
          vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, 8, &bda);
       else
          vkCmdPushConstants(cmd, pl, VK_SHADER_STAGE_VERTEX_BIT, 0, 16, push4);
    }
-   vkCmdDraw(cmd, 3, 1, 0, 0);
+   vkCmdDraw(cmd, 3, 1, 0, (flags & F_BI) ? 5 : 0);
    vkCmdEndRenderPass(cmd);
    VkBufferImageCopy copy = { 0 };
    copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
@@ -793,7 +816,7 @@ static int test_variant(const char *name, unsigned flags, const char *png_path)
    const uint8_t *c = pix + ((size_t)3 * W + 3) * 4;     /* corner: clear colour */
    const uint8_t *m = pix + ((size_t)150 * W + 128) * 4; /* middle of the triangle */
    int corner_ok = c[0] == 0 && c[1] == 0 && c[2] >= 62 && c[2] <= 66;
-   int mid_ok = (flags & (F_PUSH | F_UBO | F_BDA)) ? (m[0] == 0 && m[1] == 0 && m[2] >= 62 && m[2] <= 66) :
+   int mid_ok = (flags & (F_PUSH | F_UBO | F_BDA | F_BDA2 | F_BI)) ? (m[0] == 0 && m[1] == 0 && m[2] >= 62 && m[2] <= 66) :
                 (flags & F_TEXTURE) ? (m[0] < 10 && m[1] > 245 && m[2] < 10)
                                     : (m[0] + m[1] + m[2] >= 250 && m[0] + m[1] + m[2] <= 260 && m[0] > 20 && m[1] > 20 && m[2] > 20);
    printf("H5:   corner %3d %3d %3d %s, middle %3d %3d %3d %s\n", c[0], c[1], c[2], corner_ok ? "OK" : "WRONG",
@@ -886,9 +909,126 @@ static int test_compute_read(const char *name, int use_ubo)
    return bad == 0;
 }
 
+/* W1: HOST_CACHED (non-coherent) memory. The GPU fills a 2 MB buffer with a
+ * new value each round; the CPU has the old lines in its cache (it read
+ * them), invalidates, and must see only the new value. Then the CPU writes,
+ * flushes, the GPU copies into the first buffer, and the CPU checks again. */
+static int test_cached(void)
+{
+   const VkDeviceSize size = 2u << 20;
+   VkBuffer b[2];
+   VkDeviceMemory m[2];
+   uint32_t *p[2];
+   uint32_t type = ~0u;
+   for (uint32_t i = 0; i < memprops.memoryTypeCount; i++) {
+      VkMemoryPropertyFlags f = memprops.memoryTypes[i].propertyFlags;
+      if ((f & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) && !(f & VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) { type = i; break; }
+   }
+   if (type == ~0u) { printf("H5: no HOST_CACHED non-coherent memory type\n"); return 0; }
+   for (int k = 0; k < 2; k++) {
+      VkBufferCreateInfo bi = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+      bi.size = size;
+      bi.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
+      CHECK(vkCreateBuffer(dev, &bi, NULL, &b[k]));
+      VkMemoryRequirements mr;
+      vkGetBufferMemoryRequirements(dev, b[k], &mr);
+      VkMemoryAllocateInfo ai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+      ai.allocationSize = mr.size;
+      ai.memoryTypeIndex = type;
+      CHECK(vkAllocateMemory(dev, &ai, NULL, &m[k]));
+      CHECK(vkBindBufferMemory(dev, b[k], m[k], 0));
+      CHECK(vkMapMemory(dev, m[k], 0, VK_WHOLE_SIZE, 0, (void **)&p[k]));
+   }
+   const size_t n = size / 4;
+   int bad = 0;
+   double tinv = 0, tread = 0;
+   for (int round = 0; round < 40; round++) {
+      volatile uint32_t sum = 0;
+      for (size_t i = 0; i < n; i += 16) sum += p[0][i];       /* old lines into the cache */
+      uint32_t v = 0x1000u + round * 0x01010101u;
+      VkCommandBuffer cb;
+      if (!begin_cmd(&cb)) return 0;
+      if (round & 1) {
+         for (size_t i = 0; i < n; i++) p[1][i] = v ^ (uint32_t)i;
+         VkMappedMemoryRange fr = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, m[1], 0, VK_WHOLE_SIZE };
+         CHECK(vkFlushMappedMemoryRanges(dev, 1, &fr));
+         VkBufferCopy c = { 0, 0, size };
+         vkCmdCopyBuffer(cb, b[1], b[0], 1, &c);
+      } else {
+         vkCmdFillBuffer(cb, b[0], 0, size, v);
+      }
+      VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER, NULL, VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_HOST_READ_BIT };
+      vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+      if (!submit_wait(cb, (round & 1) ? "cached: CPU write + GPU copy" : "cached: GPU fill")) return 0;
+      vkFreeCommandBuffers(dev, pool, 1, &cb);
+      double t0 = now_ms();
+      VkMappedMemoryRange ir = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, NULL, m[0], 0, VK_WHOLE_SIZE };
+      CHECK(vkInvalidateMappedMemoryRanges(dev, 1, &ir));
+      double t1 = now_ms();
+      size_t wrong = 0, first = 0;
+      for (size_t i = 0; i < n; i++) {
+         uint32_t want = (round & 1) ? (v ^ (uint32_t)i) : v;
+         if (p[0][i] != want) { if (!wrong) first = i; wrong++; }
+      }
+      double t2 = now_ms();
+      tinv += t1 - t0; tread += t2 - t1;
+      if (wrong) {
+         uint32_t seen = p[0][first];
+         /* Late GPU writes or a stale line? Wait, invalidate again, recheck. */
+         Sleep(2);
+         CHECK(vkInvalidateMappedMemoryRanges(dev, 1, &ir));
+         size_t wrong2 = 0;
+         for (size_t i = 0; i < n; i++) {
+            uint32_t want = (round & 1) ? (v ^ (uint32_t)i) : v;
+            if (p[0][i] != want) wrong2++;
+         }
+         printf("H5: cached round %d (%s): %zu of %zu words wrong, first at byte 0x%zx, read 0x%08x want 0x%08x; "
+                "after 2 ms + invalidate again: %zu wrong\n", round, (round & 1) ? "copy" : "fill", wrong, n, first * 4,
+                seen, (round & 1) ? (v ^ (uint32_t)first) : v, wrong2);
+         bad++;
+      }
+   }
+   printf("H5: cached memory: %d of 40 rounds had wrong words\n", bad);
+   printf("H5: cached memory: invalidate %.2f ms, read+check 2 MB %.2f ms (average)\n", tinv / 40, tread / 40);
+   for (int k = 0; k < 2; k++) { vkDestroyBuffer(dev, b[k], NULL); vkFreeMemory(dev, m[k], NULL); }
+   return !bad;
+}
+
 int main(int argc, char **argv)
 {
    setvbuf(stdout, NULL, _IONBF, 0);
+   if (argc > 1 && atoi(argv[1]) == 19) {
+      int ok = setup() && test_cached();
+      printf("H5: cached memory: %s\n", ok ? "OK" : "FAILED");
+      teardown();
+      printf("H5 RESULT %s (%d of 1 failed)\n", ok ? "PASS" : "FAIL", !ok);
+      return ok ? 0 : 1;
+   }
+   if (argc > 1 && atoi(argv[1]) == 18) {
+      int ok = setup() && test_variant("BaseInstance 5 (root CB0+0x4)", F_BI, NULL);
+      printf("H5: BaseInstance: %s\n", ok ? "OK" : "FAILED");
+      teardown();
+      printf("H5 RESULT %s (%d of 1 failed)\n", ok ? "PASS" : "FAIL", !ok);
+      return ok ? 0 : 1;
+   }
+   if (argc > 1 && (atoi(argv[1]) == 13 || atoi(argv[1]) == 14)) {
+      g_bda_ro = atoi(argv[1]) == 14;
+      printf("H5: pointer chase with %s loads\n", g_bda_ro ? "read-only (constant)" : "plain");
+      int ok = setup() && test_variant("vertex pointer chase through buffer device addresses", F_BDA2, NULL);
+      printf("H5: vertex pointer chase: %s\n", ok ? "OK" : "FAILED");
+      teardown();
+      printf("H5 RESULT %s (%d of 1 failed)\n", ok ? "PASS" : "FAIL", !ok);
+      return ok ? 0 : 1;
+   }
+   if (argc > 1 && (atoi(argv[1]) == 11 || atoi(argv[1]) == 12)) {
+      g_bda_off = atoi(argv[1]) == 11 ? 0xf00 : 0x1f00;
+      printf("H5: BDA pointer offset 0x%x\n", g_bda_off);
+      int ok = setup() && test_variant("vertex buffer device address at an offset", F_BDA, NULL);
+      printf("H5: vertex buffer device address at an offset: %s\n", ok ? "OK" : "FAILED");
+      teardown();
+      printf("H5 RESULT %s (%d of 1 failed)\n", ok ? "PASS" : "FAIL", !ok);
+      return ok ? 0 : 1;
+   }
    if (argc > 1 && atoi(argv[1]) == 10) {
       int ok = setup() && test_variant("vertex buffer device address", F_BDA, NULL);
       printf("H5: vertex buffer device address: %s\n", ok ? "OK" : "FAILED");

@@ -10,9 +10,10 @@ H3 の段階で使う Mesa（Vulkan の NVK）への修正と、ビルドの設�
   - NVK の Windows の WSI: `NVK_USE_WSI_PLATFORM` に Windows を足し、`VK_KHR_win32_surface` を出す。Windows の WSI に無い present id / wait / timing は出さない。
   - `wsi_device_options.win32_no_dxgi`（NVK が有効にする）: WSI の初期化で DXGI.DLL と DirectComposition を読み込まない。DXVK の下では DXGI.DLL が DXVK 自身の dxgi.dll なので、読み込むと Vulkan の初期化が入れ子になって止まる（H6 で見つけた）。
   - Windows では `NVK_I_WANT_A_BROKEN_VULKAN_DRIVER` を求めない（このビルドは Switch の GM20B 専用。試験用の実装である旨の警告は出す）。
-  - 調査用の切り替え `NVK_SWGPU_NO_SET_CBUF=1`: H5 の UBO の回避策を切る（初期値は回避策あり）。
-  - GM20B（switchgpu）向けの回避策（H5 で見つけたもの）:
-    - 描画シェーダーが記述子セットのメモリーをグローバル読み込みすると 0 が返る（compute では起きない。原因は未解決）。UBO の記述子は、記述子セットを定数バッファーとして結び付けて LDC で読む（`nvk_nir_lower_descriptors.c`）。
+  - GM20B（switchgpu）向けの対策（H5 で見つけたもの）:
+    - **ルート表を描画ごとにメモリーに書き出して c[0] として結び付ける**（`nvk_cmd_draw.c` の `nvk_swgpu_flush_root_upload`）。この環境では、描画シェーダーから LOAD_CONSTANT_BUFFER で CB0 に書いた値が見えない（記述子セットのアドレスや BaseInstance が 0 に読める。CB0 のメモリーには正しい値が入っている。ルート表の位置をずらしても、WFI やキャッシュ破棄をしても同じ）。ルート表が変わったときだけ、CPU 側の写しをコマンドバッファーのアップロード領域に書き出し、5 つのグループの c[0] として結び付ける。直接の描画（Draw / DrawIndexed / Multi）では、BaseVertex・BaseInstance・DrawIndex も CPU から写しに入れる。H5 の最初の回避策（記述子セットを定数バッファーとして結び付ける）は、これで要らなくなったので外した。
+    - 残る制限: 間接描画（Indirect）の BaseVertex・BaseInstance・DrawIndex、マルチビューの ViewIndex、サンプルシェーディング時のサンプルマスクは、MME マクロが CB0 に書く値なので 0 に読める。
+    - 原因（なぜ CB0 の更新が描画シェーダーから見えないのか）は未解決。GR のコンテキストか、定数バッファー更新の仕組みの設定が疑わしい。`NVK_SWGPU_CB_UPDATES=1` で元の CB0 更新に戻せる（調査用）。
     - 3D の初期化で MME shadow RAM を TRACK_WITH_FILTER にし、CB0 はマクロを通さず直接選ぶ（`nvk_cmd_draw.c`）。どちらも原因の切り分け中に入れたもので、効果は確かめていないが、試験に通った形のまま残している。
     - コピーエンジンでの待ち合わせ（長さ 0 のコピー）の前に、読み書きのアドレスをゼロページに向ける（`nvk_cmd_buffer.c`）。同上。
   - 調査用: `SWGPU_TRACE=<file>` で nvkmd/swgpu の投入・待ち・同期・メモリー確保・VM_BIND を記録し、例外が起きたらモジュールとオフセットを残す。このとき `vk_error*()` のメッセージも stderr に出す。
@@ -56,3 +57,21 @@ H3 の段階で使う Mesa（Vulkan の NVK）への修正と、ビルドの設�
 - `buildenv/dxvk/build-dxvk.ps1` … DXVK 2.7.1 を ARM64 向けにビルドする。ソースが無ければ取得して、`dxvk-2.7.1-libcxx22.patch`（llvm-mingw の新しい libc++ で通すための 2 か所の修正）を当てる。必要なもの: git、MSYS2 mingw64 の glslang（`pacman -S mingw-w64-x86_64-glslang`）、上の H3 のビルド環境。
 - `buildenv/dxvk/build-winarm64.txt.in` … meson のクロス設定のひな形（llvm-mingw の場所は `build-dxvk.ps1` が埋める）。
 - 出来た `d3d11.dll`・`dxgi.dll`・`d3d9.dll`・`d3d10core.dll` は、`package.ps1` がキットの `vulkan` に入れる。DXVK は zlib ライセンス。
+
+## OpenGL（Mesa WGL + Zink、★A）
+
+- 同じ Mesa のツリー（パッチを当てたもの）から、Zink だけを別のフォルダーにビルドする: `meson setup ..\build-arm64-gl --cross-file cross-arm64.ini --native-file native.ini -Dbuildtype=release -Dvulkan-drivers= -Dgallium-drivers=zink -Dplatforms=windows -Dllvm=disabled -Dopengl=true -Dgles1=disabled -Dgles2=disabled -Dglx=disabled -Degl=disabled -Dzstd=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dbuild-tests=false` → `ninja`。
+- `package.ps1` は、`opengl32.dll`・`libgallium_wgl.dll`・`libz-1.dll`、キット用の Vulkan ローダー、試験の `glza.exe`（`drivers\SwitchGpu\vktest`）を、キットの `vulkan\gl` に入れる。キットの `GL.cmd` は `GALLIUM_DRIVER=zink` と NVK の ICD を指定して動かす。
+- 状態（2026-12-04）: 実機で動いた。GL 4.5（互換プロファイル）、三角形のピクセルがすべて正しく、800x480 で 58.9 fps（GL.cmd）。
+- 止まっていた原因: NVK の meta 処理（クリアやコピー）の終わり（`nvk_meta_end_gfx`）は、SET_ZPASS_PIXEL_COUNT / SET_STATISTICS_COUNTER / SET_RENDER_ENABLE_OVERRIDE を MME シャドウ RAM から再生（MODE_METHOD_REPLAY）して戻す。switchgpu のゴールデンコンテキストではこの RAM が初期化されておらず、ゴミの値が再生されて GR が DATA_ERROR（0x400100 = 0x00100000、0x400704 = 0x1944）で止まっていた。
+- 直し方: `nvk_push_draw_state_init` で、この 3 つを MODE_METHOD_TRACK で一度書いて、シャドウ RAM に正しい値を入れる（Windows だけ）。
+
+## 表示の高速化（W1）
+- 原因: Windows の表示（CPU 経由、StretchBlt）では、毎フレーム GPU の描画結果を CPU で読んでいた。GPU のメモリーは write-combined で CPU に見えていて、読み込みが約 210 MB/s しか出ず、960x540 の 1 フレーム約 16 ms のうち 9.4 ms がこのコピーだった。
+- 直し方:
+  - switchgpu 0.21.2: メモリー割り当てに `SWGPU_H3_MEM_CACHED`（CPU からキャッシュ付きで見える）を追加。キャッシュの掃除・無効化は `SWGPU_IOCTL_H3_MEM_SYNC` で、ドライバーがカーネル側の別名に `DC CVAC` / `DC CIVAC` を実行する（Windows のユーザーモードではキャッシュ命令が使えない。`KeFlushIoBuffers` では足りなかった）。
+  - Mesa: アプリが vkAllocateMemory で HOST_CACHED（coherent でない）を選んだメモリーだけキャッシュ付きにする（NVK の内部メモリーは write-combined のまま。内部は Flush をしないため）。vkFlush/vkInvalidateMappedMemoryRanges がドライバーの同期を呼ぶ。WSI の読み戻し用バッファーはキャッシュ付きを選び、読む前に無効化する。
+- 環境変数: `SWGPU_CACHED=0` で元の write-combined に戻す。`SWGPU_PRESENT=stats` で表示の各段階（待ち、コピー、StretchBlt）の時間を 100 フレームごとに出す（`nowait` / `nocopy` / `noblt` で段階を飛ばせる。測定用）。
+- 試験: `vkh5 19`（キャッシュ付きメモリーを GPU と CPU で 40 回やり取りして全部確かめる）、キットの `Present.cmd`。
+- 実機（2026-12-04）: vkcube 960x540 約 53 → 115 fps、D3D11 ウィンドウ表示 81 → 126 fps、OpenGL 65 fps、Feat 14/14、キャッシュ試験 0/40 ずれ。
+- 残り: GPU の完了待ち（約 2 ms）と StretchBlt（約 1.4 ms）。
