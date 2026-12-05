@@ -14,6 +14,10 @@ on:
         description: "WOA/xHCI build (needs xusb firmware on the ESP). Off = EHCI (EhciDxeTegra)"
         type: boolean
         default: false
+      erista_gpu:
+        description: "Add the Erista GPU ACPI node (SWOA0F02) for the W4T TegraGpu driver (tools/erista-gpu)"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -37,6 +41,7 @@ jobs:
           OPTS=""
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then OPTS="$OPTS --no-fsdrv"; fi
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.woa == true }}" = "true" ]; then OPTS="$OPTS --woa"; fi
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.erista_gpu == true }}" = "true" ]; then OPTS="$OPTS --erista-gpu"; fi
           ./build.sh $OPTS
 
       - name: Summary

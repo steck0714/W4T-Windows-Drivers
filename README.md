@@ -26,6 +26,13 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
    Ubuntu/Fedora/GRUB 等を探して起動項目に追加（0バイト・ディレクトリは除外、既存項目と重複しない）。
 4. ビルド修正: MouseCursorDxe に DevicePathLib、SidebandButtons.c のインクルード順。
 
+## Erista GPU ノード（`--erista-gpu`）
+`./build.sh --erista-gpu`（Actions の手動実行では `erista_gpu`）で、DSDT に GPU0（`ACPI\SWOA0F02`、W4T の `TegraGpu` Erista 用）を足す。
+`tools/erista-gpu/apply_gpu_patch.py` が `SwitchExtensions.asl` の CPUC の CAR 窓を 0x100 に狭め、PWRB の MAX77620 接続を Shared にして、GPU0 を入れる
+（W4T `test` ブランチの `acpi/t210/` と同じ内容。`SWITCH_ERISTA_GPU` で囲んであるので付けなければ AML は変わらない）。割り込み（`SWITCH_ERISTA_GPU_IRQ`）は試験後まで付けない。
+確認したこと: パッチ後の DSDT を iasl でコンパイルでき、フラグなしの AML は変更前と同一。確認していないこと: 実機、EDK2 のフルビルド。
+`SWOA0E01`（SwitchDisplay）はこのビルダーの DSDT にまだ無い（hayato の DSDT にはある）。
+
 ## 未確認
 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。
 

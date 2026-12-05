@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--no-fsdrv] [--woa]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--no-fsdrv] [--woa] [--erista-gpu]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : EHCI stack (SWITCH_USB=1 -> PciEmulation + EhciDxeTegra, USB keyboard in UEFI), no xHCI, SWOA ACPI devices kept.
 #             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA must NOT be set here: it removes
 #             PciEmulation/EhciDxeTegra from the FDF and pulls in XhciDxe + UsbPowerAuditDxe instead.
@@ -14,11 +14,12 @@ EDK2_TAG=edk2-stable202611
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-FSDRV=1; WOA=0
+FSDRV=1; WOA=0; ERISTA_GPU=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
     --woa)      WOA=1 ;;
+    --erista-gpu) ERISTA_GPU=1 ;;   # adds ACPI\SWOA0F02 (W4T TegraGpu for Erista); see tools/erista-gpu
     *) echo "unknown option: $a" >&2; exit 1 ;;
   esac
 done
@@ -58,6 +59,11 @@ for p in "$HERE"/patches/*.patch; do
 done
 rm -rf NintendoSwitchPkg/.git
 
+if [ $ERISTA_GPU = 1 ]; then
+  echo "== Erista GPU node (SWOA0F02) =="
+  python3 -I "$HERE/tools/erista-gpu/apply_gpu_patch.py" NintendoSwitchPkg/OperatingSystems/Windows/Acpi/SwitchExtensions.asl
+fi
+
 echo "== migrate DSC/FDF to $EDK2_TAG =="
 python3 -I "$HERE/tools/migrate_edk2_202611.py" NintendoSwitchPkg edk2
 python3 -I "$HERE/tools/check_refs.py" "$WORK"
@@ -71,6 +77,7 @@ else
   ARGS+=(-D SWITCH_USB=1 -D SWITCH_ACPI_SWOA=1 -D SWITCH_ACPI_EHCI=1) # EHCI stack: EhciDxeTegra, no xHCI
 fi
 [ $FSDRV = 1 ] && ARGS+=(-D SWITCH_FSDRV=1)
+[ $ERISTA_GPU = 1 ] && ARGS+=(-D SWITCH_ERISTA_GPU=1)   # leave SWITCH_ERISTA_GPU_IRQ off until the interrupt path is tested
 cd edk2; set +u; . edksetup.sh >/dev/null; set -u
 make -C BaseTools -j"$(nproc)" >/dev/null
 build -a AARCH64 -p NintendoSwitchPkg/NintendoSwitch.dsc -t GCC -b RELEASE "${ARGS[@]}" -n "$(nproc)" | tee "$OUT/build.log" | tail -3
