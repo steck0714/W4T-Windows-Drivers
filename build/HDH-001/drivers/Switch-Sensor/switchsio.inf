@@ -5,7 +5,7 @@ ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
 Provider=%Provider%
 CatalogFile=switchsio.cat
 ; Supersede the retired 0.2.4.0 display-idle experiment during normal PnP updates.
-DriverVer=12/06/2026,0.2.8.83
+DriverVer=12/06/2026,0.2.8.84
 PnpLockdown=1
 
 [Manufacturer]
