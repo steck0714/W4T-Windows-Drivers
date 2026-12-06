@@ -165,3 +165,6 @@ if (-not $NoAssemble -and $PSBoundParameters.ContainsKey('Model') -and -not $PSB
 }
 $hard = @($results | Where-Object { $_.Status -eq 'FAIL' -and -not $_.Optional })
 if ($hard.Count) { Write-Host "FAILED: $($hard.Name -join ', ')"; exit 1 }
+# Optional drivers may fail without failing the run. Without this, the step exits with $LASTEXITCODE of the last native
+# command (e.g. the failed compile of the last optional driver) and Actions reports exit code 1.
+exit 0

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #ifndef TG_GPU_DEBUG_REPORT_H
 #define TG_GPU_DEBUG_REPORT_H
+#include <stddef.h>
 #include "diagnostic_events.h"
 
 /* Writers already hold Engine.Lock. CollectDbgInfo may interrupt that writer
@@ -66,7 +67,10 @@ typedef struct _TG_GPU_DIAG_BREADCRUMBS {
     ULONG MmioDoneCount;
     ULONG RestartSite, RestartStatus, RestartCleanup, RestartPmcIntr;
 } TG_GPU_DIAG_BREADCRUMBS;
-#define TG_GPU_BREADCRUMBS_V2_BYTES FIELD_OFFSET(TG_GPU_DIAG_BREADCRUMBS,RestartSite)
+/* offsetof, not FIELD_OFFSET: the WDK's FIELD_OFFSET is a pointer-cast expression that clang does not
+ * treat as an integer constant, so C_ASSERT (a typedef'd array) became a VLA and -Wgnu-folding-constant
+ * failed the /WX build. */
+#define TG_GPU_BREADCRUMBS_V2_BYTES ((SIZE_T)offsetof(TG_GPU_DIAG_BREADCRUMBS,RestartSite))
 C_ASSERT(TG_GPU_BREADCRUMBS_V2_BYTES==64);
 C_ASSERT(sizeof(TG_GPU_DIAG_BREADCRUMBS)==80);
 #define TG_GPU_DEBUG_SIGNATURE 0x42444754u /* "TGDB", little endian */

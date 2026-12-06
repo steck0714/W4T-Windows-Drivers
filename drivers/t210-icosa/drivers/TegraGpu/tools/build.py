@@ -73,7 +73,8 @@ if args.acr_firmware and any(not (args.acr_firmware / n).is_file() for n in acr_
 # (src/nouveau/vulkan/nvk_mme_slots.h), so --mesa is a mesa-switch-woa checkout that CONTAINS the tested mesa-switch base.
 mesa_base = subprocess.run(
     ["git", "-C", str(args.mesa), "merge-base", "--is-ancestor", MESA_REVISION, "HEAD"],
-    check=False, env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
+    check=False, stderr=subprocess.DEVNULL,  # a depth-1 checkout lacks the base commit: handled below, not an error
+    env={**os.environ, "GIT_NO_LAZY_FETCH": "1"})
 shallow = subprocess.run(["git", "-C", str(args.mesa), "rev-parse", "--is-shallow-repository"],
                          capture_output=True, text=True).stdout.strip() == "true"
 if mesa_base.returncode != 0 and not (shallow and (args.mesa / "src/nouveau/vulkan/nvk_mme_slots.h").is_file()):
