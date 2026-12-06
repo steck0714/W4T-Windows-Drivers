@@ -240,7 +240,7 @@ subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                 f"-I{mesa_src / 'nouveau/tgd3d'}",
                 str(root / "tests/test_tgd3d_csc.c"),
                 str(mesa_src / "nouveau/tgd3d/tgd3d_csc.c"),
-                "-o", str(csc_test), "-lm"], check=True)
+                "-o", str(csc_test), *([] if sys.platform == "win32" else ["-lm"])], check=True)
 subprocess.run([str(csc_test.resolve())], check=True)
 h264_map_test = args.out / "test-tgd3d-h264-map"
 subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
