@@ -4,7 +4,6 @@
 #include "resources.h"
 #include "pmic.h"
 #include "../platform/t210_power.h"
-struct tg_platform_wait;
 typedef struct _TG_GPU_PLATFORM {
     const TG_GPU_RESOURCES *Resources; /* borrowed through hardware retirement */
     HANDLE Bridge;      /* SPB target 0x1C (MAX77621 GPU); nonzero = platform open */
@@ -33,6 +32,8 @@ struct tg_gpu_power_io TgGpuPlatformIo(TG_GPU_PLATFORM *);
 VOID TgGpuSetPlatformDriverObject(PVOID DriverObject);
 NTSTATUS TgGpuPlatformAbandonRail(TG_GPU_PLATFORM *,UCHAR PmicAddress);
 VOID TgGpuPlatformRefreshIsolation(TG_GPU_PLATFORM *,const TG_GPU_RESOURCES *);
+VOID TgGpuPlatformEventCancel(TG_GPU_PLATFORM *);   /* inert: no provider event channel on Erista */
+NTSTATUS TgGpuReferencePlatformBridge(TG_GPU_PLATFORM *,PFILE_OBJECT *,PDEVICE_OBJECT *);
 VOID TgGpuHandOffUnresolvedRail(TG_GPU_PLATFORM *,BOOLEAN GpuIsolated);
 NTSTATUS TgGpuRetryUnresolvedRailRelease(VOID);
 #endif
