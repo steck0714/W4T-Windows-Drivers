@@ -100,3 +100,10 @@ OSの自動インストールは入れていません。失敗したときに手
 AI（Claude）の支援を受けて作成した。
 
 Nintendo、Nintendo Switch は任天堂の商標。このプロジェクトは任天堂とは無関係。
+
+## --gpu-probe (read-only hardware probe)
+
+`./build.sh --gpu-probe` also builds `out/GpuProbe.efi`. Run it from the UEFI shell / boot menu on the console: it prints (and saves to `\GpuProbe.txt`
+on the volume it was started from) HIDREV, whether the MAX77621 GPU rail answers on I2C5 (Erista-style), PMC power-gate state of 3D/NVDEC/NVJPG,
+the CAR clock/reset bits and source registers for NVDEC/NVJPG/Host1x, and a few PMIC registers. It only reads. Send the text back to
+confirm the NVDEC/GPU assumptions in the W4T TegraGpu notes (cold power-up needed or not, rail present or not). Not hardware-tested by the author.

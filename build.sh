@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--no-fsdrv] [--woa] [--erista-gpu] [--ruje-uefi] [--hayato-extras] [--hayato-touch]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--no-fsdrv] [--woa] [--erista-gpu] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : EHCI stack (SWITCH_USB=1 -> PciEmulation + EhciDxeTegra, USB keyboard in UEFI), no xHCI, SWOA ACPI devices kept.
 #             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA must NOT be set here: it removes
 #             PciEmulation/EhciDxeTegra from the FDF and pulls in XhciDxe + UsbPowerAuditDxe instead.
@@ -11,6 +11,7 @@
 #                    wifi 0.5.8 records). Nothing of steck's is dropped; a merge conflict stops the build.
 #   --hayato-extras: also build hayato41200/Windows-for-Switch SwitchMenuApp (boot menu app). Copied only if absent.
 #   --hayato-touch : use hayato41200 SwitchTouchDxe INSTEAD of TouchPanelDxe in the FV (never both: same FTM4, same FIFO).
+#   --gpu-probe  : also build GpuProbe.efi (read-only PMC/CAR/PMIC dump for the W4T GPU/NVDEC bring-up; copied to out/).
 #   --woa   : hayato41200 WOA build (XhciDxe + UsbPowerAuditDxe, needs \tegra21x_xusb_firmware on the ESP).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -19,7 +20,7 @@ EDK2_TAG=edk2-stable202611
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-FSDRV=1; WOA=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0
+FSDRV=1; WOA=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -27,6 +28,7 @@ for a in "$@"; do
     --ruje-uefi)  RUJE_UEFI=1 ;;
     --hayato-extras) HAYATO_EXTRAS=1 ;;
     --hayato-touch)  HAYATO_TOUCH=1 ;;
+    --gpu-probe)     GPU_PROBE=1 ;;
     --erista-gpu) ERISTA_GPU=1 ;;   # adds ACPI\SWOA0F02 (W4T TegraGpu for Erista); see tools/erista-gpu
     *) echo "unknown option: $a" >&2; exit 1 ;;
   esac
@@ -95,6 +97,8 @@ if [ $HAYATO_EXTRAS = 1 ] || [ $HAYATO_TOUCH = 1 ]; then
   python3 -I "$HERE/tools/hayato_extras.py" ref_hayato NintendoSwitchPkg "${H[@]}"
 fi
 
+if [ $GPU_PROBE = 1 ]; then python3 -I "$HERE/tools/gpu_probe.py" NintendoSwitchPkg; fi
+
 echo "== migrate DSC/FDF to $EDK2_TAG =="
 python3 -I "$HERE/tools/migrate_edk2_202611.py" NintendoSwitchPkg edk2
 python3 -I "$HERE/tools/check_refs.py" "$WORK"
@@ -110,11 +114,13 @@ fi
 [ $FSDRV = 1 ] && ARGS+=(-D SWITCH_FSDRV=1)
 { [ $HAYATO_EXTRAS = 1 ] || [ $HAYATO_TOUCH = 1 ]; } && ARGS+=(-D SWITCH_HAYATO_EXTRAS=1)
 [ $HAYATO_TOUCH = 1 ] && ARGS+=(-D SWITCH_HAYATO_TOUCH=1)
+[ $GPU_PROBE = 1 ] && ARGS+=(-D SWITCH_GPU_PROBE=1)
 [ $ERISTA_GPU = 1 ] && ARGS+=(-D SWITCH_ERISTA_GPU=1)   # leave SWITCH_ERISTA_GPU_IRQ off until the interrupt path is tested
 cd edk2; set +u; . edksetup.sh >/dev/null; set -u
 make -C BaseTools -j"$(nproc)" >/dev/null
 build -a AARCH64 -p NintendoSwitchPkg/NintendoSwitch.dsc -t GCC -b RELEASE "${ARGS[@]}" -n "$(nproc)" | tee "$OUT/build.log" | tail -3
 FV=$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/FV
+[ $GPU_PROBE = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/GpuProbeApp.efi" "$OUT/GpuProbe.efi"
 cd "$WORK"
 
 echo "== bl33.bin =="

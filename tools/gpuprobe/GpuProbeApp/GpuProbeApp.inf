@@ -1,0 +1,34 @@
+# GpuProbeApp: read-only hardware probe for the W4T TegraGpu / NVDEC work (Erista and Lite).
+# Prints PMC power-gate state, CAR clock/reset bits of the GPU engines, chip id, and PMIC registers
+# (MAX77621 GPU rail on Erista, MAX77620 SD0), and writes the same text to \GpuProbe.txt on the volume it was started from.
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = GpuProbeApp
+  FILE_GUID                      = 6f1d3a90-52c8-4e7b-8b0e-9a47d2c5e1f3
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = GpuProbeMain
+
+[Sources]
+  GpuProbe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  NintendoSwitchPkg/NintendoSwitch.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  I2cLib
+  IoLib
+  MemoryAllocationLib
+  PrintLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
