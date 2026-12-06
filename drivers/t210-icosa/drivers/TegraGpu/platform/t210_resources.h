@@ -52,6 +52,9 @@
     X(0x7000FB04, 0x04)
 #define T210_GPU_EXTRA_RESOURCES(X) T210_GPU_POWER_RESOURCES(X) T210_GPU_ID_RESOURCES(X)
 #define T210_GPU_RESOURCE_COUNT 11
+/* Optional read-only fuse speedo-revision window (same FUSE spare words on Erista and Lite). Reported only when the ACPI node lists it. */
+#define T210_GPU_SPEEDO_REV_BASE 0x7000FB88
+#define T210_GPU_SPEEDO_REV_SIZE 0x0000000C
 
 /* CarOvr (CAR LVL2_CLK_GATE_OVRE 0x554) is written only by the opt-in Erista cold
  * power-up SLCG step (bits 9|31, restored before it returns). CAR X words
