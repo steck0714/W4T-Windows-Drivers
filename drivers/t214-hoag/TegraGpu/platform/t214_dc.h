@@ -22,6 +22,9 @@
 #define T214_DC_BACK_PORCH         0x408
 #define T214_DC_ACTIVE_SIZE        0x409
 #define T214_DC_FRONT_PORCH        0x40a
+#define T214_DC_DISPLAY_DBG_TIMING 0x4f6u
+#define T214_DC_DBG_V_BLANK        (1u << 15)
+#define T214_DC_DBG_V_COUNT        0x7fffu
 #define T214_DC_WIN_A_OPTIONS      0xb80
 #define T214_DC_WIN_A_BYTE_SWAP    0xb81
 #define T214_DC_WIN_A_BUFFER       0xb82
@@ -95,6 +98,7 @@ struct tg_t214_dc {
     bool vblank;
     bool boot_hcounter;
     bool boot_visible;
+    uint32_t invalid_route_count; /* ISR-serialized invalid MASK/ENABLE samples */
 };
 
 enum tg_t214_dc_result {
@@ -114,6 +118,9 @@ bool tg_t214_dc_has_boot_mode(const struct tg_t214_dc_io *io);
 enum tg_t214_dc_result tg_t214_dc_acquire(struct tg_t214_dc *dc,
     const struct tg_t214_dc_io *io);
 void tg_t214_dc_set_vblank(struct tg_t214_dc *dc, bool enabled);
+/* Return the W1C bits serviced on this owned controller. Unexpected routed
+ * sources lose their IRQ route; masked poll/status latches are preserved. */
+uint32_t tg_t214_dc_ack_interrupt(struct tg_t214_dc *dc);
 bool tg_t214_dc_ack_vblank(struct tg_t214_dc *dc);
 uint64_t tg_t214_dc_active_address(struct tg_t214_dc *dc);
 /* Read the active bank only after its pending activation has completed. */
@@ -146,5 +153,7 @@ enum tg_t214_dc_result tg_t214_dc_queue_immediate(struct tg_t214_dc *dc,
  * the restore activation completes before unmapping or freeing scanout.
  */
 enum tg_t214_dc_result tg_t214_dc_release(struct tg_t214_dc *dc);
+
+uint32_t tg_t214_dc_raster_word(const struct tg_t214_dc *dc);
 
 #endif

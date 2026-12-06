@@ -8,8 +8,8 @@
 #include "paging.h"
 #include "../platform/t210_resources.h"
 
-#define GPU_PMC_INTR_0          0x000100u
 #define GPU_PMC_INTR_EN_0       0x000140u
+#define GPU_PMC_INTR_EN_1       0x000144u
 #define GPU_PMC_ENABLE          0x000200u
 #define GPU_PMC_INTR_MSK_0      0x000640u
 #define GPU_PBUS_INTR_0         0x001100u
@@ -56,8 +56,7 @@
 #define TG_RESTORE_FIFO_EN      0x04u
 #define TG_RESTORE_PBDMA_EN     0x08u
 #define TG_RESTORE_PMC_MASK     0x10u
-#define TG_RESTORE_PMC_EN       0x20u
-#define TG_RESTORE_GPU_ROLLBACK (TG_RESTORE_FIFO_EN | TG_RESTORE_PBDMA_EN | TG_RESTORE_PMC_MASK | TG_RESTORE_PMC_EN)
+#define TG_RESTORE_GPU_ROLLBACK (TG_RESTORE_FIFO_EN | TG_RESTORE_PBDMA_EN | TG_RESTORE_PMC_MASK)
 #define TG_RESTORE_PMC_DISABLE  0x40u
 #define TG_RESTORE_GPU_ALL      (TG_RESTORE_GPU_ROLLBACK | TG_RESTORE_PMC_DISABLE)
 
@@ -82,53 +81,33 @@ static BOOLEAN restore_lic_pending(TG_GPU_FAULT_ISR *isr, volatile PULONG lic)
         return TRUE;
     if (!lic)
         return FALSE;
-    if (!pending)
-        pending = TG_RESTORE_LIC_ALL;
-    /* Temporarily masking LIC_IER bit 29 via IER_CLR_OFFSET obligates restoring
-     * SavedLicEnable again before declaring LIC restore complete (B09). */
-    reg_write(lic, LIC_IER_CLR_OFFSET, T210_GPU_LIC_STALL);
-    reg_write(lic, LIC_FIR_CLR_OFFSET, T210_GPU_LIC_STALL);
-    pending |= TG_RESTORE_LIC_IER;
-    if (pending & TG_RESTORE_LIC_CLASS) {
+    /* Retire both GPU routes. Neither may deliver after the epoch ends. */
+    reg_write(lic, LIC_IER_CLR_OFFSET, T210_GPU_LIC_STALL | T210_GPU_LIC_NONSTALL);
+    reg_write(lic, LIC_FIR_CLR_OFFSET, T210_GPU_LIC_STALL | T210_GPU_LIC_NONSTALL);
+    if (isr->LicSaved && (pending & TG_RESTORE_LIC_CLASS)) {
         const ULONG cls = reg_read(lic, LIC_CLASS_OFFSET);
-        if (cls != MAXULONG) {
-            const ULONG want_cls = (cls & ~T210_GPU_LIC_STALL) | (isr->SavedLicClass & T210_GPU_LIC_STALL);
-            reg_write(lic, LIC_CLASS_OFFSET, want_cls);
-            const ULONG cls_after = reg_read(lic, LIC_CLASS_OFFSET);
-            if (cls_after != MAXULONG && ((cls_after ^ isr->SavedLicClass) & T210_GPU_LIC_STALL) == 0u)
-                pending &= ~TG_RESTORE_LIC_CLASS;
-        }
+        if (cls != MAXULONG)
+            reg_write(lic, LIC_CLASS_OFFSET,
+                (cls & ~T210_GPU_LIC_STALL) | (isr->SavedLicClass & T210_GPU_LIC_STALL));
     }
-    if (pending & TG_RESTORE_LIC_IER) {
-        if (isr->SavedLicEnable & T210_GPU_LIC_STALL)
-            reg_write(lic, LIC_IER_SET_OFFSET, T210_GPU_LIC_STALL);
-        else
-            reg_write(lic, LIC_IER_CLR_OFFSET, T210_GPU_LIC_STALL);
-        const ULONG fir_after = reg_read(lic, LIC_FIR_OFFSET);
-        const ULONG ier_after = reg_read(lic, LIC_IER_OFFSET);
-        /* LIC_IER is a complete 32-bit enable bitmap where 0xffffffff is valid;
-         * verify live LIC aperture via FIR bit 29 cleared above + LIC_CLASS. */
-        if ((fir_after & T210_GPU_LIC_STALL) == 0u &&
-            ((ier_after ^ isr->SavedLicEnable) & T210_GPU_LIC_STALL) == 0u &&
-            !(pending & TG_RESTORE_LIC_CLASS))
-            pending &= ~TG_RESTORE_LIC_IER;
-    }
-    if (pending == 0u) {
-        const ULONG fir_final = reg_read(lic, LIC_FIR_OFFSET);
-        const ULONG cls_final = reg_read(lic, LIC_CLASS_OFFSET);
-        const ULONG ier_final = reg_read(lic, LIC_IER_OFFSET);
-        if (cls_final == MAXULONG || ((cls_final ^ isr->SavedLicClass) & T210_GPU_LIC_STALL) != 0u)
+    if (isr->LicSaved) {
+        const ULONG cls = reg_read(lic, LIC_CLASS_OFFSET);
+        if (cls == MAXULONG || ((cls ^ isr->SavedLicClass) & T210_GPU_LIC_STALL))
             pending |= TG_RESTORE_LIC_CLASS;
-        if ((fir_final & T210_GPU_LIC_STALL) != 0u ||
-            ((ier_final ^ isr->SavedLicEnable) & T210_GPU_LIC_STALL) != 0u)
-            pending |= TG_RESTORE_LIC_IER;
+        else
+            pending &= ~TG_RESTORE_LIC_CLASS;
     }
+    const ULONG fir = reg_read(lic, LIC_FIR_OFFSET);
+    const ULONG ier = reg_read(lic, LIC_IER_OFFSET);
+    if ((fir | ier) & (T210_GPU_LIC_STALL | T210_GPU_LIC_NONSTALL))
+        pending |= TG_RESTORE_LIC_IER;
+    else
+        pending &= ~TG_RESTORE_LIC_IER;
     isr->PendingRestore = (isr->PendingRestore & ~TG_RESTORE_LIC_ALL) | pending;
     if (pending == 0u) {
         isr->LicSaved = FALSE;
         return TRUE;
     }
-    isr->LicSaved = TRUE;
     return FALSE;
 }
 
@@ -139,55 +118,36 @@ static BOOLEAN restore_gpu_pending(TG_GPU_FAULT_ISR *isr, volatile PULONG gpu)
         return TRUE;
     if (!gpu)
         return FALSE;
-    if (pending & TG_RESTORE_GPU_ROLLBACK) {
-        /* Unfinished arm_sync rollback: retry each unverified leaf/master mask
-         * individually before restoring SavedPmcEnable (B09). */
-        reg_write(gpu, GPU_PMC_INTR_EN_0, 0u);
-        const ULONG en_probe = reg_read(gpu, GPU_PMC_INTR_EN_0);
-        if (pending & TG_RESTORE_PMC_MASK) {
-            reg_write(gpu, GPU_PMC_INTR_MSK_0, isr->SavedPmcMask);
-            const ULONG msk_after = reg_read(gpu, GPU_PMC_INTR_MSK_0);
-            /* NV_PMC_INTR_MSK_0 is a complete 32-bit bitmap whose physical GM20B
-             * reset value is ~0u (0xffffffff); check PRI liveness via 0x140. */
-            if (en_probe != MAXULONG && msk_after == isr->SavedPmcMask)
-                pending &= ~TG_RESTORE_PMC_MASK;
-        }
-        if (pending & TG_RESTORE_FIFO_EN) {
-            reg_write(gpu, GPU_PFIFO_INTR_EN_0, isr->SavedFifoEnable);
-            const ULONG fifo_after = reg_read(gpu, GPU_PFIFO_INTR_EN_0);
-            if (fifo_after != MAXULONG && fifo_after == isr->SavedFifoEnable)
-                pending &= ~TG_RESTORE_FIFO_EN;
-        }
-        if (pending & TG_RESTORE_PBDMA_EN) {
-            reg_write(gpu, GPU_PBDMA0_INTR_EN_0, isr->SavedPbdmaEnable);
-            const ULONG pbdma_after = reg_read(gpu, GPU_PBDMA0_INTR_EN_0);
-            if (pbdma_after != MAXULONG && pbdma_after == isr->SavedPbdmaEnable)
-                pending &= ~TG_RESTORE_PBDMA_EN;
-        }
-        if (!(pending & (TG_RESTORE_PMC_MASK | TG_RESTORE_FIFO_EN | TG_RESTORE_PBDMA_EN)) &&
-            (pending & TG_RESTORE_PMC_EN)) {
-            if (isr->SavedPmcEnable)
-                reg_write(gpu, GPU_PMC_INTR_EN_0, isr->SavedPmcEnable);
-            const ULONG en_after = reg_read(gpu, GPU_PMC_INTR_EN_0);
-            if (en_after != MAXULONG && (en_after & 3u) == (isr->SavedPmcEnable & 3u))
-                pending &= ~TG_RESTORE_PMC_EN;
-        }
+    /* Leaf and mask rollback is independent of the delivery gate. The only
+     * permitted final PMC value outside an armed epoch is disabled. */
+    reg_write(gpu, GPU_PMC_INTR_EN_0, 0u);
+    const ULONG en = reg_read(gpu, GPU_PMC_INTR_EN_0);
+    if (en != 0u)
+        pending |= TG_RESTORE_PMC_DISABLE;
+    else
         pending &= ~TG_RESTORE_PMC_DISABLE;
-    } else {
-        /* Normal disarm of an armed epoch: disable PMC stall output and verify. */
-        reg_write(gpu, GPU_PMC_INTR_EN_0, 0u);
-        const ULONG en_after = reg_read(gpu, GPU_PMC_INTR_EN_0);
-        if (en_after != MAXULONG && (en_after & 3u) == 0u)
-            pending &= ~TG_RESTORE_PMC_DISABLE;
-        else
-            pending |= TG_RESTORE_PMC_DISABLE;
+    if (pending & TG_RESTORE_PMC_MASK) {
+        reg_write(gpu, GPU_PMC_INTR_MSK_0, isr->SavedPmcMask);
+        /* The master mask can legitimately be all ones. Verify that PMC
+         * itself responded before accepting that value. */
+        if (reg_read(gpu, GPU_PMC_INTR_MSK_0) == isr->SavedPmcMask && en != MAXULONG)
+            pending &= ~TG_RESTORE_PMC_MASK;
+    }
+    if (pending & TG_RESTORE_FIFO_EN) {
+        reg_write(gpu, GPU_PFIFO_INTR_EN_0, isr->SavedFifoEnable);
+        if (reg_read(gpu, GPU_PFIFO_INTR_EN_0) == isr->SavedFifoEnable)
+            pending &= ~TG_RESTORE_FIFO_EN;
+    }
+    if (pending & TG_RESTORE_PBDMA_EN) {
+        reg_write(gpu, GPU_PBDMA0_INTR_EN_0, isr->SavedPbdmaEnable);
+        if (reg_read(gpu, GPU_PBDMA0_INTR_EN_0) == isr->SavedPbdmaEnable)
+            pending &= ~TG_RESTORE_PBDMA_EN;
     }
     isr->PendingRestore = (isr->PendingRestore & ~TG_RESTORE_GPU_ALL) | pending;
     if (pending == 0u) {
         isr->GpuSaved = FALSE;
         return TRUE;
     }
-    isr->GpuSaved = TRUE;
     return FALSE;
 }
 
@@ -220,7 +180,6 @@ static BOOLEAN arm_sync(PVOID context)
      * and LIC_IER is also a complete 32-bit bitmap; validate liveness via
      * LIC_FIR / LIC_CLASS and GPU 0x140 / 0x2140 / 0x4010c instead. */
     const ULONG lic_fir_before = reg_read(lic, LIC_FIR_OFFSET);
-    const ULONG lic_ier_before = reg_read(lic, LIC_IER_OFFSET);
     const ULONG lic_cls_before = reg_read(lic, LIC_CLASS_OFFSET);
     const ULONG fifo_en = reg_read(gpu, GPU_PFIFO_INTR_EN_0);
     const ULONG pbdma_en = reg_read(gpu, GPU_PBDMA0_INTR_EN_0);
@@ -228,12 +187,17 @@ static BOOLEAN arm_sync(PVOID context)
     const ULONG pmc_en = reg_read(gpu, GPU_PMC_INTR_EN_0);
     if (lic_fir_before == MAXULONG || lic_cls_before == MAXULONG ||
         fifo_en == MAXULONG || pbdma_en == MAXULONG || pmc_en == MAXULONG) {
+        /* Even a bad initial snapshot can inherit enabled delivery gates.
+         * Retain only unverified cleanup and never RMW an unknown class or
+         * leaf value. Do not re-probe an unreadable PMC in this callback. */
+        isr->PendingRestore |= TG_RESTORE_LIC_IER | TG_RESTORE_PMC_DISABLE;
+        isr->LicRegs = restore_lic_pending(isr, lic) ? NULL : lic;
+        isr->GpuRegs = pmc_en != MAXULONG && restore_gpu_pending(isr, gpu) ? NULL : gpu;
         args->Ok = FALSE;
         return TRUE;
     }
 
     if (!isr->LicSaved) {
-        isr->SavedLicEnable = lic_ier_before;
         isr->SavedLicClass = lic_cls_before;
         isr->LicSaved = TRUE;
     }
@@ -241,7 +205,6 @@ static BOOLEAN arm_sync(PVOID context)
         isr->SavedFifoEnable = fifo_en;
         isr->SavedPbdmaEnable = pbdma_en;
         isr->SavedPmcMask = pmc_msk;
-        isr->SavedPmcEnable = pmc_en;
         isr->GpuSaved = TRUE;
     }
 
@@ -267,8 +230,9 @@ static BOOLEAN arm_sync(PVOID context)
     reg_write(gpu, GPU_PMC_INTR_MSK_0, TG_GPU_MC_STALL_MASK);
 
     /* Route GIC SPI 157 (LIC bank 4 bit 29) as IRQ and enable it. */
+    reg_write(lic, LIC_IER_CLR_OFFSET, T210_GPU_LIC_NONSTALL);
     reg_write(lic, LIC_CLASS_OFFSET, lic_cls_before & ~T210_GPU_LIC_STALL);
-    reg_write(lic, LIC_FIR_CLR_OFFSET, T210_GPU_LIC_STALL);
+    reg_write(lic, LIC_FIR_CLR_OFFSET, T210_GPU_LIC_STALL | T210_GPU_LIC_NONSTALL);
     reg_write(lic, LIC_IER_SET_OFFSET, T210_GPU_LIC_STALL);
     reg_write(gpu, GPU_PMC_INTR_EN_0, 1u);
 
@@ -283,13 +247,13 @@ static BOOLEAN arm_sync(PVOID context)
     if (fifo_after == MAXULONG || (fifo_after & (TG_GPU_FIFO_ERROR_MASK | PFIFO_RUNLIST_EVENT)) != TG_GPU_FIFO_ERROR_MASK ||
         pbdma_after == MAXULONG || (pbdma_after & PBDMA_ENGINE_EVENT) != 0u ||
         msk_after != TG_GPU_MC_STALL_MASK || (en_after & 3u) != 1u ||
+        ((lic_ier_after | lic_fir_after) & T210_GPU_LIC_NONSTALL) ||
         (lic_fir_after & T210_GPU_LIC_STALL) != 0u || !(lic_ier_after & T210_GPU_LIC_STALL) ||
         lic_cls_after == MAXULONG || (lic_cls_after & T210_GPU_LIC_STALL)) {
         /* Reverse-order rollback of all registers modified above (B09).
          * Track each unverified leaf/master/LIC register in PendingRestore so a
-         * subsequent DisarmFaultIsr retry restores the exact saved masks rather
-         * than merely clearing PMC_INTR_EN_0. */
-        isr->PendingRestore = TG_RESTORE_LIC_ALL | TG_RESTORE_GPU_ROLLBACK;
+         * subsequent DisarmFaultIsr retries unfinished work with delivery masked. */
+        isr->PendingRestore = TG_RESTORE_LIC_ALL | TG_RESTORE_GPU_ALL;
         const BOOLEAN lic_ok = restore_lic_pending(isr, lic);
         const BOOLEAN gpu_ok = restore_gpu_pending(isr, gpu);
         isr->GpuRegs = gpu_ok ? NULL : gpu;
@@ -397,25 +361,71 @@ NTSTATUS TgGpuDisarmFaultIsr(TG_GPU_FAULT_ISR *Isr, const DXGKRNL_INTERFACE *Dxg
     return TgGpuDisarmFaultIsrEx(Isr, Dxgk, GpuPowered, NULL, NULL);
 }
 
+/* An enabled LIC bit alone does not identify the shared interrupt. Only an
+ * armed epoch with a successful PMC status read may touch the GPU aperture. */
+static VOID mask_nonstall(TG_GPU_FAULT_ISR *isr, volatile PULONG gpu,
+                          volatile PULONG lic, ULONG fir, ULONG ier)
+{
+    if (lic && fir != MAXULONG && ((fir | ier) & T210_GPU_LIC_NONSTALL)) {
+        reg_write(lic, LIC_IER_CLR_OFFSET, T210_GPU_LIC_NONSTALL);
+        reg_write(lic, LIC_FIR_CLR_OFFSET, T210_GPU_LIC_NONSTALL);
+        if (gpu)
+            reg_write(gpu, GPU_PMC_INTR_EN_1, 0u);
+        (VOID)InterlockedIncrement(&isr->NonstallMaskCount);
+    }
+}
+
+static BOOLEAN unclaimed_irq(TG_GPU_FAULT_ISR *isr, volatile PULONG gpu,
+                             volatile PULONG lic, ULONG fir, ULONG ier)
+{
+    mask_nonstall(isr, gpu, lic, fir, ier);
+    (VOID)InterlockedIncrement(&isr->UnclaimedCount);
+    return FALSE;
+}
+
 BOOLEAN TgGpuServiceFaultIsr(TG_GPU_FAULT_ISR *Isr, const DXGKRNL_INTERFACE *Dxgk)
 {
-    if (!Isr || !InterlockedCompareExchange(&Isr->Armed, 0, 0))
+    if (!Isr)
         return FALSE;
+    volatile PULONG lic = Isr->LicRegs;
+    if (!InterlockedCompareExchange(&Isr->Armed, 0, 0)) {
+        if (!lic)
+            return unclaimed_irq(Isr, NULL, NULL, 0, 0);
+        /* This assigned LIC slice exposes FIR (forced pending), not raw
+         * GIC pending. Mask an unexpectedly open physical route as well,
+         * but only claim an interrupt positively identified by FIR. */
+        const ULONG fir = reg_read(lic, LIC_FIR_OFFSET);
+        if (fir == MAXULONG)
+            return unclaimed_irq(Isr, NULL, lic, fir, 0);
+        const ULONG ier = reg_read(lic, LIC_IER_OFFSET);
+        const BOOLEAN forced = (fir & T210_GPU_LIC_STALL) != 0;
+        if (!forced && !(ier & T210_GPU_LIC_STALL))
+            return unclaimed_irq(Isr, NULL, lic, fir, ier);
+        reg_write(lic, LIC_IER_CLR_OFFSET, T210_GPU_LIC_STALL);
+        reg_write(lic, LIC_FIR_CLR_OFFSET, T210_GPU_LIC_STALL);
+        (VOID)InterlockedIncrement(&Isr->DisarmedMaskCount);
+        if (forced) {
+            mask_nonstall(Isr, NULL, lic, fir, ier);
+            return TRUE;
+        }
+        return unclaimed_irq(Isr, NULL, lic, fir, ier);
+    }
 
     volatile PULONG gpu = Isr->GpuRegs;
-    volatile PULONG lic = Isr->LicRegs;
     if (!gpu || !lic)
-        return FALSE;
+        return unclaimed_irq(Isr, NULL, lic, lic ? reg_read(lic, LIC_FIR_OFFSET) : 0,
+                             lic ? reg_read(lic, LIC_IER_OFFSET) : 0);
 
     /* Resident breadcrumb BEFORE the first GPU PRI read (B03/N3): if the PRI
      * read hangs on AXI/MSELECT, IsrProbeEnterCount == IsrProbeDoneCount + 1. */
     (VOID)InterlockedIncrement(&Isr->IsrProbeEnterCount);
-    const ULONG mc_intr0 = reg_read(gpu, GPU_PMC_INTR_0);
+    const ULONG mc_intr0 = reg_read(gpu, TG_GPU_PMC_INTR_0);
     (VOID)InterlockedIncrement(&Isr->IsrProbeDoneCount);
 
     const BOOLEAN unreachable = (mc_intr0 == MAXULONG);
     if (!unreachable && !(mc_intr0 & TG_GPU_MC_STALL_MASK))
-        return FALSE;
+        return unclaimed_irq(Isr, gpu, lic, reg_read(lic, LIC_FIR_OFFSET),
+                             reg_read(lic, LIC_IER_OFFSET));
 
     /* Latch software Faulted BEFORE masking hardware so concurrent Worker paths
      * observe the fault immediately even if the mask write stalls. */
@@ -572,7 +582,7 @@ BOOLEAN TgGpuCaptureFaultDetails(TG_GPU_FAULT_ISR *Isr, const struct tg_gpu_powe
     }
 
     const ULONG base = 0x57000000u;
-    const ULONG mc_intr0 = Io->read32(Io->context, base + GPU_PMC_INTR_0);
+    const ULONG mc_intr0 = Io->read32(Io->context, base + TG_GPU_PMC_INTR_0);
     TG_GPU_FAULT_ISR_EVENT captured = slot->TopHalf;
     captured.Phase = TgGpuFaultPhasePassiveCapture;
     if (mc_intr0 == MAXULONG) {

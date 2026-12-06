@@ -12,12 +12,13 @@ struct display_model {
     uint32_t armed[T210_GPU_DC_SIZE / 4];
     uint32_t active[T210_GPU_DC_SIZE / 4];
     uint32_t update;
-    unsigned writes;
+    unsigned reads, writes;
 };
 
 static uint32_t read_reg(void *context, uint32_t word)
 {
-    const struct display_model *m = context;
+    struct display_model *m = context;
+    ++m->reads;
     DC_CHECK(word < T210_GPU_DC_SIZE / 4);
     if ((m->assembly[T210_DC_STATE_ACCESS] & T210_DC_READ_ACTIVE) &&
         word >= 0xb80 && word <= 0xbcd)
@@ -42,7 +43,7 @@ static void write_reg(void *context, uint32_t word, uint32_t value)
         }
         return;
     case T210_DC_INT_STATUS:
-        DC_CHECK(value == T210_DC_VBLANK_INT);
+        DC_CHECK(value && !(value & ~(m->assembly[word] | T210_DC_VBLANK_INT)));
         m->assembly[word] &= ~value;
         return;
     case T210_DC_STATE_ACCESS: case T210_DC_REG_ACT_CONTROL:

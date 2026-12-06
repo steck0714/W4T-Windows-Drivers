@@ -4,6 +4,7 @@
 #include "resources.h"
 #include "pmic.h"
 #include "../platform/t210_power.h"
+struct tg_platform_wait;
 typedef struct _TG_GPU_PLATFORM {
     const TG_GPU_RESOURCES *Resources; /* borrowed through hardware retirement */
     HANDLE Bridge;      /* SPB target 0x1C (MAX77621 GPU); nonzero = platform open */

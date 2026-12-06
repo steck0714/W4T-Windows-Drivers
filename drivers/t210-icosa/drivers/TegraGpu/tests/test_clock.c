@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "../platform/t210_clock.h"
+#include "../platform/t210_ptimer.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>

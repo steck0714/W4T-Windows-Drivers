@@ -137,14 +137,47 @@ void tg_t210_dc_set_vblank(struct tg_t210_dc *dc, bool enabled)
     dc->vblank = enabled;
 }
 
+uint32_t tg_t210_dc_ack_interrupt(struct tg_t210_dc *dc)
+{
+    if (!dc->owned)
+        return 0;
+    const struct tg_t210_dc_io *io = &dc->io;
+    uint32_t pending = read_reg(io, T210_DC_INT_STATUS);
+    if (!pending || pending == UINT32_MAX)
+        return 0;
+    const uint32_t expected = dc->vblank ? T210_DC_VBLANK_INT : 0;
+    uint32_t observed = pending;
+    if (pending & ~expected) {
+        /* Acquire requires no effective IRQ routes. An unexpected source can
+         * drive the owned DC line only when both MASK and ENABLE are set.
+         * Preserve masked status (notably Aula's polled FRAME_END), producer
+         * enables, and unrelated routes when both route reads are valid. */
+        const uint32_t mask = read_reg(io, T210_DC_INT_MASK);
+        const uint32_t enable = read_reg(io, T210_DC_INT_ENABLE);
+        if (mask == UINT32_MAX || enable == UINT32_MAX) {
+            /* Report the observed anomaly, but W1C only our owned status:
+             * Aula polls FRAME_END independently of interrupt delivery. */
+            write_reg(io, T210_DC_INT_MASK, expected);
+            pending &= expected;
+            ++dc->invalid_route_count;
+        } else {
+            pending &= mask & enable;
+            observed = pending;
+            const uint32_t unexpected = pending & ~expected;
+            if (unexpected)
+                write_reg(io, T210_DC_INT_MASK, mask & ~unexpected);
+        }
+    }
+    if (pending) {
+        write_reg(io, T210_DC_INT_STATUS, pending);
+        (void)read_reg(io, T210_DC_INT_STATUS);
+    }
+    return observed;
+}
+
 bool tg_t210_dc_ack_vblank(struct tg_t210_dc *dc)
 {
-    const struct tg_t210_dc_io *io = &dc->io;
-    if (!dc->owned || !dc->vblank || !(read_reg(io, T210_DC_INT_STATUS) & T210_DC_VBLANK_INT))
-        return false;
-    write_reg(io, T210_DC_INT_STATUS, T210_DC_VBLANK_INT);
-    (void)read_reg(io, T210_DC_INT_STATUS);
-    return true;
+    return (tg_t210_dc_ack_interrupt(dc) & T210_DC_VBLANK_INT) && dc->vblank;
 }
 
 uint64_t tg_t210_dc_active_address(struct tg_t210_dc *dc)
@@ -309,4 +342,11 @@ enum tg_t210_dc_result tg_t210_dc_release(struct tg_t210_dc *dc)
     tg_t210_dc_set_vblank(dc, false);
     dc->owned = false;
     return TG_T210_DC_OK;
+}
+
+/* Switchroot tegra_dc_get_v_count reads DISPLAY_DBG_TIMING directly. This
+ * live timing register requires neither a window selector nor a bank switch. */
+uint32_t tg_t210_dc_raster_word(const struct tg_t210_dc *dc)
+{
+    return dc && dc->owned ? read_reg(&dc->io,T210_DC_DISPLAY_DBG_TIMING) : UINT32_MAX;
 }

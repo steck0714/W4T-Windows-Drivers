@@ -14,7 +14,8 @@ import re
 import shutil
 import subprocess
 
-MESA_REVISION = "2ba0c602ba2a57fb79567a50e5b5508b667bbae0"  # ruje0504-2/mesa-switch-woa tgd3d-vulkan
+MESA_REVISION = "0ff52079ca9e9e837ed27eb95a8d239f439a1864"
+NATIVE_TRIAL_VERSION = 161
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--mesa", required=True, type=Path)
@@ -35,7 +36,7 @@ parser.add_argument("--gr-firmware", type=Path, help="external NVIDIA tegra21x N
 parser.add_argument("--acr-firmware", type=Path, help="external NVIDIA 32.7.6 ACR/PMU/FECS files")
 parser.add_argument("--windows-tests", action="store_true", help="build the real-WDK paging test executable for ARM64 Windows")
 parser.add_argument("--native-test-version", type=int, metavar="N",
-                    help="with --display or --render, build gated native submission as package 0.1.0.N")
+                    help=f"with --display or --render, build gated native submission as package 0.1.0.N (current trial N={NATIVE_TRIAL_VERSION})")
 parser.add_argument("--paging-stop-probe", action="store_true",
                     help="capture one unsupported paging return on the stop screen in a native trial")
 parser.add_argument("--render-gpu-khz", type=int, choices=(460800, 768000), default=460800,
@@ -409,6 +410,9 @@ if args.windows_tests:
     subprocess.run([args.clang_cl, *flags, "/DRELOCATABLE_USER_SHARED_DATA",
                     "/clang:-funwind-tables", f"/Fo{platform_io_model}", "--",
                     str(root / "windows/platform_io.c")], check=True)
+    fault_lic_model = args.out / "fault_isr_lic_model.obj"
+    subprocess.run([args.clang_cl, *flags, f"/Fo{fault_lic_model}", "--",
+                    str(root / "tests/fault_isr_lic_model.c")], check=True)
     context_test = args.out / "test_context_windows.obj"
     context_model = args.out / "context_model.obj"
     inactive_video = args.out / "nvdec_inactive_fixture.obj"
@@ -430,7 +434,7 @@ if args.windows_tests:
     subprocess.run([args.link, "/nologo", "/machine:arm64", "/subsystem:console,10.0",
                     "/entry:start", "/include:_load_config_used", "/nodefaultlib", "/release", "/opt:ref", "/timestamp:0",
                     f"/out:{args.out / 'test-context.exe'}", str(context_test),
-                    str(context_model),
+                    str(context_model), str(fault_lic_model),
                     str(inactive_video), str(inactive_brightness), str(inactive_dock), str(platform_io_model), str(library), str(sdk_lib)], check=True)
     timings_test = args.out / "test_panel_timings_windows.obj"
     subprocess.run([args.clang_cl, *flags, "/clang:-funwind-tables", f"/Fo{timings_test}", "--",
@@ -488,7 +492,9 @@ if args.windows_tests:
                     "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
                     f"/out:{args.out / 'test-diagnostic.exe'}",str(diagnostic_test),str(sdk_lib)],check=True)
     native_start_test=args.out / "test_native_start_windows.obj"
-    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",f"/Fo{native_start_test}","--",
+    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",
+                    f"/DTG_GPU_NATIVE_TEST_VERSION={args.native_test_version or NATIVE_TRIAL_VERSION}",
+                    f"/Fo{native_start_test}","--",
                     str(root / "tests/test_native_start_windows.c")],check=True)
     subprocess.run([args.link,"/nologo","/machine:arm64","/subsystem:console,10.0","/entry:start",
                     "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
@@ -552,7 +558,21 @@ after fwfetch has run, disable/enable the device or restart Windows.
 def write_firmware_note(dest):
     (dest / "FIRMWARE-README.txt").write_text(FIRMWARE_NOTE, encoding="utf-8")
 
-if args.render:
+def native_version_resource(filename):
+    if args.native_test_version is None:
+        return []
+    compiler = Path(shutil.which(args.clang_cl))
+    rc = shutil.which("llvm-rc") or compiler.with_name("llvm-rc" + compiler.suffix)
+    resource = args.out / (filename + ".res")
+    defines = ["/D", f"TG_GPU_NATIVE_TEST_VERSION={args.native_test_version}",
+               "/D", f'TG_VERSION_STRING="0.1.0.{args.native_test_version}"']
+    if filename.endswith(".dll"):
+        defines += ["/D", "TG_GPU_UMD_RESOURCE"]
+    subprocess.run([str(rc), *defines, "/FO", str(resource.resolve()),
+                    "native_test_version.rc"], cwd=root / "windows", check=True)
+    return [str(resource)]
+
+if build_miniport:
     dest = args.out / "kit/tegragpurender"
     dest.mkdir(parents=True, exist_ok=True)
     obj = args.out / "render_miniport.obj"
@@ -574,7 +594,8 @@ if args.render:
                     "/entry:GsDriverEntry", "/include:_load_config_used", "/nodefaultlib", "/release",
                     "/opt:ref", "/tsaware:no", "/section:.text,ERP", "/section:.rdata,RP",
                     "/section:.data,RWP", "/section:.pdata,RP", "/section:INIT,ERD", "/timestamp:0",
-                    f"/out:{dest / 'tegragpurender.sys'}", str(obj), *map(str,test_objects), str(library),
+                    f"/out:{dest / 'tegragpurender.sys'}", str(obj), *map(str,test_objects),
+                    *native_version_resource('tegragpurender.sys'), str(library),
                     *[str(km_lib / name) for name in ("displib.lib", "ntoskrnl.lib", "hal.lib",
                                                     "bufferoverflowfastfailk.lib", "libcntpr.lib")]], check=True)
     umd = args.out / "no_d3d.obj"
@@ -588,7 +609,8 @@ if args.render:
                     f"/Fo{umd}", "--", str(root / "windows/no_d3d.c")], check=True)
     subprocess.run([args.link, "/nologo", "/dll", "/noentry", "/machine:arm64", "/nodefaultlib",
                     "/release", "/opt:ref", "/timestamp:0", f"/out:{dest / 'tegragpuno3d.dll'}",
-                    f"/implib:{args.out / 'tegragpuno3d.lib'}", str(umd)], check=True)
+                    f"/implib:{args.out / 'tegragpuno3d.lib'}", str(umd),
+                    *native_version_resource('tegragpuno3d.dll')], check=True)
     inf = root / "windows/tegragpurender.inf"
     if args.display:
         display_inf = inf.read_text().replace("; Opt-in MCDM miniport", "; Opt-in WDDM display miniport")

@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: MIT
  * Report system D3D9 and D3D9Ex adapters in the calling process. */
 #define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
 #include <windows.h>
 #include <d3d9.h>
 #include <cstdarg>
@@ -104,7 +105,11 @@ static bool enumerate(const char *api, IDirect3D9 *d3d, IDirect3D9Ex *ex, unsign
     return modules(api);
 }
 
-static int inspect()
+#ifdef TGD3D_D3D9_RUNTIME_SCENES
+#include "../../src/nouveau/tgd3d/tests/native/legacy9_runtime_scenes.h"
+#endif
+
+static int inspect(const wchar_t *directory=nullptr,const wchar_t *expectedUmd=nullptr,const wchar_t *expectedNvk=nullptr)
 {
     if (!row("begin\t%lu\t%zu", GetCurrentProcessId(), sizeof(void *) * 8) || !modules("before")) return 3;
     tg_kmt_scan scan{};
@@ -113,6 +118,9 @@ static int inspect()
     const auto native = static_cast<unsigned long long>(static_cast<UINT32>(i.luid_high)) << 32 | i.luid_low;
     if (!row("kmt\t%08lx\t%u\t%016llx\t%04x\t%03x\t%u", (ULONG)status, scan.native_ready,
              native, i.vendor, i.chipset, i.sm) || status < 0 || scan.native_ready != 1) return 4;
+#ifdef TGD3D_D3D9_RUNTIME_SCENES
+    if (i.vendor != 0x10de || i.chipset != 0x12e || i.sm != 53) return 4;
+#endif
 
     HMODULE dll = LoadLibraryExW(L"d3d9.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!dll) { row("load_error\t%lu", GetLastError()); return 5; }
@@ -134,18 +142,42 @@ static int inspect()
         ok = row("factory\tex\t%08lx\t%d", (ULONG)result, ex != nullptr);
         if (ex) { ok = ok && enumerate("ex", ex, ex, native); ex->Release(); }
     }
+#ifdef TGD3D_D3D9_RUNTIME_SCENES
+    if (ok) {
+        try { legacy9_runtime::run(dll,native,directory,expectedUmd,expectedNvk); }
+        catch (const std::exception &error) { row("runtime-failure\t%s",error.what()); ok=false; }
+    }
+#endif
     FreeLibrary(dll);
     return ok && row("complete") ? 0 : 6;
 }
 
 int wmain(int argc, wchar_t **argv)
 {
+#ifdef TGD3D_D3D9_RUNTIME_SCENES
+    const bool captureTest=argc==3 && !wcscmp(argv[2],L"--capture-self-test");
+    if (argc != 4 && !captureTest) return 2; // journal path, expected UMD SHA256, expected NVK SHA256
+#else
     if (argc != 2) return 2;
+#endif
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
     journal = CreateFileW(argv[1], GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
                           FILE_ATTRIBUTE_NORMAL | FILE_FLAG_WRITE_THROUGH, nullptr);
     if (journal == INVALID_HANDLE_VALUE) return 2;
+#ifdef TGD3D_D3D9_RUNTIME_SCENES
+    const std::wstring path=argv[1];const auto split=path.find_last_of(L"/\\");
+    const std::wstring directory=split==std::wstring::npos?L".":path.substr(0,split);
+    int result=7;
+    {
+        legacy9_runtime::ExceptionCapture capture;
+        if(capture.begin(directory)) {
+            if(captureTest) {row("capture-self-test\tCPU-only\tno KMT/runtime/GPU");RaiseException(0xe0550001,EXCEPTION_NONCONTINUABLE,0,nullptr);}
+            else result=inspect(directory.c_str(),argv[2],argv[3]);
+        } else row("capture-setup-failure\t%lu",GetLastError());
+    }
+#else
     const int result = inspect();
+#endif
     CloseHandle(journal);
     return result;
 }
