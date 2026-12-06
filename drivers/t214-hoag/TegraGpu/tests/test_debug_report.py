@@ -155,7 +155,7 @@ with tempfile.TemporaryDirectory(prefix='tg-debug-report-') as directory:
     (path / 'ntddk.h').write_text(wdk)
     (path / 'test.c').write_text(test)
     subprocess.run(['clang', '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror',
-                    '-fsanitize=address,undefined', '-D_CRT_SECURE_NO_WARNINGS', '-I' + str(path),
+                    *(['-fsanitize=address,undefined'] if sys.platform != 'win32' else []), '-D_CRT_SECURE_NO_WARNINGS', '-I' + str(path),
                     '-I' + str(root / 'windows'), str(path / 'test.c'),
                     '-o', str(path / 'test')], check=True)
     wire = path / 'report.bin'
