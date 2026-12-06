@@ -20,10 +20,11 @@ EDK2_TAG=edk2-stable202611
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-FSDRV=1; WOA=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0
+SKIP_PATCHES=""; FSDRV=1; WOA=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
+    --skip-patch=*) SKIP_PATCHES="$SKIP_PATCHES ${a#--skip-patch=}" ;;   # bisect: e.g. --skip-patch=0001
     --woa)      WOA=1 ;;
     --ruje-uefi)  RUJE_UEFI=1 ;;
     --hayato-extras) HAYATO_EXTRAS=1 ;;
@@ -82,6 +83,8 @@ fi
 
 echo "== patches (conflict = failure) =="
 for p in "$HERE"/patches/*.patch; do
+  skip=0; for k in $SKIP_PATCHES; do case "$(basename "$p")" in "$k"*) skip=1 ;; esac; done
+  if [ $skip = 1 ]; then echo "SKIPPED $(basename "$p")"; continue; fi
   ( cd NintendoSwitchPkg && git init -q . 2>/dev/null; git apply --check "$p" && git apply "$p" && echo "applied $(basename "$p")" )
 done
 rm -rf NintendoSwitchPkg/.git
