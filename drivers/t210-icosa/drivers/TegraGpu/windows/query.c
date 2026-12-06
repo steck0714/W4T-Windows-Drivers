@@ -71,6 +71,11 @@ void TgGpuReadSchedulingPolicy(void)
                                   settings,NULL,NULL);
 }
 
+/* DXGK_64_BIT_ONLY_CAPS needs a WDK newer than 10.0.19041; without it the query is simply not answered. */
+#if defined(DXGKDDI_INTERFACE_VERSION_WDDM2_9) || defined(DXGKDDI_INTERFACE_VERSION_WDDM3_0)
+#define TG_HAVE_64BIT_ONLY_CAPS 1
+#endif
+#ifdef TG_HAVE_64BIT_ONLY_CAPS
 /* RtlQueryRegistryValues expands REG_MULTI_SZ into individual REG_SZ
  * callbacks. Empty slots do not name a user-mode driver. */
 static NTSTATUS NTAPI wow_slot(PWSTR name, ULONG type, PVOID data, ULONG bytes,
@@ -85,11 +90,6 @@ static NTSTATUS NTAPI wow_slot(PWSTR name, ULONG type, PVOID data, ULONG bytes,
     return STATUS_SUCCESS;
 }
 
-/* DXGK_64_BIT_ONLY_CAPS needs a WDK newer than 10.0.19041; without it the query is simply not answered. */
-#if defined(DXGKDDI_INTERFACE_VERSION_WDDM2_9) || defined(DXGKDDI_INTERFACE_VERSION_WDDM3_0)
-#define TG_HAVE_64BIT_ONLY_CAPS 1
-#endif
-#ifdef TG_HAVE_64BIT_ONLY_CAPS
 static NTSTATUS query_64bit_caps(TG_GPU_ADAPTER *adapter, const DXGKARG_QUERYADAPTERINFO *a)
 {
     HANDLE key;
