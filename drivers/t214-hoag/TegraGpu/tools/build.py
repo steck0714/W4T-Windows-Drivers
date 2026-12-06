@@ -12,7 +12,7 @@ import os
 from pathlib import Path
 import re
 import shutil
-import subprocess
+import subprocess, sys
 
 MESA_REVISION = "0ff52079ca9e9e837ed27eb95a8d239f439a1864"
 NATIVE_TRIAL_VERSION = 161
@@ -135,20 +135,21 @@ host_nt_shim = args.out / "host-nt-shim"
 host_nt_shim.mkdir(parents=True, exist_ok=True)
 for hdr in ("ntifs.h", "wdm.h", "initguid.h", "wdmguid.h"):
     (host_nt_shim / hdr).write_text("/* host pthread shim */\n")
-platform_threads_test = args.out / "test-platform-threads"
-subprocess.run([args.cc, "-std=c11", "-O2", "-fshort-wchar", "-Wall", "-Wextra",
-                "-Wno-unused-function", "-Werror", "-pthread",
-                f"-I{host_nt_shim}", f"-I{root}",
-                str(root / "tests/test_platform_threads.c"),
-                "-o", str(platform_threads_test)], check=True)
-subprocess.run([str(platform_threads_test.resolve())], check=True)
-dispatch_wait_test = args.out / "test-dispatch-wait-threads"
-subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
-                f"-I{host_nt_shim}", str(root / "tests/test_dispatch_wait_threads.c"),
-                "-o", str(dispatch_wait_test)], check=True)
-subprocess.run([str(dispatch_wait_test.resolve())], check=True)
-subprocess.run(["python3",str(root / "tests/test_fault_work_threads.py"),
-                "--cc",args.cc,"--out",str(args.out / "fault-work-threads")],check=True)
+if sys.platform != "win32":   # POSIX-thread host tests; run on the Linux checks, pthread.h is absent on the Windows runner
+    platform_threads_test = args.out / "test-platform-threads"
+    subprocess.run([args.cc, "-std=c11", "-O2", "-fshort-wchar", "-Wall", "-Wextra",
+                    "-Wno-unused-function", "-Werror", "-pthread",
+                    f"-I{host_nt_shim}", f"-I{root}",
+                    str(root / "tests/test_platform_threads.c"),
+                    "-o", str(platform_threads_test)], check=True)
+    subprocess.run([str(platform_threads_test.resolve())], check=True)
+    dispatch_wait_test = args.out / "test-dispatch-wait-threads"
+    subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
+                    f"-I{host_nt_shim}", str(root / "tests/test_dispatch_wait_threads.c"),
+                    "-o", str(dispatch_wait_test)], check=True)
+    subprocess.run([str(dispatch_wait_test.resolve())], check=True)
+    subprocess.run(["python3",str(root / "tests/test_fault_work_threads.py"),
+                    "--cc",args.cc,"--out",str(args.out / "fault-work-threads")],check=True)
 clock = root / "platform/t214_clock.c"
 clock_test = args.out / "test-t214-clock"
 subprocess.run([args.cc, "-std=c11", "-D_CRT_SECURE_NO_WARNINGS", "-O2", "-Wall", "-Wextra", "-Werror",
