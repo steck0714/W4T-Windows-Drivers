@@ -2,7 +2,7 @@ name: build-bl33
 
 on:
   push:
-    branches: [winx]
+    branches: [winx, winx-test]
   pull_request:
   workflow_dispatch:
     inputs:
@@ -12,6 +12,10 @@ on:
         default: true
       woa:
         description: "WOA/xHCI build (needs xusb firmware on the ESP). Off = EHCI (EhciDxeTegra)"
+        type: boolean
+        default: false
+      skip_patch0001:
+        description: "Bisect: do NOT apply patches/0001 (touch / screenshot / OS auto-detect)"
         type: boolean
         default: false
       erista_gpu:
@@ -42,6 +46,7 @@ jobs:
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then OPTS="$OPTS --no-fsdrv"; fi
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.woa == true }}" = "true" ]; then OPTS="$OPTS --woa"; fi
           if [ "${{ github.event_name == 'workflow_dispatch' && inputs.erista_gpu == true }}" = "true" ]; then OPTS="$OPTS --erista-gpu"; fi
+          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.skip_patch0001 == true }}" = "true" ]; then OPTS="$OPTS --skip-patch=0001"; fi
           ./build.sh $OPTS
 
       - name: Summary
