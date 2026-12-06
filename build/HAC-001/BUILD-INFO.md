@@ -1,8 +1,8 @@
 # Build info: HAC-001
 
 - model: HAC-001
-- commit: 31907d2b519f60dc4ce10968dc904395bee88146
-- built: 2026-12-06 22:13:00Z
+- commit: 855dc05d6dac5906f87f9dee3ceb10fa90452422
+- built: 2026-12-06 22:17:31Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 
@@ -25,7 +25,7 @@
 | switchwprobe | Switch-Wifi-Probe | OK (optional) |  |
 | switchwlan | Switch-Wlan | OK |  |
 | switchdisplay | Switch-Display | OK (optional) |  |
-| switchgpu | Switch-Gpu | FAIL (optional) | compile failed: D:\a\W4T-Windows-Drivers\W4T-Windows-Drivers\drivers\t210-icosa\drivers\SwitchGpu\src\switchgpu.c |
+| switchgpu | Switch-Gpu | OK (optional) |  |
 
 OK = built strict (/W4 /WX). WARN = built only with warnings allowed (newer clang). FAIL = no driver; see logs/.
 **Test-signed only**: install SwitchWOA-Test.cer (Trusted Root + Trusted Publishers) and turn test signing on. Not verified on a real Switch by this build.
