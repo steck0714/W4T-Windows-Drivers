@@ -163,7 +163,6 @@ static BOOLEAN unpublish(PVOID context)
     x->Status=STATUS_IO_DEVICE_ERROR;
     if(d->Video.owned&&!tg_dp_video_vblank(&d->Video,false))return TRUE;
     InterlockedExchange(&d->Published,FALSE);
-    d->Adapter->Panel.DockRate = (TG_GPU_VBLANK_RATE){0};
     x->Status=STATUS_SUCCESS;
     return TRUE;
 }
@@ -441,19 +440,16 @@ static BOOLEAN publish(PVOID context)
     /* Retain ISR access even if a partial enable cannot yet be undone. */
     InterlockedExchange(&d->Published,TRUE);
     x->Status=STATUS_IO_DEVICE_ERROR;
-    if(!tg_dp_video_vblank(&d->Video,!d->Stopping&&!d->Adapter->Panel.DockRate.Masked&&
+    if(!tg_dp_video_vblank(&d->Video,!d->Stopping&&
         (d->Adapter->Panel.NotifyVBlank||d->Adapter->Panel.NotifyMpoVBlank)))return TRUE;
     tg_t210_dc_set_vblank(&d->Adapter->Panel.Dc,false);
-    d->Adapter->Panel.PanelRate.LastVblankQpc=0;
-    d->Adapter->Panel.DockRate.LastVblankQpc=0;
     InterlockedExchange(&d->Selected,TRUE);x->Status=STATUS_SUCCESS;return TRUE;
 }
 static BOOLEAN select_panel(PVOID context)
 {
     TG_GPU_DOCK *d=context;InterlockedExchange(&d->Selected,FALSE);
     TG_GPU_PANEL *panel=&d->Adapter->Panel;
-    tg_t210_dc_set_vblank(&panel->Dc,!panel->Stopping&&!panel->PanelRate.Masked&&
-        (panel->NotifyVBlank||panel->NotifyMpoVBlank));
+    tg_t210_dc_set_vblank(&panel->Dc,!panel->Stopping&&(panel->NotifyVBlank||panel->NotifyMpoVBlank));
     return TRUE;
 }
 NTSTATUS TgGpuDockSetTarget(TG_GPU_ADAPTER *a,ULONG target,ULONG mode,BOOLEAN active)
@@ -639,8 +635,7 @@ NTSTATUS TgGpuDockSetVisibility(TG_GPU_ADAPTER *a,BOOLEAN visible)
 NTSTATUS TgGpuDockControlVblank(TG_GPU_ADAPTER *a)
 {
     TG_GPU_DOCK *d=&a->Dock;
-    if (!d->Selected) return STATUS_SUCCESS;
-    if(d->Published&&!tg_dp_video_vblank(&d->Video,!d->Stopping&&!a->Panel.DockRate.Masked&&
+    if(d->Published&&!tg_dp_video_vblank(&d->Video,!d->Stopping&&d->Selected&&
         (a->Panel.NotifyVBlank||a->Panel.NotifyMpoVBlank)))return STATUS_IO_DEVICE_ERROR;
     return STATUS_SUCCESS;
 }
@@ -648,19 +643,8 @@ BOOLEAN TgGpuDockInterrupt(TG_GPU_ADAPTER *a)
 {
     TG_GPU_DOCK *d=&a->Dock;
     if(!d->Published||!tg_dp_video_ack_vblank(&d->Video))return FALSE;
-    TG_GPU_VBLANK_RATE *rate = &a->Panel.DockRate;
-    if (rate->Masked || TgGpuVblankStorm(rate)) {
-        if (!rate->Masked)
-            (VOID)InterlockedIncrement(&a->Engine.FaultIsr.DockStormCount);
-        TgGpuMaskVblank(&a->Panel,rate);
-        /* A partial disable retains Video.irq and Published for the next
-         * delivery/stop retry. Never synthesize a flip on this path. */
-        (VOID)tg_dp_video_vblank(&d->Video, false);
-        return TRUE;
-    }
     (VOID)latched(d);
     if(!d->Selected||d->Stopping)return TRUE;
-    rate->LastVblankQpc=KeQueryPerformanceCounter(NULL).QuadPart;
     const DXGKRNL_INTERFACE *dxgk=&a->Engine.Dxgk;
     const BOOLEAN mpo=a->Panel.NotifyMpoVBlank ||
         (a->Panel.NotifyVBlank&&(d->Pending.PresentId||d->Displayed.PresentId)&&
