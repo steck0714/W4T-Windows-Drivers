@@ -16,6 +16,8 @@
 #ifndef SWGPU_UAPI_H
 #define SWGPU_UAPI_H
 
+#include <stdint.h>
+
 #ifndef CTL_CODE
 #define CTL_CODE(DeviceType, Function, Method, Access) \
    (((DeviceType) << 16) | ((Access) << 14) | ((Function) << 2) | (Method))
