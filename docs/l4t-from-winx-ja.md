@@ -39,6 +39,7 @@ hekate 6.0.6 以上（Ubuntu Jammy ガイドの要件）。
 ### L4T Ubuntu
 1. `download.switchroot.org/ubuntu-jammy/` の 7z を FAT32 のルートに展開（7-Zip。Windows 11 標準の展開は不可、新規フォルダを作らない）。
 2. hekate: **Tools > Partition SD Card > Flash Linux**。
+   - 展開すると `switchroot/install/` に `l4t.00`、`l4t.01` …のように分割されたイメージができます（FAT32 の 4 GB 制限のため。ユーザー情報。公式ページでは未確認）。Flash Linux はこれらを順に Linux パーティションへ書き込みます。分割ファイルが 1 つでも欠けると失敗するので、全部そろっているか確認してください。
 3. **Nyx Options > Dump Joy-Con BT**（先に HOS で Joy-Con をペアリング）。
 4. **More Configs** から起動。最初に更新を適用。
 5. ini の例（キーは公式の設定表のもの。コメントは `;`、`#` は使わない。キーの間に空行を入れない）:
