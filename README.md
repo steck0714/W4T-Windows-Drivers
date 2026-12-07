@@ -45,6 +45,20 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 ## 未確認
 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。
 
+## TimerLib（`patches/0003-switch-arch-timerlib.patch`）
+- edk2-stable202611 の `ArmArchTimerLib` は、遅延計算の周波数を CNTFRQ_EL0 から読む（202402 は `PcdArmArchTimerFreqInHz`）。
+  EL3 側が CNTFRQ_EL0 を 19.2 MHz にしていない場合に備え、`NintendoSwitchPkg/Library/SwitchArchTimerLib`（本家との差は周波数 19.2 MHz 固定と関数の STATIC 化だけ）を TimerLib にする。
+- 変わらないもの: `TimerDxe`（10 ms 周期割り込み）・RTC（Max77620 / Virtual）・`SmBiosTableDxe` は、202402 のときと同じく CNTFRQ_EL0 を読む。
+  実機の CNTFRQ_EL0 が 19200000 でないと、TimerLib（固定値）とこれらの間でずれる。確かめるには `tools/timer-check` を UEFI Shell で実行する（下記）。
+- 確認したこと: `./build.sh` のフルビルド（`-Wall -Werror`、警告なし、FVMAIN_COMPACT 88%、`make-bl33.py --verify` OK）。リンクされるのは SwitchArchTimerLib のみで、本家 ArmArchTimerLib は 0 件。
+  QEMU（AArch64 virt、GICv2、Cortex-A57）上の UEFI Shell で `tools/timer-check/run-qemu.sh` を実行し、SwitchArchTimerLib 版・本家版とも 27 項目 PASS。ライブラリ内部だけ周波数を半分にした改変版は 15 件 FAIL になる（検出できることの確認）。
+- 確認していないこと: 実機、bl33.bin の起動（QEMU では動かせない）。QEMU は CNTFRQ_EL0 が 62.5 MHz なので、固定 19.2 MHz の遅延は実時間で約 3.3 倍短くなる。これは想定どおりの挙動で、Switch では一致するはず。
+
+### tools/timer-check
+`TimerCheck.efi`（TimerLib の検査と CNTFRQ_EL0 / CurrentEL の表示）。最終行は `RESULT: PASS` または `RESULT: FAIL (n)`。何も書き込まず、リセットもしない。
+- 仮想環境: `./build.sh` のあとで `tools/timer-check/run-qemu.sh`（要: `qemu-system-arm qemu-efi-aarch64 efi-shell-aa64 mtools dosfstools`）。`out/timer-check/` に FAT イメージ・両版の .efi・シリアルログが出る。
+- 実機（土曜の確認）: `out/timer-check/TimerCheck-switch.efi` を SD の FAT 側に置き、UEFI Shell から実行して `CNTFRQ_EL0` の行を見る。
+
 ## snapshot/
 `snapshot/NintendoSwitchPkg` は実際のビルドが読んだ winx のファイルだけ（tools/make_snapshot.py で抽出）。パッチと202611移行を適用済み。
 FDF は EfiFs v1.13 の事前ビルド済みバイナリ(`efi_drivers/efifs-1.13-aa64`, SHA256照合可)をイメージに入れる。

@@ -1,0 +1,9 @@
+## @file
+#  Empty package so that TimerCheck.inf has a package to belong to (edk2 requires one).
+##
+
+[Defines]
+  DEC_SPECIFICATION              = 0x00010005
+  PACKAGE_NAME                   = TimerCheckPkg
+  PACKAGE_GUID                   = 2d5c3e0a-7b61-4e0c-9f3d-6a1b8c4e5f70
+  PACKAGE_VERSION                = 0.1

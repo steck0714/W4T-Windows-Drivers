@@ -1,0 +1,26 @@
+## @file
+#  TimerCheck - UEFI Shell application that checks TimerLib (see TimerCheck.c).
+##
+
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = TimerCheck
+  FILE_GUID                      = f599c91d-4414-4104-82c1-123660e19f33
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = UefiMain
+
+[Sources]
+  TimerCheck.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+
+[LibraryClasses]
+  UefiApplicationEntryPoint
+  UefiLib
+  BaseLib
+  ArmLib
+  ArmGenericTimerCounterLib
+  TimerLib
