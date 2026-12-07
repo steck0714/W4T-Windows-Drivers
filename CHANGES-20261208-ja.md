@@ -11,3 +11,9 @@
 
 ## 残り（触っていない）
 - snapshot の `I2cLib.c` は patch 0002 未反映、DSC/FDF は `ArmGicDxe.inf` のまま、`RescueSdBoot.c` は INF に載っていない。いずれも build.sh 経由のビルドには影響しない。
+
+## 追加（L4T / LineageOS）
+- `patches/0006-boot-entries-l4t-uefi-direct.patch` — 起動メニューが `\EFI\SwitchL4T\grubaa64.efi` を「L4T Ubuntu (UEFI direct)」として検出。
+- `tools/l4t/l4t_uefi.py`（+ `tests/`、venv の pytest 7 件 OK）— kernel の EFI スタブ検査、`grub.cfg` 生成。
+- `docs/l4t-from-winx-ja.md` — 導入手順・hekate ini 雛形・不確実点。LineageOS は UEFI 直接起動が現実的でないため hekate 経由。
+- 実機未確認。`./build.sh` フルビルド OK（verify OK）。

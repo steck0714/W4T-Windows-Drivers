@@ -1,0 +1,11 @@
+diff --git a/Library/PlatformBootManagerLib/SwitchBootEntries.c b/Library/PlatformBootManagerLib/SwitchBootEntries.c
+--- a/Library/PlatformBootManagerLib/SwitchBootEntries.c	2026-12-07 23:44:54.123326496 +0000
++++ b/Library/PlatformBootManagerLib/SwitchBootEntries.c	2026-12-07 23:44:54.124430865 +0000
+@@ -394,6 +394,7 @@
+   { L"Ubuntu",               WinxBootCategoryLinux,   L"\\EFI\\ubuntu\\grubaa64.efi"           },
+   { L"Fedora",               WinxBootCategoryLinux,   L"\\EFI\\fedora\\shimaa64.efi"           },
+   { L"GRUB",                 WinxBootCategoryLinux,   L"\\EFI\\grub\\grubaa64.efi"             },
++  { L"L4T Ubuntu (UEFI direct)", WinxBootCategoryLinux, L"\\EFI\\SwitchL4T\\grubaa64.efi"      },
+   { L"Linux (L4T)",          WinxBootCategoryLinux,   L"\\EFI\\boot\\grubaa64.efi"             },
+   { L"Android",              WinxBootCategoryAndroid, L"\\EFI\\android\\bootaa64.efi"          },
+ };

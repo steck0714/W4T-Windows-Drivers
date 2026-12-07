@@ -394,6 +394,7 @@ STATIC CONST WINX_AUTO_LOADER  mAutoLoaders[] = {
   { L"Ubuntu",               WinxBootCategoryLinux,   L"\\EFI\\ubuntu\\grubaa64.efi"           },
   { L"Fedora",               WinxBootCategoryLinux,   L"\\EFI\\fedora\\shimaa64.efi"           },
   { L"GRUB",                 WinxBootCategoryLinux,   L"\\EFI\\grub\\grubaa64.efi"             },
+  { L"L4T Ubuntu (UEFI direct)", WinxBootCategoryLinux, L"\\EFI\\SwitchL4T\\grubaa64.efi"      },
   { L"Linux (L4T)",          WinxBootCategoryLinux,   L"\\EFI\\boot\\grubaa64.efi"             },
   { L"Android",              WinxBootCategoryAndroid, L"\\EFI\\android\\bootaa64.efi"          },
 };
