@@ -8,5 +8,5 @@
   "skip_boot_wim": false,
   "uup_id": "",
   "iso_url": "",
-  "keep_days": 3
+  "keep_days": 7
 }
