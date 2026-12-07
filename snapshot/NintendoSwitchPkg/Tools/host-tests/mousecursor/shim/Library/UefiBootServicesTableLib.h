@@ -1,1 +1,1 @@
-
+extern EFI_SYSTEM_TABLE *gST;

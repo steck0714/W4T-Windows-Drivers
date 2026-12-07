@@ -20,10 +20,13 @@ typedef UINTN EFI_STATUS; typedef void *EFI_HANDLE; typedef void *EFI_EVENT; typ
 #define EFI_INVALID_PARAMETER 2
 #define EFI_ERROR(s) ((s) != 0)
 typedef struct { UINT32 d1; UINT16 d2, d3; UINT8 d4[8]; } EFI_GUID;
-typedef struct { void *x; } EFI_SYSTEM_TABLE;
+typedef struct { EFI_HANDLE ConsoleInHandle; } EFI_SYSTEM_TABLE;
+#define EFI_NOT_FOUND 14
+#define EFI_NATIVE_INTERFACE 0
 extern EFI_GUID gEfiSimplePointerProtocolGuid, gEfiGraphicsOutputProtocolGuid;
 #define EVT_TIMER 1
 #define EVT_NOTIFY_SIGNAL 2
+#define TPL_APPLICATION 4
 #define TPL_CALLBACK 8
 #define TPL_NOTIFY 16
 typedef enum { TimerPeriodic } EFI_TIMER_DELAY;

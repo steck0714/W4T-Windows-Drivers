@@ -205,6 +205,10 @@ SdCardInserted (
     return (gpio_read (GPIO_PORT_Z, GPIO_PIN_1) == 0);
 }
 
+#include "SdMmcSoc.h"
+
+STATIC SD_SOC_CFG  mSoc;      // filled in SdMmcDxeInitialize()
+
 STATIC
 VOID
 SdPowerOff (
@@ -240,9 +244,9 @@ SdPowerOn (
     // Deep loopback for the CLK pad so reads work.
     MmioWrite32 (APB_MISC_SDMMC1_CLK_LPBK, 1);
 
-    // T210B01 uses Schmitt inputs on all six pins and no pull-down on CLK.
-    UINT32 SdInput = PINMUX_DRIVE_2X_V | PINMUX_INPUT_ENABLE_V | (1U << 12);
-    MmioWrite32 (PINMUX_SDMMC1_CLK, SdInput);
+    // T210B01: Schmitt inputs on all six pins and no pull on CLK.  T210 (Erista): plain inputs, CLK pulled down.
+    UINT32 SdInput = PINMUX_DRIVE_2X_V | PINMUX_INPUT_ENABLE_V | (mSoc.IsB01 ? (1U << 12) : 0);
+    MmioWrite32 (PINMUX_SDMMC1_CLK, SdInput | (mSoc.IsB01 ? 0 : PINMUX_PULL_DOWN_V));
     for (UINTN Pin = PINMUX_SDMMC1_CMD; Pin <= PINMUX_SDMMC1_DAT0; Pin += 4) {
         MmioWrite32 (Pin, SdInput | PINMUX_PULL_UP_V);
     }
@@ -272,30 +276,28 @@ SdPowerOn (
     }
     udelay (1000);
 
+    // T210 (Erista): set the pad slew codes to get a good quality clock (hekate _sdmmc_config_sdmmc1()).
+    if (!mSoc.IsB01) {
+        MmioWrite32 (APB_MISC_SDMMC1_PADCTRL, (MmioRead32 (APB_MISC_SDMMC1_PADCTRL) & 0xFFFFFFF) | 0x50000000);
+        (VOID) MmioRead32 (APB_MISC_SDMMC1_PADCTRL);
+        udelay (1000);
+    }
+
 
 }
 
-// Vendor/pad setup that has to follow a controller "reset all" (hekate sdmmc_init()).
+// Pad auto calibration (hekate _sdmmc_autocal_execute()).  Run once from SdVendorInit() and, on T210 (Erista),
+// again each time the card clock is enabled (hekate "periodic_calibration"; see tegra_mmc_change_clock()).
 STATIC
 VOID
-SdVendorInit (
-    VOID
+SdPadAutoCal (
+    BOOLEAN Verbose
 )
 {
     UINT32 V;
     UINTN  Timeout;
     BOOLEAN ClkWasOn;
 
-    MmioOr32  (SD_BASE + SD_IOSPARE, (1U << 19));                      // 1 cycle delayed cmd_oen
-    MmioAnd32 (SD_BASE + SD_VENIOTRIMCTL, ~(1U << 2));                  // band gap VREG supplies the DLL
-    MmioAnd32 (SD_BASE + 0x1C0, ~(1U << 17)); // Use the software-selected tap.
-    V = MmioRead32 (SD_BASE + SD_VENCLKCTL);
-    // T210B01 SDMMC1 at 3.3 V (Hekate sdmmc_init / _sdmmc_config_tap_val).
-    MmioWrite32 (SD_BASE + SD_VENCLKCTL, (V & 0xE000FFFB) | (14U << 24) | (11U << 16));
-    MmioAnd32 (SD_BASE + SD_SDMEMCMPPADCTL, ~0xFU);  // VREF_SEL = 0
-    MmioAnd32 (SD_BASE + SD_AUTOCALCFG, 0xFFFF8080); // PU/PD offsets zero at 3.3 V
-
-    // Pad auto calibration.
     ClkWasOn = (MmioRead16 (SD_BASE + 0x2C) & (1U << 2)) != 0;
     if (ClkWasOn) MmioAnd16 (SD_BASE + 0x2C, (UINT16) ~(1U << 2));
     if (!(MmioRead32 (SD_BASE + SD_SDMEMCMPPADCTL) & (1U << 31))) {
@@ -312,14 +314,39 @@ SdVendorInit (
         // Calibration failed: load the suggested standard 3.3 V 50 ohm values.
         MmioAnd32 (SD_BASE + SD_AUTOCALCFG, ~(1U << 29));
         V = MmioRead32 (APB_MISC_SDMMC1_PADCTRL) & 0xF8080FFF;
-        MmioWrite32 (APB_MISC_SDMMC1_PADCTRL, V | (0x808U << 12));
+        MmioWrite32 (APB_MISC_SDMMC1_PADCTRL, V | (mSoc.FallbackPad << 12));
         SdLog (L"[SDDIAG] autocal TIMEOUT (fallback pad cfg)\r\n");
     }
-    SdLog (L"[SDDIAG] autocal sts=%08x cfg=%08x padctl=%08x\r\n",
-           MmioRead32 (SD_BASE + SD_AUTOCALSTS), MmioRead32 (SD_BASE + SD_AUTOCALCFG),
-           MmioRead32 (APB_MISC_SDMMC1_PADCTRL));
+    if (Verbose) {
+        SdLog (L"[SDDIAG] autocal sts=%08x cfg=%08x padctl=%08x\r\n",
+               MmioRead32 (SD_BASE + SD_AUTOCALSTS), MmioRead32 (SD_BASE + SD_AUTOCALCFG),
+               MmioRead32 (APB_MISC_SDMMC1_PADCTRL));
+    }
     MmioAnd32 (SD_BASE + SD_SDMEMCMPPADCTL, ~(1U << 31));
     if (ClkWasOn) MmioOr16 (SD_BASE + 0x2C, (UINT16) (1U << 2));
+}
+
+// Vendor/pad setup that has to follow a controller "reset all" (hekate sdmmc_init()).
+STATIC
+VOID
+SdVendorInit (
+    VOID
+)
+{
+    UINT32 V;
+
+    MmioOr32  (SD_BASE + SD_IOSPARE, (1U << 19));                      // 1 cycle delayed cmd_oen
+    MmioAnd32 (SD_BASE + SD_VENIOTRIMCTL, ~(1U << 2));                  // band gap VREG supplies the DLL
+    MmioAnd32 (SD_BASE + 0x1C0, ~(1U << 17)); // Use the software-selected tap.
+    V = MmioRead32 (SD_BASE + SD_VENCLKCTL);
+    // SDMMC1 at 3.3 V (hekate sdmmc_init / _sdmmc_config_tap_val); trim/tap/VREF depend on the SoC.
+    MmioWrite32 (SD_BASE + SD_VENCLKCTL, (V & 0xE000FFFB) | ((UINT32) mSoc.Trim << 24) | ((UINT32) mSoc.Tap << 16));
+    MmioAnd32 (SD_BASE + SD_SDMEMCMPPADCTL, ~0xFU);
+    MmioOr32  (SD_BASE + SD_SDMEMCMPPADCTL, mSoc.VrefSel);
+    MmioAnd32 (SD_BASE + SD_AUTOCALCFG, 0xFFFF8080); // PU/PD offsets (_sdmmc_autocal_config_offset)
+    MmioOr32  (SD_BASE + SD_AUTOCALCFG, mSoc.AutocalOff);
+
+    SdPadAutoCal (TRUE);
 }
 
 void tegra_mmc_set_power(
@@ -805,6 +832,9 @@ void tegra_mmc_change_clock(struct tegra_mmc_priv *priv, uint clock)
 		udelay(1000);
 	}
 
+	/* T210 (Erista): recalibrate the pads whenever the card clock is enabled (hekate periodic_calibration). */
+	if (mSoc.PeriodicCal) SdPadAutoCal (FALSE);
+
 	clk |= TEGRA_MMC_CLKCON_SD_CLOCK_ENABLE;
 	writew(clk, &priv->reg->clkcon);
 
@@ -1041,9 +1071,13 @@ SdMmcDxeInitialize
     UINTN Attempt;
     int ret;
 
-    // The Lite card calibration below is specific to Tegra210B01.
-    if ((MmioRead32 (SD_APB_MISC_BASE + 0x804) & 0xFFF0) != 0x2120) {
-        return EFI_UNSUPPORTED;
+    // Tegra210 (Erista) and Tegra210B01 (Lite / OLED / v2) need different pad, tap and trim settings.
+    {
+        UINT32 HidRev = MmioRead32 (SD_APB_MISC_BASE + 0x804);
+        if (!SdSocConfigFromHidRev (HidRev, &mSoc)) {
+            return EFI_UNSUPPORTED;     // not a Tegra210 family SoC
+        }
+        SdLog (L"[SDDIAG] HIDREV=%08x -> %d (0 = T210/Erista, 1 = T210B01)\r\n", HidRev, (INT32) mSoc.IsB01);
     }
 
     // Print the collected [SDDIAG] lines just before the boot manager runs.

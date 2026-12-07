@@ -417,6 +417,15 @@ PollMouse (
     if (IsTouchPointerHandle (Handles[I])) {
       continue;
     }
+
+    // ConSplitterDxe publishes its own aggregated SimplePointer on the ConIn virtual handle (no device
+    // path, so the check above cannot match it). Its GetState() merges every pointer below it, the touch
+    // panel's relative view included. Hooking it would feed finger movement and the touch "button" back in
+    // as mouse input and bring the arrow back right after HideForTouch(). Real mice are hooked on their own
+    // handles, and consumers that read through the splitter still reach those wrapped GetState() calls.
+    if (Handles[I] == gST->ConsoleInHandle) {
+      continue;
+    }
     if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimplePointerProtocolGuid, (VOID **)&Sp))) {
       continue;
     }

@@ -1,5 +1,5 @@
 diff --git a/Drivers/MouseCursorDxe/MouseCursorDxe.c b/Drivers/MouseCursorDxe/MouseCursorDxe.c
-index 6b6e021..b4b8051 100644
+index 6b6e021..fd93909 100644
 --- a/Drivers/MouseCursorDxe/MouseCursorDxe.c
 +++ b/Drivers/MouseCursorDxe/MouseCursorDxe.c
 @@ -71,6 +71,7 @@ STATIC EFI_EVENT                     mTimer;
@@ -50,7 +50,23 @@ index 6b6e021..b4b8051 100644
  STATIC
  MOUSE_REC *
  RecFind (
-@@ -542,6 +567,7 @@ MouseCursorEntry (
+@@ -392,6 +417,15 @@ PollMouse (
+     if (IsTouchPointerHandle (Handles[I])) {
+       continue;
+     }
++
++    // ConSplitterDxe publishes its own aggregated SimplePointer on the ConIn virtual handle (no device
++    // path, so the check above cannot match it). Its GetState() merges every pointer below it, the touch
++    // panel's relative view included. Hooking it would feed finger movement and the touch "button" back in
++    // as mouse input and bring the arrow back right after HideForTouch(). Real mice are hooked on their own
++    // handles, and consumers that read through the splitter still reach those wrapped GetState() calls.
++    if (Handles[I] == gST->ConsoleInHandle) {
++      continue;
++    }
+     if (EFI_ERROR (gBS->HandleProtocol (Handles[I], &gEfiSimplePointerProtocolGuid, (VOID **)&Sp))) {
+       continue;
+     }
+@@ -542,6 +576,7 @@ MouseCursorEntry (
    EFI_STATUS  Status;
  
    mCursorProtocol.GetState = GetMouseCursorState;
