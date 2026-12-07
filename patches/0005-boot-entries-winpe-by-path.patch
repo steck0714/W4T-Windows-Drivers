@@ -1,0 +1,77 @@
+diff --git a/Library/PlatformBootManagerLib/SwitchBootEntries.c b/Library/PlatformBootManagerLib/SwitchBootEntries.c
+--- a/Library/PlatformBootManagerLib/SwitchBootEntries.c
++++ b/Library/PlatformBootManagerLib/SwitchBootEntries.c
+@@ -398,6 +398,15 @@
+   { L"Android",              WinxBootCategoryAndroid, L"\\EFI\\android\\bootaa64.efi"          },
+ };
+ 
++// Loaders that ARE WinPE, named by their own path. These never depend on what else the volume holds,
++// so an installed Windows next to installer files is no longer mistaken for WinPE (and the other way
++// round). EFI\\SwitchRescue is the frozen Rescue; LiteNV / LiteWR are the Lite WinPE paths.
++STATIC CONST WINX_AUTO_LOADER  mWinPeLoaders[] = {
++  { L"Rescue (WinPE)",       WinxBootCategoryOther,   L"\\EFI\\SwitchRescue\\bootmgfw.efi"        },
++  { L"WinPE (Lite NV)",      WinxBootCategoryOther,   L"\\EFI\\LiteNV\\bootmgfw.efi"              },
++  { L"WinPE (Lite WR)",      WinxBootCategoryOther,   L"\\EFI\\LiteWR\\bootmgfw.efi"              },
++};
++
+ STATIC
+ BOOLEAN
+ LoaderIsRegularFile (
+@@ -495,6 +504,7 @@
+   BOOLEAN                   IsPe;
+   CHAR16                    PeName[64];
+   CONST CHAR16              *Name;
++  CONST WINX_AUTO_LOADER    *Loader;
+ 
+   Root = NULL;
+   Status = FileSystem->OpenVolume (FileSystem, &Root);
+@@ -505,16 +515,20 @@
+   // WinPE install media (see winpe/installer/): a volume carrying the marker, the installer folder or a
+   // boot.wim is an installer, not an installed OS. It is listed as its own manual entry; nothing is ever
+   // booted or installed automatically.
+-  IsPe = PathExists (Root, L"\\WINX_INSTALL_HERE.txt") ||
+-         PathExists (Root, L"\\winx-install\\Winx-Install.cmd") ||
+-         PathExists (Root, L"\\sources\\boot.wim");
+-
+-  for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
+-    if (!LoaderIsRegularFile (Root, mAutoLoaders[Index].Path)) {
++  // Only a boot.wim marks a volume as WinPE media. The marker file and the winx-install folder are
++  // installer DATA: they sit on the same card volume as an installed Windows' boot files, and treating
++  // them as proof of WinPE labelled that Windows "WinPE installer" (while the real WinPE paths, which
++  // are listed separately by mWinPeLoaders, were not found at all).
++  IsPe = PathExists (Root, L"\\sources\\boot.wim");
++
++  // The list is mAutoLoaders followed by mWinPeLoaders.
++  for (Index = 0; (Index < ARRAY_SIZE (mAutoLoaders) + ARRAY_SIZE (mWinPeLoaders)) && (*EntryCount < WINX_ENTRY_MAX_COUNT); ++Index) {
++    Loader = (Index < ARRAY_SIZE (mAutoLoaders)) ? &mAutoLoaders[Index] : &mWinPeLoaders[Index - ARRAY_SIZE (mAutoLoaders)];
++    if (!LoaderIsRegularFile (Root, Loader->Path)) {
+       continue;
+     }
+ 
+-    DevicePath = FileDevicePath (Volume, mAutoLoaders[Index].Path);
++    DevicePath = FileDevicePath (Volume, Loader->Path);
+     if (DevicePath == NULL) {
+       continue;
+     }
+@@ -524,9 +538,9 @@
+       continue;
+     }
+ 
+-    Name = mAutoLoaders[Index].Name;
+-    if (IsPe && (mAutoLoaders[Index].Category == WinxBootCategoryWindows)) {
+-      UnicodeSPrint (PeName, sizeof (PeName), L"WinPE installer (manual) - %s", mAutoLoaders[Index].Path);
++    Name = Loader->Name;
++    if (IsPe && (Loader->Category == WinxBootCategoryWindows)) {
++      UnicodeSPrint (PeName, sizeof (PeName), L"WinPE installer (manual) - %s", Loader->Path);
+       Name = PeName;
+     }
+ 
+@@ -546,7 +560,7 @@
+       continue;
+     }
+ 
+-    Entries[*EntryCount].Category = mAutoLoaders[Index].Category;
++    Entries[*EntryCount].Category = Loader->Category;
+     ++*EntryCount;
+   }
+ 
