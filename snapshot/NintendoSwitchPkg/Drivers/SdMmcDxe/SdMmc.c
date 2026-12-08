@@ -63,6 +63,55 @@ struct blk_desc mBlkDesc;
 // Data path state. mSdFast is set once the card is fully initialised: from then on the 1 ms
 // pacing delay after every command is dropped (it capped a 32 KiB read at ~6 MiB/s).
 BOOLEAN mSdFast = FALSE;
+
+#ifdef SWITCH_SD_FAST
+// High-speed (50 MHz) SD with automatic fallback. HS is tried first; if the card does not come up or the
+// read check below fails, HS is switched off for the rest of the boot and the card is brought up again at the
+// default speed (25 MHz), which is what every build without SWITCH_SD_FAST uses. Untested on hardware.
+STATIC BOOLEAN mSdHsAllowed = TRUE;
+
+extern ulong mmc_bread (UINT64 start, UINT64 blkcnt, void *dst);
+
+// Read a few 128 KiB regions twice at the new clock; any failed read or any mismatch between the two reads
+// (a sampling error that slipped past the CRC) means HS is not reliable on this card/board.
+STATIC BOOLEAN
+SdHighSpeedVerify (
+  VOID
+  )
+{
+  UINT64   Lba[4];
+  UINT64   Total = mBlkDesc.lba;
+  UINTN    Count = 256, I, Bytes;
+  UINT8    *A, *B;
+  BOOLEAN  Ok = TRUE;
+
+  if (Total < Count) {
+    Count = (UINTN) Total;
+  }
+
+  Bytes = Count * mBlkDesc.blksz;
+  A = AllocatePool (Bytes * 2);
+  if (A == NULL) {
+    return TRUE;                              // cannot test: do not penalise the card
+  }
+
+  B = A + Bytes;
+  Lba[0] = 0;
+  Lba[1] = Total / 4;
+  Lba[2] = Total / 2;
+  Lba[3] = Total - Count;
+  for (I = 0; I < 4 && Ok; ++I) {
+    if (mmc_bread (Lba[I], Count, A) != Count || mmc_bread (Lba[I], Count, B) != Count ||
+        CompareMem (A, B, Bytes) != 0) {
+      SdLog (L"[SDDIAG] HS verify FAILED at LBA %ld\r\n", (INT64) Lba[I]);
+      Ok = FALSE;
+    }
+  }
+
+  FreePool (A);
+  return Ok;
+}
+#endif
 #define SD_DMA_BUF_PAGES   128                       // 512 KiB persistent bounce buffer
 #define SD_DMA_BUF_SIZE    (SD_DMA_BUF_PAGES * EFI_PAGE_SIZE)
 STATIC VOID *mDmaBuf = NULL;
@@ -1009,6 +1058,11 @@ SdControllerProbe
     // bus-width = <4>;
     mConfig.host_caps |= MMC_MODE_4BIT;
     // Use default-speed SD signalling for the first Lite mount.
+#ifdef SWITCH_SD_FAST
+    if (mSdHsAllowed) {
+        mConfig.host_caps |= MMC_MODE_HS | MMC_MODE_HS_52MHz;
+    }
+#endif
 
     /*
 	 * min freq is for card identification, and is the highest
@@ -1017,7 +1071,11 @@ SdControllerProbe
 	 *  (actually 52MHz)
 	 */
 	mConfig.f_min = 375000;
+#ifdef SWITCH_SD_FAST
+	mConfig.f_max = mSdHsAllowed ? 50000000 : 25000000;
+#else
 	mConfig.f_max = 25000000;
+#endif
 
 	mConfig.b_max = CONFIG_SYS_MMC_MAX_BLK_COUNT;
 
@@ -1118,7 +1176,11 @@ SdMmcDxeInitialize
     if (EFI_ERROR(Status)) { SdLog (L"[SDDIAG] no pmic protocol %r\r\n", Status); goto exit; }
 
     // The card is power-cycled between attempts; a timing-sensitive first try is the usual failure.
+#ifdef SWITCH_SD_FAST
+    for (Attempt = 1; Attempt <= 4; Attempt++)          // one extra: the first try may be the high-speed one
+#else
     for (Attempt = 1; Attempt <= 3; Attempt++)
+#endif
     {
         SdLog (L"[SDDIAG] attempt %d\r\n", Attempt);
 
@@ -1143,12 +1205,27 @@ SdMmcDxeInitialize
             Status = EFI_DEVICE_ERROR;
             goto retry;
         }
+#ifdef SWITCH_SD_FAST
+        if (mSdHsAllowed && mMmcInstance.clock > 26000000) {
+            SdLog (L"[SDDIAG] high speed: clk=%d, verifying\r\n", (INT32) mMmcInstance.clock);
+            if (!SdHighSpeedVerify ()) {
+                Status = EFI_DEVICE_ERROR;
+                goto retry;
+            }
+        }
+#endif
         Status = EFI_SUCCESS;
         mSdFast = TRUE;
         break;
 
 retry:
         if (Status == EFI_NOT_FOUND) break;     // no card: nothing to retry
+#ifdef SWITCH_SD_FAST
+        if (mSdHsAllowed) {
+            mSdHsAllowed = FALSE;               // HS attempt failed (init or verify): default speed from now on
+            SdLog (L"[SDDIAG] falling back to default speed (25 MHz)\r\n");
+        }
+#endif
         SdPowerOff();
         udelay (100000);
     }
@@ -1157,6 +1234,13 @@ retry:
 	if (mMmcInstance.has_init == 1)
 	{
         SdLog (L"[SDDIAG] card OK: lba=%ld blksz=%d\r\n", (INT64) mBlkDesc.lba, (INT32) mBlkDesc.blksz);
+
+        // Checked before the self test: it computes lba - 1 (unsigned underflow for an empty card).
+        if (mBlkDesc.lba == 0 || mBlkDesc.blksz == 0) {
+            SdLog (L"[SDDIAG] card reports zero capacity/block size\r\n");
+            Status = EFI_DEVICE_ERROR;
+            goto exit;
+        }
 
 		//
 		// Self test: look for a (protective) MBR / boot sector signature in the first blocks.
@@ -1218,9 +1302,17 @@ retry:
 		);
         SdLog (L"[SDDIAG] BlockIo install: %r (fast=%d clk=%d bw=%d)\r\n", Status, (INT32) mSdFast,
                (INT32) mMmcInstance.clock, (INT32) mMmcInstance.bus_width);
+        if (EFI_ERROR (Status)) {
+            FreePool (Instance);                  // nothing references it: the install failed
+        }
 	}
 
 exit:
+    if (EFI_ERROR (Status) && mDmaBuf != NULL) {
+        // No BlockIo was published, so nobody will ever use the bounce buffer: give the 512 KiB back.
+        gBS->FreePages ((EFI_PHYSICAL_ADDRESS) (UINTN) mDmaBuf, SD_DMA_BUF_PAGES);
+        mDmaBuf = NULL;
+    }
     SdLog (L"[SDDIAG] SdMmcDxe result: %r\r\n", Status);
     SdDiagPublish ();
     return Status;

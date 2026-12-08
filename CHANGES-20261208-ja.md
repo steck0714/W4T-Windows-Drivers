@@ -48,3 +48,10 @@
   - SD は 25 MHz・4bit のデフォルト速度で、50 MHz ハイスピードは使っていない（`f_max = 25000000`、`host_caps` に HS なし）。約 12 MB/s が上限。
   - `--sd-fast`（新規。`SWITCH_SD_FAST`）で 1 回の要求を 128 KiB にし、Auto CMD12 を使う。**実機未確認**。ハイスピード化は未実装。
 - 確認: 既定、`--woa --fast-init --sd-fast` の両方でフルビルド OK。
+
+## 追加（SD ハイスピードと自動フォールバック）
+- `patches/0016-sdmmc-hs-with-fallback.patch`（`--sd-fast` のときだけ有効）:
+  - `host_caps` に HS / HS_52MHz を足し、`f_max` を 50 MHz にする（初回の試行）。
+  - HS でカード初期化に失敗した場合、または 128 KiB×4 か所（先頭・1/4・1/2・末尾）を 2 回ずつ読んで失敗か不一致があった場合は、HS を止めて電源を入れ直し、25 MHz のデフォルト速度で初期化し直す（`[SDDIAG] falling back to default speed (25 MHz)` がログに出る）。再試行は 3 → 4 回。
+  - 起動中に HS が使えなくなった場合の実行時の切り替えはしていない（初期化時のみ）。
+- 確認: `./build.sh --sd-fast` フルビルド OK（verify OK）。実機未確認。
