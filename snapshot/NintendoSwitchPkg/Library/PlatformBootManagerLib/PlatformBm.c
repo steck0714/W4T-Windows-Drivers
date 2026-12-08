@@ -38,6 +38,7 @@
 #include "../../Drivers/SidebandButtonDxe/SwitchSidebandButtons.h"
 #include "PlatformBm.h"
 #include "SwitchBootMenu.h"
+#include "SwitchBootEntries.h"
 #include "SwitchVisuals.h"
 
 #ifdef SWITCH_GRUB_MENU
@@ -618,6 +619,31 @@ PlatformBootManagerAfterConsole (
   // Connect the rest of the devices.
   //
   EfiBootManagerConnectAll ();
+
+  //
+  // Finish storage initialisation HERE, before the menu or any boot option can run. The SD controller
+  // and filesystem drivers may still be coming up after ConnectAll; booting or opening the menu in that
+  // window shows an empty list or freezes the boot screen. Wait (bounded, about 10 s) until the boot
+  // entry scan finds something, reconnecting drivers every 2 s. Nothing is waited for when it already does.
+  {
+    UINTN                   Attempt;
+    WINX_CUSTOM_BOOT_ENTRY  *ReadyEntries;
+    UINTN                   ReadyCount;
+
+    for (Attempt = 0; Attempt < 20; ++Attempt) {
+      ReadyEntries = NULL;
+      ReadyCount = 0;
+      if (!EFI_ERROR (WinxBootEntriesLoad (&ReadyEntries, &ReadyCount))) {
+        WinxBootEntriesFree (ReadyEntries, ReadyCount);
+        break;
+      }
+
+      gBS->Stall (500000);
+      if ((Attempt % 4) == 3) {
+        EfiBootManagerConnectAll ();
+      }
+    }
+  }
 
   Status = gBS->LocateProtocol (&gEsrtManagementProtocolGuid, NULL,
                   (VOID **)&EsrtManagement);
