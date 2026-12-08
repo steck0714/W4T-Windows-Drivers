@@ -162,6 +162,15 @@
 #define R290_ID_OVERRIDE_MASK (0xFU << 18)
 #define R290_ID_OVERRIDE_GROUNDED 0U
 #define R288_HOST_POLLS 10       // R378: was 30; hot-plug is handled in Windows now
+#ifdef SWITCH_FAST_INIT
+// --fast-init: sample the BM92T every 100 ms for 3 s instead of every 1 s for 10 s (reads only; the 3-sample
+// stability rule is unchanged, so a source/sink that is attached is accepted after ~0.3 s). Untested on hardware.
+#define UPA_HOST_POLLS    30
+#define UPA_POLL_STALL_US 100000
+#else
+#define UPA_HOST_POLLS    R288_HOST_POLLS
+#define UPA_POLL_STALL_US 1000000
+#endif
 #define R288_HOST_STREAK 3
 #define XUSB_HCD_BASE   0x70090000UL
 #define XUSB_FPCI_BASE  0x70098000UL
@@ -4996,7 +5005,7 @@ STATIC VOID EFIAPI RunTestBody (EFI_EVENT Event, VOID *Context) {
   }
   Print (L"BM92T source mode CONFIG1=%04x readback PASS.\r\n", TargetConfig1);
   Print (L"Waiting up to 30s: host = INSERT+SRC_MODE+OTG_INSERT, sink = INSERT+VSAFE+!SRC_MODE+!DFP (3 samples)...\r\n");
-  for (I = 0; I < R288_HOST_POLLS; ++I) {
+  for (I = 0; I < UPA_HOST_POLLS; ++I) {
     if (!R288Read16 (BM_STATUS1, &Status1, &S) ||
         !R288Read16 (BM_STATUS2, &Status2, &S) ||
         !R288Read16 (BM_DP_STATUS, &Dp, &S)) {
@@ -5031,7 +5040,7 @@ STATIC VOID EFIAPI RunTestBody (EFI_EVENT Event, VOID *Context) {
         break;
       }
     }
-    gBS->Stall (1000000);
+    gBS->Stall (UPA_POLL_STALL_US);
   }
   if (SinkGatePassed) {
     Print (L"Stable BM92T sink state (power source attached): charge path, no VBUS output.\r\n");
@@ -6182,10 +6191,40 @@ STATIC VOID R388PrintXusbState (VOID) {
 STATIC EFI_GUID  mBoardInitStartedGuid = { 0x1ccc74be, 0x5fea, 0x48bf, { 0x86, 0xfb, 0x5e, 0xe0, 0x16, 0xb5, 0x1f, 0xa2 } };
 STATIC EFI_GUID  mBoardInitDoneGuid    = { 0xa68b7eaf, 0x4665, 0x45b4, { 0xbb, 0x11, 0x18, 0x1c, 0xf6, 0xc7, 0xea, 0x83 } };
 
+#ifdef SWITCH_FAST_INIT
+// --fast-init: the bring-up prints a few hundred lines on a blue, cleared screen. Rendering them through the
+// GOP text console is slow and the blue screen is left behind. Point ConOut at a console that discards
+// everything while it runs, then put the real one back. The log is lost; build without --fast-init to see it.
+STATIC EFI_STATUS EFIAPI NullReset (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN BOOLEAN Ext) { return EFI_SUCCESS; }
+STATIC EFI_STATUS EFIAPI NullOut (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN CHAR16 *Str) { return EFI_SUCCESS; }
+STATIC EFI_STATUS EFIAPI NullTest (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN CHAR16 *Str) { return EFI_SUCCESS; }
+STATIC EFI_STATUS EFIAPI NullQuery (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN UINTN Mode, OUT UINTN *Cols, OUT UINTN *Rows) {
+  *Cols = 80; *Rows = 25; return (Mode == 0) ? EFI_SUCCESS : EFI_UNSUPPORTED;
+}
+STATIC EFI_STATUS EFIAPI NullSetMode (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN UINTN Mode) { return EFI_SUCCESS; }
+STATIC EFI_STATUS EFIAPI NullAttr (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN UINTN Attr) { return EFI_SUCCESS; }
+STATIC EFI_STATUS EFIAPI NullClear (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This) { return EFI_SUCCESS; }
+STATIC EFI_STATUS EFIAPI NullCursor (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN UINTN C, IN UINTN R) { return EFI_SUCCESS; }
+STATIC EFI_STATUS EFIAPI NullEnable (IN EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, IN BOOLEAN V) { return EFI_SUCCESS; }
+STATIC EFI_SIMPLE_TEXT_OUTPUT_MODE mNullMode = { 1, 0, 0, 0, 0, FALSE };
+STATIC EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL mNullConOut = {
+  NullReset, NullOut, NullTest, NullQuery, NullSetMode, NullAttr, NullClear, NullCursor, NullEnable, &mNullMode
+};
+#endif
+
 STATIC VOID EFIAPI RunTest (EFI_EVENT Event, VOID *Context) {
   EFI_HANDLE  Handle = NULL;
+#ifdef SWITCH_FAST_INIT
+  EFI_SYSTEM_TABLE                 *St = (EFI_SYSTEM_TABLE *)Context;
+  EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL  *RealOut = St->ConOut;
+
+  St->ConOut = &mNullConOut;
+#endif
 
   RunTestBody (Event, Context);
+#ifdef SWITCH_FAST_INIT
+  St->ConOut = RealOut;
+#endif
   gBS->InstallProtocolInterface (&Handle, &mBoardInitDoneGuid, EFI_NATIVE_INTERFACE, NULL);
 }
 

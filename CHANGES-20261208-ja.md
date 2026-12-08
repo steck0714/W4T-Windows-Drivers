@@ -36,3 +36,15 @@
 - `0014` + `build.sh --fast-init`: 初期化の開始を 10 秒後 → 0.5 秒後にする（`--woa` 必須）。10 秒待ちの理由（他ドライバのロード待ち）が不明なので任意指定。**実機未確認**。
 - `build.sh` の不具合修正: `--woa` / `--erista-gpu` 等のオプションを付けると、`edksetup.sh` にオプションが引き継がれて必ずビルド失敗していた（`set --` で解消）。
 - 確認: `./build.sh`（既定）と `./build.sh --woa --fast-init` の両方でフルビルド OK。`-DSWITCH_FAST_INIT=1` が UsbPowerAudit のコンパイルに入ることを確認。
+
+## 追加（`--fast-init` の強化と速度調査）
+- 青画面の正体: UsbPowerAuditDxe が起動後に `EFI_WHITE | EFI_BACKGROUND_BLUE` で画面を消去し、数百行のログを出していた（`St->ConOut->SetAttribute/ClearScreen`）。
+- `patches/0015-usbpoweraudit-fast-init-quiet-poll.patch`（`--fast-init` のときだけ有効）:
+  - 初期化の間、ConOut を出力を捨てるコンソールに差し替えて戻す。青画面とログ描画がなくなる（ログは見えなくなる）。
+  - BM92T の状態確認を 1 秒間隔×10 回 → 0.1 秒間隔×30 回（最大 3 秒）。3 回連続で安定という判定は同じ。
+  - OTG／充電器が何も繋がっていないときの待ちが、10 秒 → 3 秒になる。
+- 速度調査（SdMmcDxe）:
+  - コマンドごとの 1 ms の待ちは、カード初期化後は全ビルドで外れている（`mSdFast`）。
+  - SD は 25 MHz・4bit のデフォルト速度で、50 MHz ハイスピードは使っていない（`f_max = 25000000`、`host_caps` に HS なし）。約 12 MB/s が上限。
+  - `--sd-fast`（新規。`SWITCH_SD_FAST`）で 1 回の要求を 128 KiB にし、Auto CMD12 を使う。**実機未確認**。ハイスピード化は未実装。
+- 確認: 既定、`--woa --fast-init --sd-fast` の両方でフルビルド OK。
