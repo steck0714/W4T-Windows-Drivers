@@ -4894,7 +4894,7 @@ STATIC BOOLEAN R363ConfigureSink (VOID) {
   return TRUE;
 }
 
-STATIC VOID EFIAPI RunTest (EFI_EVENT Event, VOID *Context) {
+STATIC VOID EFIAPI RunTestBody (EFI_EVENT Event, VOID *Context) {
   EFI_SYSTEM_TABLE *St = (EFI_SYSTEM_TABLE *)Context;
   volatile UINT32 *B = (volatile UINT32 *)BASE_ADDR;
   UINT32 S = 0;
@@ -6175,15 +6175,44 @@ STATIC VOID R388PrintXusbState (VOID) {
          CpuCtl, Fpci[0xE4 / 4], Fpci[0xE8 / 4], Fpci[0xEC / 4], Fpci[0xF0 / 4]);
 }
 
+// Board bring-up handshake with the boot manager. The bring-up below runs from a timer event some time
+// after this driver loads. A boot started before it ran (forced early boot) was interrupted by it in the
+// middle of the OS loader and froze on the boot screen. The boot manager (PlatformBm.c) therefore waits for
+// the DONE protocol whenever STARTED is present. Both are marker protocols with a NULL interface.
+STATIC EFI_GUID  mBoardInitStartedGuid = { 0x1ccc74be, 0x5fea, 0x48bf, { 0x86, 0xfb, 0x5e, 0xe0, 0x16, 0xb5, 0x1f, 0xa2 } };
+STATIC EFI_GUID  mBoardInitDoneGuid    = { 0xa68b7eaf, 0x4665, 0x45b4, { 0xbb, 0x11, 0x18, 0x1c, 0xf6, 0xc7, 0xea, 0x83 } };
+
+STATIC VOID EFIAPI RunTest (EFI_EVENT Event, VOID *Context) {
+  EFI_HANDLE  Handle = NULL;
+
+  RunTestBody (Event, Context);
+  gBS->InstallProtocolInterface (&Handle, &mBoardInitDoneGuid, EFI_NATIVE_INTERFACE, NULL);
+}
+
+// SWITCH_FAST_INIT (build.sh --fast-init): start the bring-up 0.5 s after load instead of 10 s.
+// Not tested on hardware: the 10 s delay may be there to let other drivers (XhciDxe, console) load first.
+#ifdef SWITCH_FAST_INIT
+#define UPA_START_DELAY_100NS  (5ULL * 1000ULL * 1000ULL)
+#else
+#define UPA_START_DELAY_100NS  (10ULL * 1000ULL * 1000ULL * 10ULL)
+#endif
+
 EFI_STATUS EFIAPI UsbPowerAuditEntryPoint (
   IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable) {
   EFI_STATUS E;
+  EFI_HANDLE StartedHandle = NULL;
   gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_NOTIFY, R386MaskGpioIrq, NULL, &mR386ExitEvent);
   E = gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK,
                         RunTest, SystemTable, &mStartEvent);
   if (EFI_ERROR (E)) return E;
-  E = gBS->SetTimer (mStartEvent, TimerRelative, 10ULL * 1000ULL * 1000ULL * 10ULL);
-  if (EFI_ERROR (E)) gBS->CloseEvent (mStartEvent);
+  gBS->InstallProtocolInterface (&StartedHandle, &mBoardInitStartedGuid, EFI_NATIVE_INTERFACE, NULL);
+  E = gBS->SetTimer (mStartEvent, TimerRelative, UPA_START_DELAY_100NS);
+  if (EFI_ERROR (E)) {
+    EFI_HANDLE  DoneHandle = NULL;
+
+    gBS->CloseEvent (mStartEvent);
+    gBS->InstallProtocolInterface (&DoneHandle, &mBoardInitDoneGuid, EFI_NATIVE_INTERFACE, NULL);   // nothing will run: do not make the boot manager wait
+  }
   return E;
 }
 
