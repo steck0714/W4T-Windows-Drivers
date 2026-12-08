@@ -1,0 +1,34 @@
+--- a/Drivers/SdMmcDxe/SdMmc.c
++++ b/Drivers/SdMmcDxe/SdMmc.c
+@@ -1158,6 +1158,13 @@
+ 	{
+         SdLog (L"[SDDIAG] card OK: lba=%ld blksz=%d\r\n", (INT64) mBlkDesc.lba, (INT32) mBlkDesc.blksz);
+ 
++        // Checked before the self test: it computes lba - 1 (unsigned underflow for an empty card).
++        if (mBlkDesc.lba == 0 || mBlkDesc.blksz == 0) {
++            SdLog (L"[SDDIAG] card reports zero capacity/block size\r\n");
++            Status = EFI_DEVICE_ERROR;
++            goto exit;
++        }
++
+ 		//
+ 		// Self test: look for a (protective) MBR / boot sector signature in the first blocks.
+ 		//
+@@ -1218,9 +1225,17 @@
+ 		);
+         SdLog (L"[SDDIAG] BlockIo install: %r (fast=%d clk=%d bw=%d)\r\n", Status, (INT32) mSdFast,
+                (INT32) mMmcInstance.clock, (INT32) mMmcInstance.bus_width);
++        if (EFI_ERROR (Status)) {
++            FreePool (Instance);                  // nothing references it: the install failed
++        }
+ 	}
+ 
+ exit:
++    if (EFI_ERROR (Status) && mDmaBuf != NULL) {
++        // No BlockIo was published, so nobody will ever use the bounce buffer: give the 512 KiB back.
++        gBS->FreePages ((EFI_PHYSICAL_ADDRESS) (UINTN) mDmaBuf, SD_DMA_BUF_PAGES);
++        mDmaBuf = NULL;
++    }
+     SdLog (L"[SDDIAG] SdMmcDxe result: %r\r\n", Status);
+     SdDiagPublish ();
+     return Status;
