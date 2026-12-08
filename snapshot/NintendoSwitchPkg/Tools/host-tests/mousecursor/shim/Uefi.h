@@ -22,6 +22,7 @@ typedef UINTN EFI_STATUS; typedef void *EFI_HANDLE; typedef void *EFI_EVENT; typ
 typedef struct { UINT32 d1; UINT16 d2, d3; UINT8 d4[8]; } EFI_GUID;
 typedef struct { EFI_HANDLE ConsoleInHandle; } EFI_SYSTEM_TABLE;
 #define EFI_NOT_FOUND 14
+#define EFI_BUFFER_TOO_SMALL 5
 #define EFI_NATIVE_INTERFACE 0
 extern EFI_GUID gEfiSimplePointerProtocolGuid, gEfiGraphicsOutputProtocolGuid;
 #define EVT_TIMER 1

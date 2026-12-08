@@ -1,0 +1,71 @@
+diff --git a/Drivers/MouseCursorDxe/MouseCursorDxe.c b/Drivers/MouseCursorDxe/MouseCursorDxe.c
+--- a/Drivers/MouseCursorDxe/MouseCursorDxe.c	2026-12-08 05:30:08.356735786 +0000
++++ b/Drivers/MouseCursorDxe/MouseCursorDxe.c	2026-12-08 05:30:08.358205621 +0000
+@@ -68,6 +68,7 @@
+ 
+ STATIC EFI_GRAPHICS_OUTPUT_PROTOCOL  *mGop;
+ STATIC EFI_EVENT                     mTimer;
++STATIC UINT64                        mTimerPeriod;       // period last passed to SetTimer (re-arming every 20 ms tick is wasted work)
+ STATIC INT32                         mX, mY;
+ STATIC INT32                         mDrawX, mDrawY;
+ STATIC BOOLEAN                       mActive;     // saw at least one event
+@@ -371,6 +372,8 @@
+   )
+ {
+   EFI_HANDLE                   *Handles;
++  EFI_HANDLE                   HandleStack[16];
++  BOOLEAN                      Pooled = FALSE;
+   UINTN                        Count, MouseCount, I;
+   EFI_SIMPLE_POINTER_PROTOCOL  *Sp;
+   EFI_SIMPLE_POINTER_STATE     St;
+@@ -422,7 +425,21 @@
+   Handles = NULL;
+   Count   = 0;
+   MouseCount = 0;
+-  Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Count, &Handles);
++  // Common case: a handful of pointer handles. Ask for them into a stack array (no pool allocation per tick) and
++  // fall back to LocateHandleBuffer only when the array is too small.
++  {
++    UINTN  Size = sizeof (HandleStack);
++
++    Status = gBS->LocateHandle (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Size, HandleStack);
++    if (!EFI_ERROR (Status)) {
++      Handles = HandleStack;
++      Count   = Size / sizeof (EFI_HANDLE);
++    } else if (Status == EFI_BUFFER_TOO_SMALL) {
++      Status = gBS->LocateHandleBuffer (ByProtocol, &gEfiSimplePointerProtocolGuid, NULL, &Count, &Handles);
++      Pooled = !EFI_ERROR (Status);
++    }
++  }
++
+   if (EFI_ERROR (Status)) {
+     if (Status != EFI_NOT_FOUND) {
+       // Transient failure (e.g. out of resources). Do NOT run the "device gone" pass below: it would drop every
+@@ -482,12 +499,17 @@
+     R->Seen = TRUE;
+   }
+ 
+-  if (Handles != NULL) {
++  if (Pooled && Handles != NULL) {
+     FreePool (Handles);
+   }
+ 
+   if (mTimer != NULL) {
+-    gBS->SetTimer (mTimer, TimerPeriodic, MouseCount == 0 ? IDLE_POLL_100NS : POLL_100NS);
++    UINT64  Period = (MouseCount == 0) ? IDLE_POLL_100NS : POLL_100NS;
++
++    if (Period != mTimerPeriod) {
++      mTimerPeriod = Period;
++      gBS->SetTimer (mTimer, TimerPeriodic, Period);
++    }
+   }
+ 
+   for (I = 0; I < MAX_MICE; I++) {
+@@ -651,6 +673,7 @@
+     return Status;
+   }
+ 
++  mTimerPeriod = IDLE_POLL_100NS;
+   Status = gBS->SetTimer (mTimer, TimerPeriodic, IDLE_POLL_100NS);
+   if (EFI_ERROR (Status)) {
+     gBS->CloseEvent (mTimer);

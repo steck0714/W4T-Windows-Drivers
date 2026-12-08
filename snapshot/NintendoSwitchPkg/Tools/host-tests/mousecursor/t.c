@@ -31,19 +31,21 @@ static EFI_SIMPLE_POINTER_PROTOCOL Sp = {0,SGet,0,&SMode};
 static EFI_SIMPLE_POINTER_STATE Next2; static int Have2;
 static EFI_STATUS SGet2(EFI_SIMPLE_POINTER_PROTOCOL*T, EFI_SIMPLE_POINTER_STATE*S){ if(!Have2) return EFI_NOT_READY; *S=Next2; Have2=0; return 0; }
 static EFI_SIMPLE_POINTER_PROTOCOL Sp2 = {0,SGet2,0,&SMode};
-static struct { EFI_STATUS (*LocateProtocol)(EFI_GUID*,void*,void**); EFI_STATUS (*LocateHandleBuffer)(int,EFI_GUID*,void*,UINTN*,EFI_HANDLE**);
+static struct { EFI_STATUS (*LocateProtocol)(EFI_GUID*,void*,void**); EFI_STATUS (*LocateHandleBuffer)(int,EFI_GUID*,void*,UINTN*,EFI_HANDLE**); EFI_STATUS (*LocateHandle)(int,EFI_GUID*,void*,UINTN*,EFI_HANDLE*);
   EFI_STATUS (*HandleProtocol)(EFI_HANDLE,EFI_GUID*,void**); EFI_TPL (*RaiseTPL)(EFI_TPL); void (*RestoreTPL)(EFI_TPL); EFI_STATUS (*CreateEvent)(UINT32,UINTN,void*,void*,EFI_EVENT*); EFI_STATUS (*SetTimer)(EFI_EVENT,int,UINT64);
   EFI_STATUS (*InstallProtocolInterface)(EFI_HANDLE*,EFI_GUID*,int,void*); EFI_STATUS (*UninstallProtocolInterface)(EFI_HANDLE,EFI_GUID*,void*); EFI_STATUS (*CloseEvent)(EFI_EVENT); EFI_STATUS (*SignalEvent)(EFI_EVENT);} BSv;
 static EFI_STATUS LP(EFI_GUID*g,void*r,void**i){*i=&Gop;return 0;}
 // Handle fixtures: 1 = USB mouse, 2 = touch panel SimplePointer (touch vendor device path),
 // 3 = ConSplitter's virtual ConIn handle (SimplePointer, no device path, aggregates everything below it).
-static EFI_HANDLE CurH[4] = {(EFI_HANDLE)1}; static int NCur = 1;
+static EFI_HANDLE CurH[32] = {(EFI_HANDLE)1}; static int NCur = 1;
 static EFI_STATUS SGetTouchViaSplit(EFI_SIMPLE_POINTER_PROTOCOL*T, EFI_SIMPLE_POINTER_STATE*S){ memset(S,0,sizeof *S); S->RelativeMovementX=7; S->RelativeMovementY=3; S->LeftButton=1; return 0; }
 static EFI_SIMPLE_POINTER_PROTOCOL SpTouch = {0,SGetTouchViaSplit,0,&SMode};
 static EFI_SIMPLE_POINTER_PROTOCOL SpSplit = {0,SGetTouchViaSplit,0,&SMode};
 static TOUCH_DEVICE_PATH TouchDp = TOUCH_DEVICE_PATH_INIT;
 static EFI_STATUS LHBFail = 0;
-static EFI_STATUS LHB(int t,EFI_GUID*g,void*r,UINTN*c,EFI_HANDLE**h){if(LHBFail) return LHBFail; if(!NCur) return EFI_NOT_FOUND; *c=NCur;*h=malloc(sizeof(void*)*NCur);for(int i=0;i<NCur;i++)(*h)[i]=CurH[i];return 0;}
+static int LHCalls, LHBCalls;
+static EFI_STATUS LH(int t,EFI_GUID*g,void*r,UINTN*sz,EFI_HANDLE*b){LHCalls++; if(LHBFail) return LHBFail; if(!NCur) return EFI_NOT_FOUND; if(*sz<sizeof(void*)*NCur){*sz=sizeof(void*)*NCur; return 5;} *sz=sizeof(void*)*NCur; for(int i=0;i<NCur;i++)b[i]=CurH[i]; return 0;}
+static EFI_STATUS LHB(int t,EFI_GUID*g,void*r,UINTN*c,EFI_HANDLE**h){LHBCalls++; if(LHBFail) return LHBFail; if(!NCur) return EFI_NOT_FOUND; *c=NCur;*h=malloc(sizeof(void*)*NCur);for(int i=0;i<NCur;i++)(*h)[i]=CurH[i];return 0;}
 static EFI_STATUS HP(EFI_HANDLE h,EFI_GUID*g,void**i){
   if (g==&gEfiDevicePathProtocolGuid) { if (h==(EFI_HANDLE)2) { *i=&TouchDp; return 0; } return EFI_NOT_FOUND; }
   *i = (h==(EFI_HANDLE)2) ? (void*)&SpTouch : (h==(EFI_HANDLE)3) ? (void*)&SpSplit : (h==(EFI_HANDLE)4) ? (void*)&Sp2 : (void*)&Sp; return 0; }
@@ -57,7 +59,7 @@ static void Tick(int dx,int dy,int l,int r){ Next.RelativeMovementX=dx; Next.Rel
 static int Cnt(void){ int n=0; for(int i=0;i<64*48;i++) if(FB[i].Red||FB[i].Green||FB[i].Blue) n++; return n; }
 static int Diff(EFI_GRAPHICS_OUTPUT_BLT_PIXEL*Ref){ int d=0; for(int i=0;i<64*48;i++) if(memcmp(&Ref[i],&FB[i],3)) d++; return d; }
 int main(void){
-  BSv.LocateProtocol=LP; BSv.LocateHandleBuffer=LHB; BSv.HandleProtocol=HP; BSv.CreateEvent=CE; BSv.SetTimer=ST; BSv.RaiseTPL=RT; BSv.RestoreTPL=RS; SysTab.ConsoleInHandle=(EFI_HANDLE)3;
+  BSv.LocateProtocol=LP; BSv.LocateHandleBuffer=LHB; BSv.LocateHandle=LH; BSv.HandleProtocol=HP; BSv.CreateEvent=CE; BSv.SetTimer=ST; BSv.RaiseTPL=RT; BSv.RestoreTPL=RS; SysTab.ConsoleInHandle=(EFI_HANDLE)3;
   { static const EFI_GUID tg = PLAT_TOUCH_DEVICE_GUID; (void)tg; }
   for (int i=0;i<64*48;i++){FB[i].Red=10;FB[i].Green=20;FB[i].Blue=30;}
   EFI_GRAPHICS_OUTPUT_BLT_PIXEL Ref[64*48]; memcpy(Ref,FB,sizeof FB);
@@ -165,6 +167,9 @@ int main(void){
 
   // device removal: records are dropped
   NCur=0; PollMouse(0,0); assert(mRec[0].Sp==NULL);
-  printf("mouse cursor host test OK\n");
+    // more pointer handles than the 16-entry stack array: falls back to LocateHandleBuffer and still hooks the real mouse
+  { int b0=LHBCalls; for(int i=0;i<20;i++) CurH[i]=(EFI_HANDLE)3; CurH[19]=(EFI_HANDLE)1; NCur=20; Sp.GetState=SGet; PollMouse(0,0); assert(LHBCalls>b0); }
+  { int a0=LHCalls,b0=LHBCalls; CurH[0]=(EFI_HANDLE)1; NCur=1; PollMouse(0,0); assert(LHCalls>a0 && LHBCalls==b0); }   // normal case: no pool allocation
+printf("mouse cursor host test OK\n");
   return 0;
 }

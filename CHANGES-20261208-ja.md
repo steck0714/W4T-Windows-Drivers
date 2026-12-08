@@ -55,3 +55,9 @@
   - HS でカード初期化に失敗した場合、または 128 KiB×4 か所（先頭・1/4・1/2・末尾）を 2 回ずつ読んで失敗か不一致があった場合は、HS を止めて電源を入れ直し、25 MHz のデフォルト速度で初期化し直す（`[SDDIAG] falling back to default speed (25 MHz)` がログに出る）。再試行は 3 → 4 回。
   - 起動中に HS が使えなくなった場合の実行時の切り替えはしていない（初期化時のみ）。
 - 確認: `./build.sh --sd-fast` フルビルド OK（verify OK）。実機未確認。
+
+## 追加（MouseCursorDxe の毎周期の負荷）
+- `patches/0017-mousecursor-poll-cost.patch` — 20 ms ごとの処理から、動作を変えずに次の 2 つを省いた。
+  - `SetTimer` の再設定: 周期が変わるときだけ呼ぶ。
+  - ハンドル一覧のメモリ確保・解放: 16 個までのスタック配列に `LocateHandle` で受け取り、足りないときだけ `LocateHandleBuffer` に切り替える。
+- host-test（mousecursor）に `LocateHandle` のモックと、17 個以上のハンドル時のフォールバック、通常時にプール確保をしない確認を追加。OK。
