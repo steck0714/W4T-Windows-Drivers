@@ -17,3 +17,9 @@
 - `tools/l4t/l4t_uefi.py`（+ `tests/`、venv の pytest 7 件 OK）— kernel の EFI スタブ検査、`grub.cfg` 生成。
 - `docs/l4t-from-winx-ja.md` — 導入手順・hekate ini 雛形・不確実点。LineageOS は UEFI 直接起動が現実的でないため hekate 経由。
 - 実機未確認。`./build.sh` フルビルド OK（verify OK）。
+
+## 追加（初期化待ち）
+- `patches/0007-boot-menu-wait-for-storage.patch` — 起動メニューは開いた時に 1 回だけ SD を走査していた。SD やファイルシステムドライバの初期化が遅いと、再起動するまでエントリが空のままだった。見つかるまで最大約 10 秒（0.5 秒刻み、2 秒ごとに ConnectAll）再試行する。
+  - 副作用: SD に OS が無い（走査が空になる）場合も、メニューが出るまで最大約 10 秒かかる。
+  - 原因は症状（初期化完了まで待たないと起動できない）からの推定。実機未確認。
+- `./build.sh` フルビルド OK。
