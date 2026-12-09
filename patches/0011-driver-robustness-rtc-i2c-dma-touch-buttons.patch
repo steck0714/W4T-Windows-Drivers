@@ -1,0 +1,195 @@
+diff --git a/Drivers/PmicDxe/Pmic.c b/Drivers/PmicDxe/Pmic.c
+--- a/Drivers/PmicDxe/Pmic.c
++++ b/Drivers/PmicDxe/Pmic.c
+@@ -33,7 +33,7 @@
+     VOID
+ )
+ {
+-    return (max77620_recv_byte(MAX77620_REG_ONOFFSTAT) & 0x4);
++    return (BOOLEAN) ((max77620_recv_byte(MAX77620_REG_ONOFFSTAT) & 0x4) != 0);   // 0x4 stored in a BOOLEAN is not TRUE (== 1)
+ }
+ 
+ STATIC
+diff --git a/Drivers/SidebandButtonDxe/SidebandButtons.c b/Drivers/SidebandButtonDxe/SidebandButtons.c
+--- a/Drivers/SidebandButtonDxe/SidebandButtons.c
++++ b/Drivers/SidebandButtonDxe/SidebandButtons.c
+@@ -87,12 +87,16 @@
+   IN BOOLEAN                        ExtendedVerification
+   )
+ {
++  EFI_TPL  Tpl;
++
+   if (This != &mKeyboard) {
+     return EFI_INVALID_PARAMETER;
+   }
+ 
++  Tpl = gBS->RaiseTPL (TPL_CALLBACK);   // the poll timer (TPL_CALLBACK) edits the queue too
+   mKeyHead  = 0;
+   mKeyCount = 0;
++  gBS->RestoreTPL (Tpl);
+   return EFI_SUCCESS;
+ }
+ 
+@@ -104,16 +108,24 @@
+   OUT EFI_INPUT_KEY                   *Key
+   )
+ {
++  EFI_TPL  Tpl;
++
+   if ((This != &mKeyboard) || (Key == NULL)) {
+     return EFI_INVALID_PARAMETER;
+   }
++
++  // The poll timer runs at TPL_CALLBACK and pushes into the same ring; without this a key arriving
++  // between the read and the count update corrupts head/count.
++  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+   if (mKeyCount == 0) {
++    gBS->RestoreTPL (Tpl);
+     return EFI_NOT_READY;
+   }
+ 
+   *Key = mKeyQueue[mKeyHead];
+   mKeyHead = (mKeyHead + 1) % BUTTON_KEY_QUEUE_SIZE;
+   --mKeyCount;
++  gBS->RestoreTPL (Tpl);
+   return EFI_SUCCESS;
+ }
+ 
+diff --git a/Drivers/TouchPanelDxe/TouchPanel.c b/Drivers/TouchPanelDxe/TouchPanel.c
+--- a/Drivers/TouchPanelDxe/TouchPanel.c
++++ b/Drivers/TouchPanelDxe/TouchPanel.c
+@@ -367,8 +367,12 @@
+ EFIAPI
+ AbsPtrReset (IN EFI_ABSOLUTE_POINTER_PROTOCOL *This, IN BOOLEAN ExtendedVerification)
+ {
++  EFI_TPL  Tpl;
++
++  Tpl = gBS->RaiseTPL (TPL_CALLBACK);      // TouchPoll() (TPL_CALLBACK) writes the same state
+   ZeroMem (&mState, sizeof (mState));
+   mStateChanged = FALSE;
++  gBS->RestoreTPL (Tpl);
+   return EFI_SUCCESS;
+ }
+ 
+@@ -380,8 +384,12 @@
+   IN BOOLEAN                      ExtendedVerification
+   )
+ {
++  EFI_TPL  Tpl;
++
++  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+   ZeroMem (&mMouseState, sizeof (mMouseState));
+   mMouseStateChanged = FALSE;
++  gBS->RestoreTPL (Tpl);
+   return EFI_SUCCESS;
+ }
+ 
+@@ -393,10 +401,16 @@
+   OUT EFI_SIMPLE_POINTER_STATE     *State
+   )
+ {
++  EFI_TPL  Tpl;
++
+   if (State == NULL) {
+     return EFI_INVALID_PARAMETER;
+   }
++
++  // Copy-then-clear must be atomic against TouchPoll(): a poll in between added motion that was then wiped.
++  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+   if (!mMouseStateChanged) {
++    gBS->RestoreTPL (Tpl);
+     return EFI_NOT_READY;
+   }
+ 
+@@ -405,6 +419,7 @@
+   mMouseState.RelativeMovementY = 0;
+   mMouseState.RelativeMovementZ = 0;
+   mMouseStateChanged = FALSE;
++  gBS->RestoreTPL (Tpl);
+   return EFI_SUCCESS;
+ }
+ 
+@@ -433,14 +448,19 @@
+ EFIAPI
+ AbsPtrGetState (IN EFI_ABSOLUTE_POINTER_PROTOCOL *This, IN OUT EFI_ABSOLUTE_POINTER_STATE *State)
+ {
++  EFI_TPL  Tpl;
++
+   if (State == NULL) {
+     return EFI_INVALID_PARAMETER;
+   }
++  Tpl = gBS->RaiseTPL (TPL_CALLBACK);
+   if (!mStateChanged) {
++    gBS->RestoreTPL (Tpl);
+     return EFI_NOT_READY;
+   }
+   CopyMem (State, &mState, sizeof (*State));
+   mStateChanged = FALSE;
++  gBS->RestoreTPL (Tpl);
+   return EFI_SUCCESS;
+ }
+ 
+@@ -527,5 +547,22 @@
+     // touch responsive while halving idle I2C traffic relative to the active rate.
+     Status = gBS->SetTimer (mPollTimer, TimerPeriodic, 2 * TOUCH_POLL_INTERVAL_100NS);
+   }
++  if (EFI_ERROR (Status)) {
++    // Returning an error unloads the image: the protocols installed above would point into freed memory.
++    if (mPollTimer != NULL) {
++      gBS->CloseEvent (mPollTimer);
++      mPollTimer = NULL;
++    }
++    gBS->UninstallMultipleProtocolInterfaces (mHandle,
++                    &gEfiDevicePathProtocolGuid,      &mDevicePath,
++                    &gEfiAbsolutePointerProtocolGuid, &mAbsPtr,
++                    &gEfiSimplePointerProtocolGuid,   &mMousePtr,
++                    NULL);
++    gBS->CloseEvent (mMouseWaitForInput);
++    mMouseWaitForInput = NULL;
++    mMousePtr.WaitForInput = NULL;
++    gBS->CloseEvent (mAbsPtr.WaitForInput);
++    mAbsPtr.WaitForInput = NULL;
++  }
+   return Status;
+ }
+diff --git a/Library/DmaBounceBufferLib/BounceBuf.c b/Library/DmaBounceBufferLib/BounceBuf.c
+--- a/Library/DmaBounceBufferLib/BounceBuf.c
++++ b/Library/DmaBounceBufferLib/BounceBuf.c
+@@ -188,7 +188,10 @@
+ 
+ static BOOLEAN addr_lower_32bit(struct bounce_buffer *state)
+ {
+-	if (((UINTN) state->bounce_buffer) < LowMemoryTop)
++	// The whole buffer must sit below the limit, not only its first byte: a buffer that starts just under
++	// LowMemoryTop and runs across it would otherwise be handed to the DMA engine as is.
++	if (((UINTN) state->bounce_buffer) < LowMemoryTop &&
++	    state->len_aligned <= LowMemoryTop - (UINTN) state->bounce_buffer)
+ 	{
+ 		return TRUE;
+ 	}
+diff --git a/Library/I2cLib/I2cLib.c b/Library/I2cLib/I2cLib.c
+--- a/Library/I2cLib/I2cLib.c
++++ b/Library/I2cLib/I2cLib.c
+@@ -144,7 +144,7 @@
+ 
+ UINT8 i2c_recv_byte(UINT32 idx, UINT32 x, UINT32 y)
+ {
+-	u8 tmp;
++	u8 tmp = 0;   // a failed transfer used to return uninitialised stack
+ 	i2c_recv_buf_small(&tmp, 1, idx, x, y);
+ 	return tmp;
+ }
+diff --git a/Library/Max77620RealTimeClockLib/Max77620RealTimeClockLib.c b/Library/Max77620RealTimeClockLib/Max77620RealTimeClockLib.c
+--- a/Library/Max77620RealTimeClockLib/Max77620RealTimeClockLib.c
++++ b/Library/Max77620RealTimeClockLib/Max77620RealTimeClockLib.c
+@@ -211,7 +211,9 @@
+ 	if (!(Ctl & RTC_BIN_FORMAT)) {
+ 		Sec = BcdToBin (Sec); Min = BcdToBin (Min); Day = BcdToBin (Day);
+ 		Month = BcdToBin (Month); Year = BcdToBin (Year);
+-		Hour = (UINT8) ((Hour & RTC_HOUR_PM_MASK) | BcdToBin (Hour & 0x1F));
++		// 24 h BCD uses bits 5:4 for the tens (20..23 -> 0x20..0x23); 12 h BCD only bits 4. Masking with 0x1F
++		// before decoding turned 20:00..23:59 into 00:00..03:59.
++		Hour = (UINT8) ((Hour & RTC_HOUR_PM_MASK) | BcdToBin (Hour & ((Ctl & RTC_24H) ? 0x3F : 0x1F)));
+ 	}
+ 
+ 	if (Ctl & RTC_24H) {
