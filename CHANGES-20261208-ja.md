@@ -67,3 +67,9 @@
 - ruje0504-2/winx との比較: ClockManagement / FanDxe / TouchPanel / SmBios / UsbPowerAudit の差分は Mariko・Lite（B01）・ドック表示などの機種別の追加で、Erista 向けの不具合修正は無かったため取り込んでいない。
 - cppcheck（warning/performance/portability）を Drivers と Library に実行: 実害のある指摘は無し（符号付き 1<<31、void* 演算、意図的な `base[0x1A] = base[0x1A]`（W1C）、フォントの未使用変数など）。ポーリングループは全て上限あり（SdMmc / TouchPanel）。例外ハンドラの `for (;;)` は停止が目的。
 - `./build.sh` フルビルド OK。
+
+## Erista 純正ドック / USB Wi‑Fi 向けビルド指定（実機未検証）
+- `./build.sh --erista-dock`: ruje 版を土台に `--woa --erista-gpu` を含め、`SWITCH_BOARD_ERISTA` / `SWITCH_ERISTA_DISPLAY` / `SWITCH_DOCK_DISPLAY`（DP HPD 準備＋ドック表示 ACPI）を有効化。
+- `./build.sh --erista-wifi`: `SWITCH_WIFI_ERISTA`（内蔵 Wi‑Fi 引き継ぎ）を有効化。`--erista-dock` と併用可。
+- 修正: ruje 統合時に `WindowsDrivers` を削除していたため Dsdt.asl の `t214_resources.h` include が失敗していた。platform/*.h のみ残すようにした。
+- USB Wi‑Fi ドングルはフラグではなく xHCI（`--woa`）と UsbPowerAudit の VBUS/BM92T 経路が動くかで決まる。ドック表示・内蔵 Wi‑Fi は ruje 側でも実機確認なし。
