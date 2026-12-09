@@ -65,11 +65,10 @@ if [ $RUJE_UEFI = 1 ]; then
   rm -rf NintendoSwitchPkg && mkdir NintendoSwitchPkg
   git -C ref_ruje archive HEAD | tar -x -C NintendoSwitchPkg
   # keep the UEFI package only: Windows driver sources, docs, prebuilt images and release archives are not inputs
-  # ...except platform/*.h that Dsdt.asl #includes (Erista GPU/dock ACPI)
-  ( cd NintendoSwitchPkg && H=WindowsDrivers/t214/Hoag/drivers/TegraGpu/platform && mkdir -p ../keep_h && cp "$H"/*.h ../keep_h/ 2>/dev/null || true
+  # ...except headers that UEFI sources #include from WindowsDrivers (GPU/Wi-Fi/dock ACPI); keep *.h of each referenced dir
+  ( cd NintendoSwitchPkg && mkdir -p ../keep_h && for d in $(grep -rho '#include "[./]*/WindowsDrivers/[^"]*"' Drivers AcpiTables 2>/dev/null | sed 's|#include "[./]*/||;s|"||' | xargs -r -n1 dirname | sort -u); do mkdir -p "../keep_h/$d" && cp "$d"/*.h "../keep_h/$d/"; done
     rm -rf WindowsDrivers WindowsSetup docs release archive contingency winx-display winpe bl33 bl33_fsdrv.bin bl33_xusbd.bin
-    mkdir -p "$H" && cp ../keep_h/*.h "$H"/ 2>/dev/null || true; rm -rf ../keep_h )
-  : #
+    cp -r ../keep_h/. . ; rm -rf ../keep_h )
 else
   rm -rf NintendoSwitchPkg/.git
 fi

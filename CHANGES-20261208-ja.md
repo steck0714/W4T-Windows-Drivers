@@ -71,5 +71,5 @@
 ## Erista 純正ドック / USB Wi‑Fi 向けビルド指定（実機未検証）
 - `./build.sh --erista-dock`: ruje 版を土台に `--woa --erista-gpu` を含め、`SWITCH_BOARD_ERISTA` / `SWITCH_ERISTA_DISPLAY` / `SWITCH_DOCK_DISPLAY`（DP HPD 準備＋ドック表示 ACPI）を有効化。
 - `./build.sh --erista-wifi`: `SWITCH_WIFI_ERISTA`（内蔵 Wi‑Fi 引き継ぎ）を有効化。`--erista-dock` と併用可。
-- 修正: ruje 統合時に `WindowsDrivers` を削除していたため Dsdt.asl の `t214_resources.h` include が失敗していた。platform/*.h のみ残すようにした。
+- 修正: ruje 統合時に `WindowsDrivers` を削除していたため Dsdt.asl の `t214_resources.h` include が失敗していた。UEFI 側が include する WindowsDrivers 内ヘッダ（GPU・Wi‑Fi）だけ残すようにした。`--erista-dock --erista-wifi` 併用で bl33 生成と静的 verify を確認。
 - USB Wi‑Fi ドングルはフラグではなく xHCI（`--woa`）と UsbPowerAudit の VBUS/BM92T 経路が動くかで決まる。ドック表示・内蔵 Wi‑Fi は ruje 側でも実機確認なし。
