@@ -20,7 +20,7 @@ EDK2_TAG=edk2-stable202611
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; FSDRV=1; WOA=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0
+SKIP_PATCHES=""; FSDRV=1; WOA=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -33,6 +33,7 @@ for a in "$@"; do
     --sd-fast)       SD_FAST=1 ;;     # SdMmcDxe: 128 KiB requests + Auto CMD12 (faster UEFI-side reads; untested on hardware)
     --fast-init)     FAST_INIT=1 ;;   # UsbPowerAuditDxe board bring-up 0.5 s after load instead of 10 s (needs --woa; untested on hardware)
     --erista-dock) ERISTA_DOCK=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # Erista + genuine dock display (ruje0504-2 tree: SWITCH_ERISTA_DISPLAY + SWITCH_DOCK_DISPLAY); needs the ruje base, so it implies --ruje-uefi --woa --erista-gpu. Untested on hardware
+    --joycon) JOYCON=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # detachable Joy-Con on Erista (ruje tree SWITCH_JOYCON ACPI + FanDxe 5V rail; fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware
     --erista-wifi) ERISTA_WIFI=1 ;;   # internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA, ruje tree; combine with --erista-dock). USB Wi-Fi dongles need no flag: they work through the xHCI stack (--woa)
     --erista-gpu) ERISTA_GPU=1 ;;   # adds ACPI\SWOA0F02 (W4T TegraGpu for Erista); see tools/erista-gpu
     *) echo "unknown option: $a" >&2; exit 1 ;;
@@ -129,6 +130,7 @@ fi
 [ $GPU_PROBE = 1 ] && ARGS+=(-D SWITCH_GPU_PROBE=1)
 [ $ERISTA_DOCK = 1 ] && ARGS+=(-D SWITCH_BOARD_ERISTA=1 -D SWITCH_ERISTA_DISPLAY=1 -D SWITCH_DOCK_DISPLAY=1)
 [ $ERISTA_WIFI = 1 ] && ARGS+=(-D SWITCH_BOARD_ERISTA=1 -D SWITCH_WIFI_ERISTA=1)
+[ $JOYCON = 1 ] && ARGS+=(-D SWITCH_BOARD_ERISTA=1 -D SWITCH_JOYCON=1 -D SWITCH_FAN_DUTY=76)
 [ $ERISTA_GPU = 1 ] && ARGS+=(-D SWITCH_ERISTA_GPU=1)   # leave SWITCH_ERISTA_GPU_IRQ off until the interrupt path is tested
 cd edk2; set +u; set --; . edksetup.sh >/dev/null; set -u   # `set --`: a sourced script inherits our options (--woa ...) and edksetup.sh rejects them
 make -C BaseTools -j"$(nproc)" >/dev/null

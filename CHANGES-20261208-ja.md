@@ -73,3 +73,7 @@
 - `./build.sh --erista-wifi`: `SWITCH_WIFI_ERISTA`（内蔵 Wi‑Fi 引き継ぎ）を有効化。`--erista-dock` と併用可。
 - 修正: ruje 統合時に `WindowsDrivers` を削除していたため Dsdt.asl の `t214_resources.h` include が失敗していた。UEFI 側が include する WindowsDrivers 内ヘッダ（GPU・Wi‑Fi）だけ残すようにした。`--erista-dock --erista-wifi` 併用で bl33 生成と静的 verify を確認。
 - USB Wi‑Fi ドングルはフラグではなく xHCI（`--woa`）と UsbPowerAudit の VBUS/BM92T 経路が動くかで決まる。ドック表示・内蔵 Wi‑Fi は ruje 側でも実機確認なし。
+
+## Joy-Con 対応ビルド指定（実機未検証）
+- `./build.sh --joycon`: ruje 版の `SWITCH_JOYCON`（Joy-Con 用 ACPI `AcpiTablesJoyCon` ＋ Windows 側 `SwitchJoyCon` ドライバ向け）を有効化。`--ruje-uefi --woa --erista-gpu` を含み、`SWITCH_FAN_DUTY=76`（FanDxe が共有 5V レールを準備する前提）を付ける。ビルドと静的 verify は通過。
+- 未実装: UEFI の WinX メニューを Joy-Con で操作するための `WinXJoyConInput` プロトコルの提供ドライバ（メニュー側は読む処理のみ）。レール電源・UART・コントローラー初期化・HID レポート・再接続が必要で、hekate の `bdk/input/joycon.c` が参考。起動経路に入るため実機なしでの追加は見送り。
