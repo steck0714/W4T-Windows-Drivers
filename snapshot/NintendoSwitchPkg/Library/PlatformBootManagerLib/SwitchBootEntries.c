@@ -13,6 +13,8 @@
 
 #include "SwitchBootEntries.h"
 
+BOOLEAN  gWinxStorageWaited = FALSE;
+
 #define WINX_ENTRY_MANIFEST       L"\\bootloader\\res\\winx\\entries.ini"
 #define WINX_ENTRY_MAX_COUNT      64
 #define WINX_ENTRY_MAX_FILE_SIZE  (64U * 1024U)

@@ -61,3 +61,9 @@
   - `SetTimer` の再設定: 周期が変わるときだけ呼ぶ。
   - ハンドル一覧のメモリ確保・解放: 16 個までのスタック配列に `LocateHandle` で受け取り、足りないときだけ `LocateHandleBuffer` に切り替える。
 - host-test（mousecursor）に `LocateHandle` のモックと、17 個以上のハンドル時のフォールバック、通常時にプール確保をしない確認を追加。OK。
+
+## 追加（待ちの二重化の解消・ruje 版との比較・静的解析）
+- `patches/0018-bds-menu-no-double-wait.patch` — BDS が SD の待ちを済ませたら（`gWinxStorageWaited`）、メニュー側の再試行は 1 回だけにする。SD に OS が無いときの最大待ちが約 20 秒 → 約 10 秒。
+- ruje0504-2/winx との比較: ClockManagement / FanDxe / TouchPanel / SmBios / UsbPowerAudit の差分は Mariko・Lite（B01）・ドック表示などの機種別の追加で、Erista 向けの不具合修正は無かったため取り込んでいない。
+- cppcheck（warning/performance/portability）を Drivers と Library に実行: 実害のある指摘は無し（符号付き 1<<31、void* 演算、意図的な `base[0x1A] = base[0x1A]`（W1C）、フォントの未使用変数など）。ポーリングループは全て上限あり（SdMmc / TouchPanel）。例外ハンドラの `for (;;)` は停止が目的。
+- `./build.sh` フルビルド OK。

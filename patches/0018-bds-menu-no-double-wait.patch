@@ -1,0 +1,48 @@
+diff --git a/Library/PlatformBootManagerLib/SwitchBootEntries.h b/Library/PlatformBootManagerLib/SwitchBootEntries.h
+--- a/Library/PlatformBootManagerLib/SwitchBootEntries.h
++++ b/Library/PlatformBootManagerLib/SwitchBootEntries.h
+@@ -19,6 +19,9 @@
+   WINX_BOOT_CATEGORY            Category;
+ } WINX_CUSTOM_BOOT_ENTRY;
+ 
++// Set by the BDS once it has already waited for storage, so the menu does not wait a second time.
++extern BOOLEAN  gWinxStorageWaited;
++
+ EFI_STATUS
+ WinxBootEntriesLoad (
+   OUT WINX_CUSTOM_BOOT_ENTRY  **Entries,
+diff --git a/Library/PlatformBootManagerLib/SwitchBootEntries.c b/Library/PlatformBootManagerLib/SwitchBootEntries.c
+--- a/Library/PlatformBootManagerLib/SwitchBootEntries.c
++++ b/Library/PlatformBootManagerLib/SwitchBootEntries.c
+@@ -13,6 +13,8 @@
+ 
+ #include "SwitchBootEntries.h"
+ 
++BOOLEAN  gWinxStorageWaited = FALSE;
++
+ #define WINX_ENTRY_MANIFEST       L"\\bootloader\\res\\winx\\entries.ini"
+ #define WINX_ENTRY_MAX_COUNT      64
+ #define WINX_ENTRY_MAX_FILE_SIZE  (64U * 1024U)
+diff --git a/Library/PlatformBootManagerLib/SwitchBootMenu.c b/Library/PlatformBootManagerLib/SwitchBootMenu.c
+--- a/Library/PlatformBootManagerLib/SwitchBootMenu.c
++++ b/Library/PlatformBootManagerLib/SwitchBootMenu.c
+@@ -987,7 +987,7 @@
+ 
+       CustomEntries = NULL;
+       CustomEntryCount = 0;
+-      if (Attempt >= 20) {
++      if (Attempt >= (gWinxStorageWaited ? 1U : 20U)) {     // the BDS already waited for storage: one more look only
+         break;                                  // about 10 s, then continue with firmware entries only
+       }
+ 
+diff --git a/Library/PlatformBootManagerLib/PlatformBm.c b/Library/PlatformBootManagerLib/PlatformBm.c
+--- a/Library/PlatformBootManagerLib/PlatformBm.c
++++ b/Library/PlatformBootManagerLib/PlatformBm.c
+@@ -665,6 +665,7 @@
+       }
+     }
+   }
++  gWinxStorageWaited = TRUE;
+ 
+   Status = gBS->LocateProtocol (&gEsrtManagementProtocolGuid, NULL,
+                   (VOID **)&EsrtManagement);

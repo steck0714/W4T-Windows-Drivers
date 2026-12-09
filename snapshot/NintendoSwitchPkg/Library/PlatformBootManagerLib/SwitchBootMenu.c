@@ -987,7 +987,7 @@ SwitchBootMenuRun (
 
       CustomEntries = NULL;
       CustomEntryCount = 0;
-      if (Attempt >= 20) {
+      if (Attempt >= (gWinxStorageWaited ? 1U : 20U)) {     // the BDS already waited for storage: one more look only
         break;                                  // about 10 s, then continue with firmware entries only
       }
 
