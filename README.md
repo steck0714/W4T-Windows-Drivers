@@ -42,6 +42,25 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 確認したこと: パッチ後の DSDT を iasl でコンパイルでき、フラグなしの AML は変更前と同一。確認していないこと: 実機、EDK2 のフルビルド。
 `SWOA0E01`（SwitchDisplay）はこのビルダーの DSDT にまだ無い（hayato の DSDT にはある）。
 
+## ビルドオプション一覧（2026-12-09 時点）
+| オプション | 内容 | 状態 |
+|---|---|---|
+| (なし) | EHCI スタック（SWITCH_USB）。既定・既知の動作構成 | ビルド+静的検証 |
+| `--no-fsdrv` | EfiFs を入れない（FAT のみ）。`check_refs.py` が EfiFs 参照不足で止まる既知の問題あり | — |
+| `--woa` | xHCI + UsbPowerAuditDxe（XUSB ファームを ESP から読む） | 実機未確認 |
+| `--fast-init` | UsbPowerAudit の開始を 10 秒 → 0.5 秒、青画面抑止（`--woa` 必須、patch 0014/0015） | 実機未確認 |
+| `--sd-fast` | SdMmc 50 MHz ハイスピード + 25 MHz への自動フォールバック（patch 0016） | 実機未確認 |
+| `--erista-gpu` | DSDT に `ACPI\SWOA0F02`（Erista GPU）を追加 | iasl のみ確認 |
+| `--ruje-uefi` | ruje0504-2/winx に steck をマージしたものを土台にする | 静的検証のみ |
+| `--erista-dock` | 純正ドック表示（`--ruje-uefi --woa --erista-gpu` を含む） | 実機未確認 |
+| `--erista-wifi` | 内蔵 Wi‑Fi 引き継ぎ（`--erista-dock` と併用可） | 実機未確認 |
+| `--joycon` | Joy-Con ACPI（`--ruje-uefi --woa --erista-gpu` を含む、FAN_DUTY=76） | 実機未確認。入力ドライバ `WinXJoyConInput` は未実装 |
+| `--hayato-extras` / `--hayato-touch` | hayato41200 の SwitchMenuApp / SwitchTouchDxe を追加 | 静的検証のみ |
+| `--gpu-probe` | `out/GpuProbe.efi` を追加 | — |
+| `--skip-patch=NNNN` | 指定番号のパッチを飛ばす（切り分け用） | — |
+
+パッチは `patches/0001`〜`0018` を番号順に適用（steck0714/winx 最新に対し全件 `git apply` 成功を 2026-12-09 に確認）。
+
 ## 未確認
 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。
 

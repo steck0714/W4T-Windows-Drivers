@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--no-fsdrv] [--fast-init] [--woa] [--erista-gpu] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : EHCI stack (SWITCH_USB=1 -> PciEmulation + EhciDxeTegra, USB keyboard in UEFI), no xHCI, SWOA ACPI devices kept.
 #             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA must NOT be set here: it removes
 #             PciEmulation/EhciDxeTegra from the FDF and pulls in XhciDxe + UsbPowerAuditDxe instead.
@@ -12,6 +12,11 @@
 #   --hayato-extras: also build hayato41200/Windows-for-Switch SwitchMenuApp (boot menu app). Copied only if absent.
 #   --hayato-touch : use hayato41200 SwitchTouchDxe INSTEAD of TouchPanelDxe in the FV (never both: same FTM4, same FIFO).
 #   --gpu-probe  : also build GpuProbe.efi (read-only PMC/CAR/PMIC dump for the W4T GPU/NVDEC bring-up; copied to out/).
+#   --sd-fast      : SdMmcDxe 50 MHz high-speed with automatic fallback to 25 MHz + 128 KiB requests / Auto CMD12 (patch 0016; untested on hardware).
+#   --erista-dock  : Erista + genuine dock display. Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
+#   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
+#   --joycon       : detachable Joy-Con ACPI profile (SWITCH_JOYCON, fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
+#   --skip-patch=NNNN : bisect helper, skip patch NNNN (repeatable).
 #   --woa   : hayato41200 WOA build (XhciDxe + UsbPowerAuditDxe, needs \tegra21x_xusb_firmware on the ESP).
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
