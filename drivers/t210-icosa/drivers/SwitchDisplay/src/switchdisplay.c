@@ -82,7 +82,7 @@
 #include <stdarg.h>
 #include "../../SwitchGpu/src/swgpu-blit.h"
 
-#define SWD_VERSION        0x00010A01u   /* 1.10.1 */
+#define SWD_VERSION        0x00010B05u   /* 1.11.5 (W8b3 speed: unrotated whole IDD frames copied by the GPU copy engine) */
 #define SWD_NOSRC          0xFFu         /* target not in the topology */
 #define SWD_TAG            'DwsS'
 
@@ -208,6 +208,7 @@ typedef struct _SWD_CONTEXT {
     SIZE_T               FbMapSize;
     PUCHAR               FbVa;
     BOOLEAN              GpuPresent, FbDmaUnsafe, TvDmaUnsafe;
+    BOOLEAN              IddGpu;        /* 1.11.5: IDD frames copied by the GPU (registry IddGpu, default 1) */
     PMDL                 FbMdl, TvMdl;
     BOOLEAN              DoubleBuffer;
     volatile LONG        F4LockTimeouts;
@@ -345,8 +346,11 @@ static ULONG RegGetDword(PCWSTR Name, ULONG Default)
 #include "swd-flip.inc"
 #include "swd-g2a.inc"
 
+static VOID SwdIddFlushCounters(VOID);   /* swd-idd.inc */
+
 static VOID FlushCounters(PSWD_CONTEXT Ctx)
 {
+    SwdIddFlushCounters();
     if (Ctx->GpuPresent) SwdGpuFlushCounters(Ctx);
     if (Ctx->DoubleBuffer) SwdFlipFlush(Ctx);
     RegPutDword(L"Presents", (ULONG)Ctx->Presents);
@@ -416,12 +420,12 @@ static VOID GuardThread(PVOID Context)
             /* Claude 1.7.3: with the TV attached the DP notes never let the
              * timeout fire, so 1.7.2 never connected to the GPU (connected 0).
              * Connect here too; it returns at once once connected. */
-            if (ctx->GpuPresent) SwdGpuConnect(ctx);
+            if (ctx->GpuPresent || ctx->IddGpu) SwdGpuConnect(ctx);
             continue;
         }
         FlushCounters(ctx);
         if (st != STATUS_TIMEOUT) break;
-        if (ctx->GpuPresent) SwdGpuConnect(ctx);
+        if (ctx->GpuPresent || ctx->IddGpu) SwdGpuConnect(ctx);
         if (ctx->GpuPresent) G2aMaybeRun(ctx);      /* Claude 1.9.0: G2a test, once, when asked */
         elapsed += FLUSH_SECONDS;
         if (!cleared && elapsed >= GUARD_SECONDS) {
@@ -1618,7 +1622,8 @@ NTSTATUS SwdStartDevice(IN_CONST_PVOID MiniportDeviceContext, IN_PDXGK_START_INF
 
     ctx->DoubleBuffer = RegGetDword(L"DoubleBuffer", 0u) == 1u;
     ctx->GpuPresent = RegGetDword(L"GpuPresent", 0u) == 1u;
-    if ((ctx->DoubleBuffer || (ctx->GpuPresent && !gGpuDisabled)) && SwdPanelMdlAllowed(ctx)) {
+    ctx->IddGpu = RegGetDword(L"IddGpu", 1u) == 1u;
+    if ((ctx->DoubleBuffer || ctx->IddGpu || (ctx->GpuPresent && !gGpuDisabled)) && SwdPanelMdlAllowed(ctx)) {
         ctx->FbMdl = SwdGpuScanoutMdl(ctx->FbVa, ctx->FbPhys, ctx->FbMapSize);
     }
     if (ctx->DoubleBuffer) {
@@ -1666,7 +1671,7 @@ static VOID StopCommon(PSWD_CONTEXT Ctx)
     DpUnregister(Ctx);
     StopGuardThread(Ctx);
     FlushCounters(Ctx);
-    if (Ctx->GpuPresent) SwdGpuDisconnect(Ctx);
+    if (Ctx->GpuPresent || Ctx->IddGpu) SwdGpuDisconnect(Ctx);
     TvStop(Ctx);
     DpUnmap();
     UnmapFb(Ctx);
@@ -1720,7 +1725,7 @@ NTSTATUS SwdRemoveDevice(IN_CONST_PVOID MiniportDeviceContext)
     if (ctx) {
         DpUnregister(ctx);
         StopGuardThread(ctx);
-        if (ctx->GpuPresent) SwdGpuDisconnect(ctx);
+        if (ctx->GpuPresent || ctx->IddGpu) SwdGpuDisconnect(ctx);
         TvStop(ctx);
         DpUnmap();
         UnmapFb(ctx);
@@ -2003,11 +2008,16 @@ NTSTATUS SwdSetPointerShape(IN_CONST_HANDLE hAdapter, IN_CONST_PDXGKARG_SETPOINT
     return STATUS_NOT_SUPPORTED;
 }
 
+static VOID SwdPresentForward(PSWD_CONTEXT Ctx, const DXGKARG_PRESENT_DISPLAYONLY *Present,
+                              BOOLEAN Tv, LONG Index, LONG W, LONG H,
+                              D3DKMDT_VIDPN_PRESENT_PATH_ROTATION Rotation,
+                              BOOLEAN IdentityGpu, BOOLEAN Full);
+#include "swd-idd.inc"
+
 static NTSTATUS ImplEscape(IN_CONST_HANDLE hAdapter, IN_CONST_PDXGKARG_ESCAPE pEscape)
 {
-    UNREFERENCED_PARAMETER(hAdapter);
-    UNREFERENCED_PARAMETER(pEscape);
-    return STATUS_NOT_SUPPORTED;
+    /* 1.11.0 (W8b3a): SwitchIdd version query and frames */
+    return SwdIddEscape((PSWD_CONTEXT)hAdapter, pEscape);
 }
 
 /* --- VidPN */
@@ -2552,6 +2562,8 @@ NTSTATUS SwdPresentDisplayOnly(IN_CONST_HANDLE hAdapter, IN_CONST_PDXGKARG_PRESE
     if (!ctx->FbVa || !ctx->Visible[sid] || ctx->SystemDisplay) return STATUS_SUCCESS;
     toPanel = ctx->Active && ctx->PanelSrc == sid;
     toTv = ctx->Extend ? (ctx->TvSrc == sid) : toPanel;   /* without Extend: the 1.3.0 mirror */
+    /* 1.11.0 (W8b3a): the panel shows the IDD picture while its frames arrive */
+    if (toPanel && SwdIddOwnsPanel()) toPanel = FALSE;
     if (!toPanel && !toTv) return STATUS_SUCCESS;
     if (pPresent->BytesPerPixel != 4 || pPresent->Pitch <= 0 || !pPresent->pSource) {
         st = STATUS_INVALID_PARAMETER;

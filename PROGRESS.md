@@ -58,3 +58,4 @@
 - [ ] 未確認: WDK ビルド・clang のホストテスト(この環境に無い)・実機。マージした 3 ドライバは Actions で通るか要確認
 - [ ] 未対応: TegraGpu(ruje 由来)を ruje 最新(`windows/adapter.c` `adapter_reset.c` ほか)へ合わせる件。ABI ヘッダは `16e0b75` と一致済み。PDE(64KiB と 128KiB)・SMMU の照合も残り
 - [ ] 未対応: app/SwitchCenter(上流 0.9.2)と hayato の UEFI R445H(DP Alt / hekate 音声)は取り込んでいない
+- [x] 2026-12-10: test ブランチに上流の最新を取り込み(hayato41200 main `da18c18`、ruje0504-2 hdh001 `88f80ab`、ACPI R447/R448、全ブランチ確認)。ホストテストとリポジトリ内チェックは通過。ビルド(WDK)・実機・DSDT の iasl コンパイルは未確認。GTDT Always-on は winx 側に要反映、SwitchRender/SwitchIdd は CI 未統合。詳細は `_UPSTREAM-SYNC-20261210-ja.md`

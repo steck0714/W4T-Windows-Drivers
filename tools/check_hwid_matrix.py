@@ -19,10 +19,12 @@ INBOX = {"PNP0D10", "PNP0D20", "PNP0D40", "NVD0D40", "ACPI0007", "ACPI0011"}
 RUNTIME_OK = {
     "SWOA0D03": "Erista Wi-Fi: published only with -D SWITCH_WIFI_ERISTA",
     "SWOA0D01": "Wi-Fi/Wlan: published only with -D SWITCH_WIFI_RUNTIME (header macro SWIFI_ACPI_HID)",
-    "SWOA0F01": "GPU: published only with -D SWITCH_LITE_GPU (macro T214_GPU_ACPI_ID)",
+    "SWOA0F01": "GPU: published only with -D SWITCH_LITE_GPU (macro T214_GPU_ACPI_ID) or -D SWITCH_HAYATO_GPU (acpi/t210/hayato-swoa.asl.inc)",
     "SWOA0F02": "Erista GPU: published only with -D SWITCH_ERISTA_GPU (acpi/t210)",
     "SWOA0902": "Lite SIO: Lite-only build flag",
-    "SWOA0E01": "Erista display (switchdisplay): the DISP node comes from UEFI R408+ (winx), not from this repo's DSDT copy",
+    "SWOA0E01": "Erista display (switchdisplay): published only with -D SWITCH_HAYATO_DISPLAY (acpi/t210/hayato-swoa.asl.inc); otherwise the DISP node comes from UEFI R408+ (winx)",
+    "SWITCHWOARENDER": "SwitchRender: root-enumerated (Root\\SwitchWoaRender), created by the Switch-Render kit; no ACPI node",
+    "SWITCHWOAIDD": "SwitchIdd: root-enumerated (Root\\SwitchWoaIdd), created by the Switch-Render kit; no ACPI node",
 }
 
 def dsdt_ids(text):

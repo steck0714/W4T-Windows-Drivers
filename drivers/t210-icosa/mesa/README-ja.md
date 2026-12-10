@@ -17,6 +17,7 @@ H3 の段階で使う Mesa（Vulkan の NVK）への修正と、ビルドの設�
     - 3D の初期化で MME shadow RAM を TRACK_WITH_FILTER にし、CB0 はマクロを通さず直接選ぶ（`nvk_cmd_draw.c`）。どちらも原因の切り分け中に入れたもので、効果は確かめていないが、試験に通った形のまま残している。
     - コピーエンジンでの待ち合わせ（長さ 0 のコピー）の前に、読み書きのアドレスをゼロページに向ける（`nvk_cmd_buffer.c`）。同上。
   - 調査用: `SWGPU_TRACE=<file>` で nvkmd/swgpu の投入・待ち・同期・メモリー確保・VM_BIND を記録し、例外が起きたらモジュールとオフセットを残す。このとき `vk_error*()` のメッセージも stderr に出す。
+  - 調査用（W8b3、キット 0.26.4）: `C:\Users\Public\swidd\swgpu-diag.txt` があるとき、直前の命令列 64 個・VM_BIND 256 回・投入とフェンスの対応を覚えておく。ドライバーがコンテキストを失ったと伝えたら、`C:\Users\Public\swidd\fault-<exe>-<pid>-<n>.txt` に書き出す（命令列は `vk_push_print` で読める形にする）。
   - `nvkmd_swgpu.c`: 長さ 0 の投入は飛ばす。ドライバーが「使用中」や「掃除の時間切れ」を返したら、VM_BIND と EXEC をやり直す。
 - `buildenv/` … ビルド環境の設定。
   - `env.ps1` … dot-source して使う（PATH、Rust、`PYTHONUTF8=1` など）。
@@ -75,3 +76,11 @@ H3 の段階で使う Mesa（Vulkan の NVK）への修正と、ビルドの設�
 - 試験: `vkh5 19`（キャッシュ付きメモリーを GPU と CPU で 40 回やり取りして全部確かめる）、キットの `Present.cmd`。
 - 実機（2026-12-04）: vkcube 960x540 約 53 → 115 fps、D3D11 ウィンドウ表示 81 → 126 fps、OpenGL 65 fps、Feat 14/14、キャッシュ試験 0/40 ずれ。
 - 残り: GPU の完了待ち（約 2 ms）と StretchBlt（約 1.4 ms）。
+
+## x64 版のビルド（★B）
+
+- NVK: `cross-x64.ini`（`cross-arm64.ini` の aarch64 を x86_64 に変え、bindgen に `-resource-dir=C:/Program Files/LLVM/lib/clang/23` を足したもの）で `build-x64` を作る。オプションは ARM64 と同じ。PATH に `build-host` の `mesa_clc` / `vtn_bindgen2` と `C:\msys64\mingw64in` を足す。
+- libelf: MSYS2 の `mingw-w64-clang-x86_64-libelf` を `deps\libelf-x64` に置く（NVK には必須）。
+- Vulkan ローダーと vkcube: `vk	oolchain-x64.cmake` で `b-loader-x64` / `b-cube-x64`。
+- DXVK: `dxvkuild-winx64-llvm.txt`（llvm-mingw）で `build-dxvk-x64`。
+- 試験アプリ: `x86_64-w64-mingw32-clang` で vkh5 / d3dh6 / d3dh6w を `buildktest-x64` に。
