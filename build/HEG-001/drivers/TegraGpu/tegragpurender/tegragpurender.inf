@@ -5,7 +5,7 @@ Class=ComputeAccelerator
 ClassGuid={F01A9D53-3FF6-48D2-9F97-C8A7004BE10C}
 Provider=%Mfg%
 CatalogFile=tegragpurender.cat
-DriverVer=12/06/2026,0.1.0.150
+DriverVer=12/10/2026,0.1.0.151
 PnpLockdown=1
 
 [DestinationDirs]
