@@ -168,7 +168,7 @@ if ($needFetch) {
   Log ($out.TrimEnd())
   Log "fwfetch exit code $code"
 } else {
-  Log "profile $Profile: all firmware files present and matching fw-lock.json, nothing to do"
+  Log "profile ${Profile}: all firmware files present and matching fw-lock.json, nothing to do"
 }
 
 # ---- 4. check again; only a clean state earns the marker -----------------------------------------------------------
