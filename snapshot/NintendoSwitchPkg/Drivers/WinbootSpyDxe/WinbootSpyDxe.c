@@ -10,7 +10,8 @@
   plus an ordered event list (file opens, LoadImage/StartImage, ExitBootServices), every BlockIo handle
   with its device path / partition info, configuration tables and a memory map summary.
   The text is rewritten to \winboot_spy.log of the volume that holds \EFI or \bootmgr.efi, once a
-  second while something changed (and just before ExitBootServices).
+  second while something changed. ExitBootServices is recorded in memory only: file I/O there could
+  invalidate the caller's latest memory-map key.
 
   SPDX-License-Identifier: BSD-2-Clause-Patent
 **/
@@ -110,6 +111,7 @@ STATIC EFI_GET_TIME               OrigGetTime;
 
 STATIC VOID Flush (BOOLEAN Final);
 STATIC VOID ConsoleSummary (VOID);
+STATIC EFI_STATUS UpdateRuntimeServiceHooks (BOOLEAN InstallHooks);
 
 STATIC VOID UcsToAscii (CONST CHAR16 *S, CHAR8 *D, UINTN Max)
 {
@@ -237,10 +239,37 @@ STATIC EFI_STATUS EFIAPI HGetMemoryMap (UINTN *Sz, EFI_MEMORY_DESCRIPTOR *Map, U
 STATIC EFI_STATUS EFIAPI HExitBS (EFI_HANDLE IH, UINTN Key)
 {
   EFI_STATUS S;
+
+  // DXE image code is Boot Services memory. Remove our Runtime Services wrappers before
+  // ExitBootServices so the OS never inherits pointers into this unloadable image.
+  S = UpdateRuntimeServiceHooks (FALSE);
+  if (EFI_ERROR (S)) {
+    return S;
+  }
+
+  // The periodic logger performs filesystem I/O and can allocate memory. Stop it
+  // before forwarding the loader's memory-map key to the real ExitBootServices.
+  if (mTimer != NULL) {
+    S = gBS->SetTimer (mTimer, TimerCancel, 0);
+    if (EFI_ERROR (S)) {
+      UpdateRuntimeServiceHooks (TRUE);
+      return S;
+    }
+  }
+
   Event (K_STARTIMAGE, EFI_SUCCESS, "ExitBootServices called");
-  Flush (TRUE);
   S = OrigExitBS (IH, Key);
-  if (EFI_ERROR (S)) Note (K_STARTIMAGE, S, NULL, "ExitBootServices", Key, 0);
+  if (EFI_ERROR (S)) {
+    // ExitBootServices can fail (for example, a stale map key). Boot Services are still
+    // available then, so restore instrumentation for the loader's next attempt.
+    if (EFI_ERROR (UpdateRuntimeServiceHooks (TRUE))) {
+      DEBUG ((DEBUG_ERROR, "WinbootSpy: could not restore Runtime Services hooks after failed ExitBootServices\n"));
+    }
+    if (mTimer != NULL) {
+      gBS->SetTimer (mTimer, TimerPeriodic, 10000000);
+    }
+    Note (K_STARTIMAGE, S, NULL, "ExitBootServices", Key, 0);
+  }
   return S;
 }
 
@@ -268,6 +297,24 @@ STATIC EFI_STATUS EFIAPI HGetTime (EFI_TIME *T, EFI_TIME_CAPABILITIES *C)
   EFI_STATUS S = OrigGetTime (T, C);
   if (EFI_ERROR (S)) Note (K_GETTIME, S, NULL, NULL, 0, 0);
   return S;
+}
+
+STATIC EFI_STATUS UpdateRuntimeServiceHooks (BOOLEAN InstallHooks)
+{
+  if (InstallHooks) {
+    gRT->GetVariable         = HGetVariable;
+    gRT->SetVariable         = HSetVariable;
+    gRT->QueryVariableInfo   = HQueryVariableInfo;
+    gRT->GetTime             = HGetTime;
+  } else {
+    gRT->GetVariable         = OrigGetVariable;
+    gRT->SetVariable         = OrigSetVariable;
+    gRT->QueryVariableInfo   = OrigQueryVariableInfo;
+    gRT->GetTime             = OrigGetTime;
+  }
+
+  gRT->Hdr.CRC32 = 0;
+  return gBS->CalculateCrc32 (gRT, gRT->Hdr.HeaderSize, &gRT->Hdr.CRC32);
 }
 
 // ---- BlockIo ----
@@ -597,41 +644,101 @@ STATIC VOID EFIAPI TimerTick (EFI_EVENT E, VOID *C)
   Flush (FALSE);
 }
 
+STATIC VOID CaptureOriginalTables (VOID)
+{
+  OrigHandleProtocol = gBS->HandleProtocol;
+  OrigOpenProtocol = gBS->OpenProtocol;
+  OrigLocateProtocol = gBS->LocateProtocol;
+  OrigLocateDevicePath = gBS->LocateDevicePath;
+  OrigLoadImage = gBS->LoadImage;
+  OrigStartImage = gBS->StartImage;
+  OrigAllocatePages = gBS->AllocatePages;
+  OrigAllocatePool = gBS->AllocatePool;
+  OrigGetMemoryMap = gBS->GetMemoryMap;
+  OrigExitBS = gBS->ExitBootServices;
+  OrigGetVariable = gRT->GetVariable;
+  OrigSetVariable = gRT->SetVariable;
+  OrigQueryVariableInfo = gRT->QueryVariableInfo;
+  OrigGetTime = gRT->GetTime;
+}
+
 STATIC VOID HookTables (VOID)
 {
-  OrigHandleProtocol = gBS->HandleProtocol;       gBS->HandleProtocol = HHandleProtocol;
-  OrigOpenProtocol = gBS->OpenProtocol;           gBS->OpenProtocol = HOpenProtocol;
-  OrigLocateProtocol = gBS->LocateProtocol;       gBS->LocateProtocol = HLocateProtocol;
-  OrigLocateDevicePath = gBS->LocateDevicePath;   gBS->LocateDevicePath = HLocateDevicePath;
-  OrigLoadImage = gBS->LoadImage;                 gBS->LoadImage = HLoadImage;
-  OrigStartImage = gBS->StartImage;               gBS->StartImage = HStartImage;
-  OrigAllocatePages = gBS->AllocatePages;         gBS->AllocatePages = HAllocatePages;
-  OrigAllocatePool = gBS->AllocatePool;           gBS->AllocatePool = HAllocatePool;
-  OrigGetMemoryMap = gBS->GetMemoryMap;           gBS->GetMemoryMap = HGetMemoryMap;
-  OrigExitBS = gBS->ExitBootServices;             gBS->ExitBootServices = HExitBS;
-  gBS->Hdr.CRC32 = 0; gBS->CalculateCrc32 (gBS, gBS->Hdr.HeaderSize, &gBS->Hdr.CRC32);
-  OrigGetVariable = gRT->GetVariable;             gRT->GetVariable = HGetVariable;
-  OrigSetVariable = gRT->SetVariable;             gRT->SetVariable = HSetVariable;
-  OrigQueryVariableInfo = gRT->QueryVariableInfo; gRT->QueryVariableInfo = HQueryVariableInfo;
-  OrigGetTime = gRT->GetTime;                     gRT->GetTime = HGetTime;
-  gRT->Hdr.CRC32 = 0; gBS->CalculateCrc32 (gRT, gRT->Hdr.HeaderSize, &gRT->Hdr.CRC32);
+  gBS->HandleProtocol = HHandleProtocol;
+  gBS->OpenProtocol = HOpenProtocol;
+  gBS->LocateProtocol = HLocateProtocol;
+  gBS->LocateDevicePath = HLocateDevicePath;
+  gBS->LoadImage = HLoadImage;
+  gBS->StartImage = HStartImage;
+  gBS->AllocatePages = HAllocatePages;
+  gBS->AllocatePool = HAllocatePool;
+  gBS->GetMemoryMap = HGetMemoryMap;
+  gBS->ExitBootServices = HExitBS;
+  gBS->Hdr.CRC32 = 0;
+  gBS->CalculateCrc32 (gBS, gBS->Hdr.HeaderSize, &gBS->Hdr.CRC32);
+  UpdateRuntimeServiceHooks (TRUE);
 }
 
 EFI_STATUS EFIAPI WinbootSpyEntry (EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable)
 {
+  EFI_STATUS Status;
+
   mU   = AllocateZeroPool (MAXU * sizeof (UENT));
   mEv  = AllocateZeroPool (MAXEV * sizeof (EVENT));
   mFil = AllocateZeroPool (MAXFILE * sizeof (FIL));
   mLog = AllocateZeroPool (LOG_MAX);
-  if (mU == NULL || mEv == NULL || mFil == NULL || mLog == NULL) return EFI_OUT_OF_RESOURCES;
+  if (mU == NULL || mEv == NULL || mFil == NULL || mLog == NULL) {
+    Status = EFI_OUT_OF_RESOURCES;
+    goto Error;
+  }
+
+  // Notifications can run as soon as they are registered; their scan path must
+  // have valid original service pointers before any event can fire.
+  CaptureOriginalTables ();
+
+  Status = gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, NotifyScan, NULL, &mNotifyEv);
+  if (EFI_ERROR (Status)) goto Error;
+  Status = gBS->RegisterProtocolNotify (&gEfiBlockIoProtocolGuid, mNotifyEv, &mReg);
+  if (EFI_ERROR (Status)) goto Error;
+
+  Status = gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, NotifyScan, NULL, &mNotifyEv2);
+  if (EFI_ERROR (Status)) goto Error;
+  Status = gBS->RegisterProtocolNotify (&gEfiSimpleFileSystemProtocolGuid, mNotifyEv2, &mReg2);
+  if (EFI_ERROR (Status)) goto Error;
+
+  Status = gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, TimerTick, NULL, &mTimer);
+  if (EFI_ERROR (Status)) goto Error;
+  Status = gBS->SetTimer (mTimer, TimerPeriodic, 10000000);
+  if (EFI_ERROR (Status)) goto Error;
+
   HookTables ();
-  mInSpy = TRUE; ScanHandles (); mInSpy = FALSE;
-  gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, NotifyScan, NULL, &mNotifyEv);
-  gBS->RegisterProtocolNotify (&gEfiBlockIoProtocolGuid, mNotifyEv, &mReg);
-  gBS->CreateEvent (EVT_NOTIFY_SIGNAL, TPL_CALLBACK, NotifyScan, NULL, &mNotifyEv2);
-  gBS->RegisterProtocolNotify (&gEfiSimpleFileSystemProtocolGuid, mNotifyEv2, &mReg2);
-  gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, TimerTick, NULL, &mTimer);
-  gBS->SetTimer (mTimer, TimerPeriodic, 30000000);
+  mInSpy = TRUE;
+  ScanHandles ();
+  mInSpy = FALSE;
   Event (K_STARTIMAGE, EFI_SUCCESS, "WinbootSpyDxe loaded");
   return EFI_SUCCESS;
+
+Error:
+  if (mTimer != NULL) {
+    gBS->SetTimer (mTimer, TimerCancel, 0);
+    gBS->CloseEvent (mTimer);
+    mTimer = NULL;
+  }
+  if (mNotifyEv2 != NULL) {
+    gBS->CloseEvent (mNotifyEv2);
+    mNotifyEv2 = NULL;
+  }
+  if (mNotifyEv != NULL) {
+    gBS->CloseEvent (mNotifyEv);
+    mNotifyEv = NULL;
+  }
+  if (mU != NULL) FreePool (mU);
+  if (mEv != NULL) FreePool (mEv);
+  if (mFil != NULL) FreePool (mFil);
+  if (mLog != NULL) FreePool (mLog);
+  mU = NULL;
+  mEv = NULL;
+  mFil = NULL;
+  mLog = NULL;
+  return Status;
 }

@@ -698,7 +698,7 @@
   # CPU Services
   ArmPkg/Drivers/CpuDxe/CpuDxe.inf
   ArmPkg/Drivers/TimerDxe/TimerDxe.inf
-  ArmPkg/Drivers/ArmGicDxe/ArmGicDxe.inf
+  ArmPkg/Drivers/ArmGicDxe/ArmGicV2Dxe.inf
   MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
 
   # Display
@@ -770,7 +770,13 @@
 !ifdef SWITCH_WOA
   # hayato41200/Windows-for-Switch: board bring-up (XUSB, USB-C PD, charging, CPU clock, fan,
   # backlight, touch power) + the stock xHCI driver (needs patches/edk2/0001-...).
-  NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
+  NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf {
+!ifdef SWITCH_FAST_INIT
+    <BuildOptions>
+      # build.sh --fast-init: start the board bring-up 0.5 s after load instead of 10 s (UsbPowerAudit.c)
+      GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_FAST_INIT=1
+!endif
+  }
   MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf {
     <LibraryClasses>
       BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf

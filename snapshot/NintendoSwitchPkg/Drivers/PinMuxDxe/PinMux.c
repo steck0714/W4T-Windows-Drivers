@@ -48,7 +48,7 @@ PinMuxDxeInitialize
     Status = gBS->InstallMultipleProtocolInterfaces(
         &ProtoHandle,
         &gTegraPinMuxProtocolGuid,
-        mPinMuxProtocol,
+        &mPinMuxProtocol,
         NULL
     );
 

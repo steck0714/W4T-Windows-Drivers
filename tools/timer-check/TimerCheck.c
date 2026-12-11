@@ -85,8 +85,8 @@ UefiMain (
   Print (L"  CNTFRQ_EL0           : %lu Hz\n", CntFrq);
   Print (L"  TimerLib frequency   : %lu Hz\n", Freq);
   if (Freq != CntFrq) {
-    Print (L"  NOTE: TimerLib frequency != CNTFRQ_EL0. TimerDxe/RTC/SMBIOS use CNTFRQ_EL0.\n");
-    Print (L"        Expected on QEMU with SwitchArchTimerLib; on a Switch it should NOT happen.\n");
+    Print (L"  NOTE: CNTFRQ_EL0 differs from the Tegra platform timer rate.\n");
+    Print (L"        Firmware consumers use the fixed 19.2 MHz platform rate; CNTFRQ_EL0 is diagnostic only.\n");
   }
 
   Check (Freq != 0, "TimerLib frequency is nonzero", Freq, 1);
@@ -106,9 +106,7 @@ UefiMain (
     C1 = ArmGenericTimerGetSystemCount ();
     D  = C1 - C0;
     Print (L"    %lu us: %lu ticks (need >= %lu)", (UINT64)UsCases[I], D, Need);
-    if (CntFrq != 0) {
-      Print (L", real %lu ns", DivU64x64Remainder (MultU64x64 (D, 1000000000ULL), CntFrq, NULL));
-    }
+    Print (L", time at platform rate %lu ns", DivU64x64Remainder (MultU64x64 (D, 1000000000ULL), Freq, NULL));
 
     Print (L"\n");
     Check (D >= Need, "never returns early", D, Need);

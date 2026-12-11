@@ -116,16 +116,29 @@ PatchDsdt (
   }
 
   Xsdt    = (EFI_ACPI_DESCRIPTION_HEADER *)(UINTN)Rsdp->XsdtAddress;
+  if ((Xsdt->Signature != SIGNATURE_32 ('X', 'S', 'D', 'T')) ||
+      (Xsdt->Length < sizeof (*Xsdt))) {
+    return FALSE;
+  }
+
   Entries = (Xsdt->Length - sizeof (*Xsdt)) / sizeof (UINT64);
   for (I = 0; (I < Entries) && (Dsdt == NULL); ++I) {
     Table = (EFI_ACPI_DESCRIPTION_HEADER *)(UINTN)ReadUnaligned64 ((UINT64 *)((UINT8 *)Xsdt + sizeof (*Xsdt) + I * 8));
-    if (Table->Signature == EFI_ACPI_2_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE) {
+    if ((Table != NULL) && (Table->Signature == EFI_ACPI_2_0_FIXED_ACPI_DESCRIPTION_TABLE_SIGNATURE) &&
+        (Table->Length >= OFFSET_OF (EFI_ACPI_2_0_FIXED_ACPI_DESCRIPTION_TABLE, Dsdt) + sizeof (Fadt->Dsdt))) {
       Fadt = (EFI_ACPI_2_0_FIXED_ACPI_DESCRIPTION_TABLE *)Table;
-      Dsdt = (EFI_ACPI_DESCRIPTION_HEADER *)(UINTN)(Fadt->XDsdt != 0 ? Fadt->XDsdt : Fadt->Dsdt);
+      if ((Table->Length >= OFFSET_OF (EFI_ACPI_2_0_FIXED_ACPI_DESCRIPTION_TABLE, XDsdt) + sizeof (Fadt->XDsdt)) &&
+          (Fadt->XDsdt != 0)) {
+        Dsdt = (EFI_ACPI_DESCRIPTION_HEADER *)(UINTN)Fadt->XDsdt;
+      } else {
+        Dsdt = (EFI_ACPI_DESCRIPTION_HEADER *)(UINTN)Fadt->Dsdt;
+      }
     }
   }
 
-  if (Dsdt == NULL) {
+  if ((Dsdt == NULL) ||
+      (Dsdt->Signature != SIGNATURE_32 ('D', 'S', 'D', 'T')) ||
+      (Dsdt->Length < sizeof (*Dsdt))) {
     return FALSE;
   }
 
@@ -182,7 +195,7 @@ SdAutoEntry (
 {
   return gBS->CreateEventEx (
                 EVT_NOTIFY_SIGNAL,
-                TPL_CALLBACK,
+                TPL_APPLICATION,
                 OnReadyToBoot,
                 NULL,
                 &gEfiEventReadyToBootGuid,

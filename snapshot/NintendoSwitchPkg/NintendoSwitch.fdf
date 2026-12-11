@@ -70,7 +70,7 @@ READ_LOCK_STATUS   = TRUE
 
     # Next, install cpu protocol and enable the interrupt controller
     INF ArmPkg/Drivers/CpuDxe/CpuDxe.inf
-    INF ArmPkg/Drivers/ArmGicDxe/ArmGicDxe.inf
+    INF ArmPkg/Drivers/ArmGicDxe/ArmGicV2Dxe.inf
   }
 
   # Architecture services (PI Stage)
@@ -92,7 +92,7 @@ READ_LOCK_STATUS   = TRUE
   # ARM CPU
   INF ArmPkg/Drivers/CpuDxe/CpuDxe.inf
   INF ArmPkg/Drivers/TimerDxe/TimerDxe.inf
-  INF ArmPkg/Drivers/ArmGicDxe/ArmGicDxe.inf
+  INF ArmPkg/Drivers/ArmGicDxe/ArmGicV2Dxe.inf
   INF MdeModulePkg/Universal/WatchdogTimerDxe/WatchdogTimer.inf
 
 !ifdef SWITCH_LITE_SYSTEM

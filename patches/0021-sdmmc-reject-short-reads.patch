@@ -1,0 +1,61 @@
+diff --git a/Drivers/SdMmcDxe/EfiBlkDeviceOp.c b/Drivers/SdMmcDxe/EfiBlkDeviceOp.c
+--- a/Drivers/SdMmcDxe/EfiBlkDeviceOp.c
++++ b/Drivers/SdMmcDxe/EfiBlkDeviceOp.c
+@@ -131,8 +131,9 @@
+     while (DataLen > ReadSize) 
+     {
+         Ret = mmc_bread((DataAddr / BlockSize), (ReadSize / BlockSize), (VOID *) Sptr);
+-        if (Ret == 0)
++        if (Ret != ReadSize / BlockSize)
+         {
++            DEBUG((EFI_D_ERROR, "mmc_bread returned %u blocks, expected %u\n", Ret, ReadSize / BlockSize));
+             // Attempt to reduce the block size
+             if (OpBlkSize > 1)
+             {
+@@ -155,8 +156,9 @@
+     if (DataLen)
+     {
+         Ret = mmc_bread((DataAddr / BlockSize), (DataLen / BlockSize), (VOID *) Sptr);
+-        if (Ret == 0)
++        if (Ret != DataLen / BlockSize)
+         {
++            DEBUG((EFI_D_ERROR, "mmc_bread returned %u blocks, expected %u\n", Ret, DataLen / BlockSize));
+             // Attempt to reduce the block size
+             if (OpBlkSize > 1)
+             {
+diff --git a/Drivers/SdMmcDxe/MmcHostOp.c b/Drivers/SdMmcDxe/MmcHostOp.c
+--- a/Drivers/SdMmcDxe/MmcHostOp.c
++++ b/Drivers/SdMmcDxe/MmcHostOp.c
+@@ -910,7 +910,10 @@
+ 		return 0;
+ 
+ 	err = mmc_select_hwpart(block_dev->hwpart);
+-	if (err) goto exit;
++	if (err) {
++		SdLog (L"[SDDIAG] mmc_select_hwpart failed: %d\r\n", err);
++		goto exit;
++	}
+ 
+ 	// CMD16 only when the block length actually changes (it used to be sent on every request).
+ 	if (mBlkLenSet != (int) mmc->read_bl_len)
+@@ -939,7 +942,7 @@
+ 
+ 	return blkcnt;
+ exit:
+-	return err;
++	return 0; // Block-I/O contract: return the full block count or zero, never an errno as a short-read count.
+ }
+ 
+ // ---- Write path (CMD24/CMD25). UNTESTED on hardware. ----
+diff --git a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c
++++ b/Drivers/SdMmcDxe/SdMmc.c
+@@ -1251,7 +1251,7 @@
+ 		for (UINTN i = 0; i <= MIN(mBlkDesc.lba - 1, 50); i++)
+ 		{
+ 			int blk = mmc_bread(i, 1, &BlkDump);
+-			if (blk)
++			if (blk == 1)
+ 			{
+ 				if (BlkDump[510] == 0x55 && BlkDump[511] == 0xAA)
+ 				{

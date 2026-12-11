@@ -42,6 +42,8 @@ DEL_PCD = ['PcdConOutUgaSupport', 'PcdRelocateVectorTable', 'PcdVFPEnabled', 'Pc
 
 text = {f: f.read_text() for f in (dsc, fdf, dsdt)}
 fail = []
+timer_counter_file = None
+timer_counter_text = None
 for f, why, rx, rep, mn in R:
     new, n = re.subn(rx, rep, text[f], flags=re.M)
     print(f"[{n}] {why}")
@@ -78,7 +80,31 @@ for dev in ('GPI0', 'BAT0', 'I2C3', 'TCH0', 'FAN0'):
     print(f'[{n}] Device ({dev}) definitions')
     if n != 1: fail.append(f'{dev} is defined {n} times in the DSDT (expected 1)')
 
+# 202402's ArmArchTimerLib honored PcdArmArchTimerFreqInHz. From 202602 onward,
+# ArmGenericTimerGetTimerFreq() reads CNTFRQ_EL0 directly. On Tegra210/T210B01,
+# the counter rate is 19.2 MHz; do not write CNTFRQ_EL0 from EL1/EL2, but make
+# every DXE consumer (TimerDxe, RTC, SMBIOS) report the same SoC-defined rate as
+# SwitchArchTimerLib. The match is deliberately strict so an EDK2 source change
+# cannot silently leave mixed timer frequencies in the firmware.
+if edk2 is not None:
+    timer_counter_file = edk2 / 'ArmPkg' / 'Library' / 'ArmGenericTimerPhyCounterLib' / 'ArmGenericTimerPhyCounterLib.c'
+    if not timer_counter_file.is_file():
+        fail.append(f'missing EDK2 physical timer counter source: {timer_counter_file}')
+    else:
+        timer_counter_text = timer_counter_file.read_text()
+        timer_counter_text, n = re.subn(
+            r'(UINTN\s+EFIAPI\s+ArmGenericTimerGetTimerFreq\s*\(\s*VOID\s*\)\s*\{\s*return\s+)ArmReadCntFrq\s*\(\s*\)\s*;',
+            r'\g<1>19200000U;',
+            timer_counter_text,
+            count=1,
+        )
+        print(f'[{n}] pin Tegra210/T210B01 generic timer rate to 19.2 MHz')
+        if n != 1:
+            fail.append('ArmGenericTimerGetTimerFreq implementation changed; review timer frequency before building')
+
 if fail:
     print('MIGRATION FAILED:\n  ' + '\n  '.join(fail)); sys.exit(1)
 for f, t in text.items(): f.write_text(t)
+if timer_counter_file is not None and timer_counter_text is not None:
+    timer_counter_file.write_text(timer_counter_text)
 print('migration ok')

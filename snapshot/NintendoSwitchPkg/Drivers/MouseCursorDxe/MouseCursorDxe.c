@@ -102,6 +102,44 @@ typedef struct {
 STATIC MOUSE_REC  mRec[MAX_MICE];
 
 STATIC
+INT32
+SaturatingAddInt32 (
+  IN INT32  A,
+  IN INT32  B
+  )
+{
+  INT64  Sum;
+
+  Sum = (INT64)A + B;
+  if (Sum > MAX_INT32) {
+    return MAX_INT32;
+  }
+
+  if (Sum < MIN_INT32) {
+    return MIN_INT32;
+  }
+
+  return (INT32)Sum;
+}
+
+STATIC
+INT32
+ClampInt64ToInt32 (
+  IN INT64  Value
+  )
+{
+  if (Value > MAX_INT32) {
+    return MAX_INT32;
+  }
+
+  if (Value < MIN_INT32) {
+    return MIN_INT32;
+  }
+
+  return (INT32)Value;
+}
+
+STATIC
 BOOLEAN
 IsTouchPointerHandle (
   IN EFI_HANDLE  Handle
@@ -360,7 +398,7 @@ Accel (
 
   Gain = 256 + (INT64)Speed * ACCEL_STEP;
   V    = (INT64)Counts * PIXELS_PER_RES * Gain / (INT64)Res;     // counts -> pixels * 256
-  return (INT32)V;
+  return ClampInt64ToInt32 (V);
 }
 
 STATIC
@@ -386,6 +424,8 @@ PollMouse (
   BOOLEAN                      AnyLeft, AnyRight;
   INT32                        Dx, Dy, OldX, OldY;
   UINT32                       Speed;
+  UINT64                       AbsX, AbsY, Speed64;
+  INT64                        NewX, NewY, DeltaX, DeltaY;
   UINT64                       ResX, ResY;
 
   mTick++;
@@ -416,6 +456,10 @@ PollMouse (
     mDrawnW     = 0;
     mDrawnH     = 0;
     ModeChanged = TRUE;
+    if ((mModeW == 0) || (mModeH == 0) || (mModeW > MAX_INT32) || (mModeH > MAX_INT32)) {
+      mActive = FALSE;
+      return;
+    }
     if (mActive || mHiddenByTouch) {
       mX = (INT32)(mModeW / 2);
       mY = (INT32)(mModeH / 2);
@@ -544,8 +588,8 @@ PollMouse (
       R->PendY = 0;
     }
 
-    R->PendX  += St.RelativeMovementX;
-    R->PendY  += St.RelativeMovementY;
+    R->PendX   = SaturatingAddInt32 (R->PendX, St.RelativeMovementX);
+    R->PendY   = SaturatingAddInt32 (R->PendY, St.RelativeMovementY);
     R->Left    = St.LeftButton;
     R->Right   = St.RightButton;
     R->Pending = TRUE;
@@ -572,14 +616,20 @@ PollMouse (
 
     OldX = mX;
     OldY = mY;
-    Speed = (UINT32)((St.RelativeMovementX < 0 ? -St.RelativeMovementX : St.RelativeMovementX) +
-                     (St.RelativeMovementY < 0 ? -St.RelativeMovementY : St.RelativeMovementY));
-    Dx = Accel (St.RelativeMovementX, Speed, ResX) + mFracX;
-    Dy = Accel (St.RelativeMovementY, Speed, ResY) + mFracY;
+    AbsX = (St.RelativeMovementX < 0) ? (UINT64)(-(INT64)St.RelativeMovementX) : (UINT64)St.RelativeMovementX;
+    AbsY = (St.RelativeMovementY < 0) ? (UINT64)(-(INT64)St.RelativeMovementY) : (UINT64)St.RelativeMovementY;
+    Speed64 = AbsX + AbsY;
+    Speed = (Speed64 > MAX_UINT32) ? MAX_UINT32 : (UINT32)Speed64;
+    Dx = ClampInt64ToInt32 ((INT64)Accel (St.RelativeMovementX, Speed, ResX) + mFracX);
+    Dy = ClampInt64ToInt32 ((INT64)Accel (St.RelativeMovementY, Speed, ResY) + mFracY);
 
     mActive = TRUE;
-    mX     += Dx / 256;                           // C division truncates toward zero, the remainder keeps its sign
-    mY     += Dy / 256;
+    DeltaX = Dx / 256;                            // C division truncates toward zero, the remainder keeps its sign
+    DeltaY = Dy / 256;
+    NewX = (INT64)mX + DeltaX;
+    NewY = (INT64)mY + DeltaY;
+    mX = (NewX < 0) ? 0 : ((NewX >= mModeW) ? (INT32)mModeW - 1 : (INT32)NewX);
+    mY = (NewY < 0) ? 0 : ((NewY >= mModeH) ? (INT32)mModeH - 1 : (INT32)NewY);
     mFracX  = Dx % 256;
     mFracY  = Dy % 256;
     if (mX < 0) {

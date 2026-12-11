@@ -56,6 +56,10 @@
 #define HOST_CONTROLLER_OPERATION_REG_SIZE  0x44
 TEGRA210_UBOOT_CLOCK_MANAGEMENT_PROTOCOL* mClkProtocol;
 FDT_USB mPriv;
+STATIC EFI_EVENT              mUsbQuiesceEvent;
+STATIC EFI_EVENT              mBmPollEvent;
+STATIC EFI_CPU_ARCH_PROTOCOL *mUsbDiagCpu;
+STATIC BOOLEAN                mUsbDiagHandlerInstalled;
 
 /*
  * Tegra210 USB1 (USBD / UTMIP) bring-up.
@@ -189,7 +193,7 @@ UsbOr (UINTN Off, UINT32 Bits)
 // Does not touch the USB block, so it is safe with PLLU stopped.
 //
 STATIC
-VOID
+BOOLEAN
 UsbEnablePllu (VOID)
 {
   UINT32 Cfg;
@@ -210,19 +214,21 @@ UsbEnablePllu (VOID)
 
   if (Retries == 0) {
     DEBUG ((DEBUG_ERROR, "USB: PLLU did not lock\n"));
+    return FALSE;
   }
 
   udelay (8);
 
   // Enable PLLU USB/HSIC/ICUSB/48M outputs.
   ClkWr (CLK_RST_PLLU_BASE, ClkRd (CLK_RST_PLLU_BASE) | 0x2E00000);
+  return TRUE;
 }
 
 //
 // hekate clock_enable_utmipll(): 38.4 MHz * 25 / 1 = 960 MHz.
 //
 STATIC
-VOID
+BOOLEAN
 UsbEnableUtmipll (VOID)
 {
   UINT32 Retries;
@@ -241,7 +247,10 @@ UsbEnableUtmipll (VOID)
 
   if (Retries == 0) {
     DEBUG ((DEBUG_ERROR, "USB: UTMIPLL did not lock\n"));
+    return FALSE;
   }
+
+  return TRUE;
 }
 
 STATIC
@@ -265,14 +274,16 @@ UsbWaitPhyClock (VOID)
 // hekate _usb_init_phy().
 //
 STATIC
-VOID
+EFI_STATUS
 UsbInitPhy (VOID)
 {
   UINT32 SuspCtrl;
   UINT32 FuseCalib;
 
   // PLLU first: the USB1 register block is not accessible without it.
-  UsbEnablePllu ();
+  if (!UsbEnablePllu ()) {
+    return EFI_DEVICE_ERROR;
+  }
 
   // FUSE clock (needed to read the USB calibration fuses below).
   ClkWr (CLK_RST_CLK_ENB_H_SET, 1U << CLK_H_FUSE);
@@ -305,7 +316,9 @@ UsbInitPhy (VOID)
   UsbOr (USB1_PHY_VBUS_SENSORS, 0x1000);
   UsbOr (USB1_PHY_VBUS_SENSORS, 0x800);
 
-  UsbEnableUtmipll ();
+  if (!UsbEnableUtmipll ()) {
+    return EFI_DEVICE_ERROR;
+  }
 
   // Configure UTMIP transceiver cells from the fuses.
   FuseCalib = MmioRead32 (FUSE_BASE_ADDR + FUSE_USB_CALIB);
@@ -382,6 +395,7 @@ UsbInitPhy (VOID)
   udelay (1);
   UsbAnd (USB1_UTMIP_XCVR_CFG1, 0xFFFFFFEF);
   udelay (1);
+  return EFI_SUCCESS;
 }
 
 //
@@ -989,7 +1003,11 @@ ConfigController(
     mPriv.vbus_gpio_valid = true;
     mPriv.clk_done = false;
 
-    UsbInitPhy();
+    Status = UsbInitPhy ();
+    if (EFI_ERROR (Status)) {
+        DEBUG ((DEBUG_ERROR, "USB: PHY initialization failed: %r\n", Status));
+        return Status;
+    }
 
     Status = UsbResetControllerHostMode();
     if (EFI_ERROR(Status))
@@ -1038,6 +1056,14 @@ UsbQuiesceOnExitBootServices (
 {
     UINT32 Val;
 
+    // The exception callback is diagnostic DXE code. Do not leave its address in
+    // the CPU exception dispatcher after Boot Services memory is handed to Windows.
+    if (mUsbDiagHandlerInstalled && (mUsbDiagCpu != NULL)) {
+        mUsbDiagCpu->RegisterInterruptHandler (mUsbDiagCpu, EXCEPT_AARCH64_SYNCHRONOUS_EXCEPTIONS, NULL);
+        mUsbDiagHandlerInstalled = FALSE;
+        mUsbDiagCpu = NULL;
+    }
+
     Val = UsbRd (USB1_PHY_VBUS_SENSORS);
     Val &= ~(VBUSS_B_SESS_VLD_WAKEUP_EN | VBUSS_A_SESS_VLD_WAKEUP_EN | VBUSS_A_VBUS_VLD_WAKEUP_EN);
     UsbWr (USB1_PHY_VBUS_SENSORS, Val);
@@ -1057,6 +1083,11 @@ PciEmulationEntryPoint(
 {
     EFI_STATUS Status;
 
+    mUsbQuiesceEvent = NULL;
+    mBmPollEvent = NULL;
+    mUsbDiagCpu = NULL;
+    mUsbDiagHandlerInstalled = FALSE;
+
     Status = gBS->LocateProtocol(
         &gTegraUBootClockManagementProtocolGuid,
         NULL,
@@ -1071,36 +1102,66 @@ PciEmulationEntryPoint(
     {
         EFI_CPU_ARCH_PROTOCOL *Cpu;
         if (!EFI_ERROR (gBS->LocateProtocol (&gEfiCpuArchProtocolGuid, NULL, (VOID **)&Cpu))) {
-            Cpu->RegisterInterruptHandler (Cpu, EXCEPT_AARCH64_SYNCHRONOUS_EXCEPTIONS, UsbDiagExceptionHandler);
+            Status = Cpu->RegisterInterruptHandler (Cpu, EXCEPT_AARCH64_SYNCHRONOUS_EXCEPTIONS, UsbDiagExceptionHandler);
+            if (!EFI_ERROR (Status)) {
+                mUsbDiagCpu = Cpu;
+                mUsbDiagHandlerInstalled = TRUE;
+            } else {
+                DEBUG ((DEBUG_WARN, "USB: diagnostic exception handler not installed: %r\n", Status));
+            }
         }
     }
 
-    {
-        EFI_EVENT QuiesceEvent;
-        gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_CALLBACK, UsbQuiesceOnExitBootServices, NULL, &QuiesceEvent);
+    Status = gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_CALLBACK,
+                               UsbQuiesceOnExitBootServices, NULL, &mUsbQuiesceEvent);
+    if (EFI_ERROR (Status)) {
+        goto exit;
     }
 
-    {
-        EFI_EVENT BmEvent;
-        if (!EFI_ERROR (gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK,
-                                          Bm92tPollTimer, NULL, &BmEvent))) {
-            gBS->SetTimer (BmEvent, TimerPeriodic, 2500 * 1000);   // every 250 ms
-        }
-
-        // On-screen [USBDIAG] output removed (USB keyboard works).
+    Status = gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK,
+                               Bm92tPollTimer, NULL, &mBmPollEvent);
+    if (EFI_ERROR (Status)) {
+        goto exit;
     }
 
-    return RegisterNonDiscoverableMmioDevice(
+    Status = gBS->SetTimer (mBmPollEvent, TimerPeriodic, 2500 * 1000);   // every 250 ms
+    if (EFI_ERROR (Status)) {
+        goto exit;
+    }
+
+    // Publish the controller only after all resident callbacks are safely armed. If registration
+    // fails, the cleanup below removes them before DXE unloads this image.
+    Status = RegisterNonDiscoverableMmioDevice(
         NonDiscoverableDeviceTypeEhci,
         NonDiscoverableDeviceDmaTypeNonCoherent,
         ConfigureUSBHost,
         NULL,
         1,
-        &mPriv.reg->cap_length, 
+        &mPriv.reg->cap_length,
         0x740
     );
+    if (EFI_ERROR (Status)) {
+        goto exit;
+    }
+
+    // On-screen [USBDIAG] output removed (USB keyboard works).
+    return EFI_SUCCESS;
 
 exit:
+    if (mBmPollEvent != NULL) {
+        gBS->SetTimer (mBmPollEvent, TimerCancel, 0);
+        gBS->CloseEvent (mBmPollEvent);
+        mBmPollEvent = NULL;
+    }
+    if (mUsbQuiesceEvent != NULL) {
+        gBS->CloseEvent (mUsbQuiesceEvent);
+        mUsbQuiesceEvent = NULL;
+    }
+    if (mUsbDiagHandlerInstalled && (mUsbDiagCpu != NULL)) {
+        mUsbDiagCpu->RegisterInterruptHandler (mUsbDiagCpu, EXCEPT_AARCH64_SYNCHRONOUS_EXCEPTIONS, NULL);
+        mUsbDiagHandlerInstalled = FALSE;
+        mUsbDiagCpu = NULL;
+    }
     ASSERT_EFI_ERROR(Status);
     return Status;
 }

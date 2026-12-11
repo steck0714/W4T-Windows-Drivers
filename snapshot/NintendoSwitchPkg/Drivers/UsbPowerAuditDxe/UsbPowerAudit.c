@@ -6240,19 +6240,45 @@ EFI_STATUS EFIAPI UsbPowerAuditEntryPoint (
   IN EFI_HANDLE ImageHandle, IN EFI_SYSTEM_TABLE *SystemTable) {
   EFI_STATUS E;
   EFI_HANDLE StartedHandle = NULL;
-  gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_NOTIFY, R386MaskGpioIrq, NULL, &mR386ExitEvent);
+  EFI_HANDLE DoneHandle = NULL;
+
+  E = gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_NOTIFY,
+                        R386MaskGpioIrq, NULL, &mR386ExitEvent);
+  if (EFI_ERROR (E)) {
+    return E;
+  }
+
   E = gBS->CreateEvent (EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK,
                         RunTest, SystemTable, &mStartEvent);
-  if (EFI_ERROR (E)) return E;
-  gBS->InstallProtocolInterface (&StartedHandle, &mBoardInitStartedGuid, EFI_NATIVE_INTERFACE, NULL);
+  if (EFI_ERROR (E)) {
+    gBS->CloseEvent (mR386ExitEvent);
+    mR386ExitEvent = NULL;
+    return E;
+  }
+
+  E = gBS->InstallProtocolInterface (&StartedHandle, &mBoardInitStartedGuid, EFI_NATIVE_INTERFACE, NULL);
+  if (EFI_ERROR (E)) {
+    gBS->CloseEvent (mStartEvent);
+    mStartEvent = NULL;
+    gBS->CloseEvent (mR386ExitEvent);
+    mR386ExitEvent = NULL;
+    return E;
+  }
+
   E = gBS->SetTimer (mStartEvent, TimerRelative, UPA_START_DELAY_100NS);
   if (EFI_ERROR (E)) {
-    EFI_HANDLE  DoneHandle = NULL;
-
     gBS->CloseEvent (mStartEvent);
-    gBS->InstallProtocolInterface (&DoneHandle, &mBoardInitDoneGuid, EFI_NATIVE_INTERFACE, NULL);   // nothing will run: do not make the boot manager wait
+    mStartEvent = NULL;
+    gBS->CloseEvent (mR386ExitEvent);
+    mR386ExitEvent = NULL;
+    gBS->InstallProtocolInterface (&DoneHandle, &mBoardInitDoneGuid, EFI_NATIVE_INTERFACE, NULL);
+    DEBUG ((DEBUG_WARN, "UsbPowerAudit: delayed initialization could not be armed: %r\n", E));
+    // Keep the image loaded because the Started protocol is already published.
+    // Done tells the platform boot manager that no initialization will run.
+    return EFI_SUCCESS;
   }
-  return E;
+
+  return EFI_SUCCESS;
 }
 
 #ifdef T214_USB_PREPARE

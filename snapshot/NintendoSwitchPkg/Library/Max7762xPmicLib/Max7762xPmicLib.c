@@ -77,6 +77,11 @@ u8 max77620_recv_byte(u32 regAddr)
 	return i2c_recv_byte(I2C_5, 0x3C, regAddr);
 }
 
+static int max77620_recv_byte_status(u32 regAddr, u8 *value)
+{
+	return i2c_recv_byte_status(I2C_5, 0x3C, regAddr, value);
+}
+
 int max77620_regulator_get_status(u32 id)
 {
 	if (id > REGULATOR_MAX)
@@ -97,9 +102,7 @@ int max77620_regulator_config_fps(u32 id)
 
 	const max77620_regulator_t *reg = &_pmic_regulators[id];
 
-	max77620_send_byte(reg->fps_addr, (reg->fps_src << 6) | (reg->pu_period << 3) | (reg->pd_period));
-
-	return 1;
+	return max77620_send_byte(reg->fps_addr, (reg->fps_src << 6) | (reg->pu_period << 3) | (reg->pd_period)) ? 1 : 0;
 }
 
 int max77620_regulator_set_voltage(u32 id, u32 mv)
@@ -115,9 +118,12 @@ int max77620_regulator_set_voltage(u32 id, u32 mv)
 	}
 
 	u32 mult = (mv + reg->mv_step - 1 - reg->mv_min) / reg->mv_step;
-	u8 val = max77620_recv_byte(reg->volt_addr);
+	u8 val;
+	if (!max77620_recv_byte_status(reg->volt_addr, &val))
+		return 0;
 	val = (val & ~reg->volt_mask) | (mult & reg->volt_mask);
-	max77620_send_byte(reg->volt_addr, val);
+	if (!max77620_send_byte(reg->volt_addr, val))
+		return 0;
 	sleep(1000);
 
 	return 1;
@@ -131,13 +137,16 @@ int max77620_regulator_enable(u32 id, int enable)
 	const max77620_regulator_t *reg = &_pmic_regulators[id];
 
 	u32 addr = reg->type == REGULATOR_SD ? reg->cfg_addr : reg->volt_addr;
-	u8 val = max77620_recv_byte(addr);
+	u8 val;
+	if (!max77620_recv_byte_status(addr, &val))
+		return 0;
 	if (enable)
 		val = (val & ~reg->enable_mask) | ((3 << reg->enable_shift) & reg->enable_mask);
 	else
 		val &= ~reg->enable_mask;
 
-	max77620_send_byte(addr, val);
+	if (!max77620_send_byte(addr, val))
+		return 0;
 	sleep(1000);
 
 	return 1;

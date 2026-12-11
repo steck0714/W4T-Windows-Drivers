@@ -85,20 +85,28 @@ SdHighSpeedVerify (
   UINT8    *A, *B;
   BOOLEAN  Ok = TRUE;
 
+  if (Total == 0 || mBlkDesc.blksz == 0) {
+    return FALSE;
+  }
   if (Total < Count) {
     Count = (UINTN) Total;
   }
 
   Bytes = Count * mBlkDesc.blksz;
+  if (Bytes > MAX_UINTN / 2) {
+    SdLog (L"[SDDIAG] HS verify size overflow; using default speed\r\n");
+    return FALSE;
+  }
   A = AllocatePool (Bytes * 2);
   if (A == NULL) {
-    return TRUE;                              // cannot test: do not penalise the card
+    SdLog (L"[SDDIAG] HS verify allocation failed; using default speed\r\n");
+    return FALSE;
   }
 
   B = A + Bytes;
   Lba[0] = 0;
-  Lba[1] = Total / 4;
-  Lba[2] = Total / 2;
+  Lba[1] = MIN (Total / 4, Total - Count);
+  Lba[2] = MIN (Total / 2, Total - Count);
   Lba[3] = Total - Count;
   for (I = 0; I < 4 && Ok; ++I) {
     if (mmc_bread (Lba[I], Count, A) != Count || mmc_bread (Lba[I], Count, B) != Count ||
@@ -1251,7 +1259,7 @@ retry:
 		for (UINTN i = 0; i <= MIN(mBlkDesc.lba - 1, 50); i++)
 		{
 			int blk = mmc_bread(i, 1, &BlkDump);
-			if (blk)
+			if (blk == 1)
 			{
 				if (BlkDump[510] == 0x55 && BlkDump[511] == 0xAA)
 				{

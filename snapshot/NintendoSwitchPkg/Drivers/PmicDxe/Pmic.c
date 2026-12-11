@@ -33,7 +33,13 @@ QueryPowerButton
     VOID
 )
 {
-    return (max77620_recv_byte(MAX77620_REG_ONOFFSTAT) & 0x4);
+    UINT8  OnOffStatus;
+
+    if (!i2c_recv_byte_status (I2C_5, 0x3C, MAX77620_REG_ONOFFSTAT, &OnOffStatus)) {
+        return FALSE;
+    }
+
+    return (BOOLEAN)((OnOffStatus & 0x4) != 0);
 }
 
 STATIC
@@ -60,7 +66,9 @@ EnableRegulator
     UINT32 DeviceId
 )
 {
-    max77620_regulator_enable(DeviceId, 1);
+    if (max77620_regulator_enable (DeviceId, 1) != 1) {
+        DEBUG ((DEBUG_WARN, "PmicDxe: enable regulator %u failed\n", DeviceId));
+    }
 }
 
 STATIC
@@ -71,7 +79,9 @@ DisableRegulator
     UINT32 DeviceId
 )
 {
-    max77620_regulator_enable(DeviceId, 0);
+    if (max77620_regulator_enable (DeviceId, 0) != 1) {
+        DEBUG ((DEBUG_WARN, "PmicDxe: disable regulator %u failed\n", DeviceId));
+    }
 }
 
 

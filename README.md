@@ -10,11 +10,18 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 結果: `out/bl33.bin`, `out/bl33.bin.sha256`, `out/sources.txt`(取得コミット), `out/build.log`
 
 ## 方針
-- 毎回 `work/` を消して全部取り直す。キャッシュ・「あればスキップ」分岐なし。取得/パッチ/移行ルールの失敗は即停止。
+- 毎回リポジトリ内の `work/` と `out/` を作り直して全部取り直す。キャッシュ・「あればスキップ」分岐なし。取得/パッチ/移行ルールの失敗は即停止。削除前にパスを固定値と照合し、シンボリックリンクなら停止する。
 - steck0714 のツリーは 202402 風の DSC と新しい FDF が混在 → `tools/migrate_edk2_202611.py` が規則ごとに変換し、
   空振り（0件変更）はエラー。`tools/check_refs.py` が INF 参照の存在を検査。
 - EfiFs v1.13 と GRUB / gnu-efi はコミット固定＋照合。
 - `make-bl33.py --verify`、XUSB ファーム GUID 非混入チェック、SHA256 出力。
+
+## Erista から Windows を起動する場合
+
+- 既定ビルドは `SWITCH_ACPI_SD_NVTSDHC=1` を有効にし、DSDT に Windows 用 SD ホストを記述する。Erista の SDMMC 初期化は `patches/0004-sdmmc-erista-support.patch` が担当する。
+- EDK2 stable202602 以降の `ArmGenericTimerGetTimerFreq()` は `CNTFRQ_EL0` を直接読み、stable202402 のように `PcdArmArchTimerFreqInHz` を使わない。移行時にT210/T210B01共通の19.2 MHzをタイマー頻度APIへ固定し、TimerDxe・RTC・SMBIOS・TimerLibで値が食い違わないようにする（CNTFRQ_EL0自体には書き込まない）。
+- この構成では `SDLOADAA64*.EFI` を併用しない。SD ホスト ACPI が重複するため。`patches/0019-winx-switchroot-windows-bootaa64.patch` を含むビルドは、メニューに `\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` を候補として出す。ただし、そこから起動した場合にWinX側BCDが選ばれるかは未確認。確実にWinX側BCDを使う配置は、同じ `EFI\Microsoft\Boot` に `bootmgfw.efi` と `BCD` を置いて `Windows (winx bootmgr)` を選ぶ方法。
+- 0019/0020 は現時点で全パッチ適用後のEDK2ビルドと実機起動が未確認。起動前に生成物の `sources.txt` とSHA-256を保存し、既存の `bl33.bin` をバックアップする。
 
 ## 追加した機能 (patches/0001-touch-screenshot-osdetect.patch)
 1. タッチ操作中はマウスカーソルを出さない: タッチドライバが指を置くたびに MouseCursorDxe の `HideForTouch` を呼び、
@@ -49,8 +56,8 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 | `--no-fsdrv` | EfiFs を入れない（FAT のみ）。`check_refs.py` が EfiFs 参照不足で止まる既知の問題あり | — |
 | `--woa` | xHCI + UsbPowerAuditDxe（XUSB ファームを ESP から読む） | 実機未確認 |
 | `--fast-init` | UsbPowerAudit の開始を 10 秒 → 0.5 秒、青画面抑止（`--woa` 必須、patch 0014/0015） | 実機未確認 |
-| `--sd-fast` | SdMmc 50 MHz ハイスピード + 25 MHz への自動フォールバック（patch 0016） | 実機未確認 |
-| `--erista-gpu` | DSDT に `ACPI\SWOA0F02`（Erista GPU）を追加 | iasl のみ確認 |
+| `--sd-fast` | SdMmc 50 MHz ハイスピード + 25 MHz への自動フォールバック。低速で読めた後、同じデータを高速で再検証できれば高速へ復帰。読み取り要求は最大256 KiB（patch 0016/0022/0023/0024） | 実機未確認 |
+| `--erista-gpu` | T210/Icosa ボードプロファイルを選び、DSDT に `ACPI\SWOA0F02`（Erista GPU）を追加 | iasl のみ確認 |
 | `--ruje-uefi` | ruje0504-2/winx に steck をマージしたものを土台にする | 静的検証のみ |
 | `--erista-dock` | 純正ドック表示（`--ruje-uefi --woa --erista-gpu` を含む） | 実機未確認 |
 | `--erista-wifi` | 内蔵 Wi‑Fi 引き継ぎ（`--erista-dock` と併用可） | 実機未確認 |
@@ -66,18 +73,14 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。
 
 ## TimerLib（`patches/0003-switch-arch-timerlib.patch`）
-- edk2-stable202611 の `ArmArchTimerLib` は、遅延計算の周波数を CNTFRQ_EL0 から読む（202402 は `PcdArmArchTimerFreqInHz`）。
-  EL3 側が CNTFRQ_EL0 を 19.2 MHz にしていない場合に備え、`NintendoSwitchPkg/Library/SwitchArchTimerLib`（本家との差は周波数 19.2 MHz 固定と関数の STATIC 化だけ）を TimerLib にする。
-- 変わらないもの: `TimerDxe`（10 ms 周期割り込み）・RTC（Max77620 / Virtual）・`SmBiosTableDxe` は、202402 のときと同じく CNTFRQ_EL0 を読む。
-  実機の CNTFRQ_EL0 が 19200000 でないと、TimerLib（固定値）とこれらの間でずれる。確かめるには `tools/timer-check` を UEFI Shell で実行する（下記）。
-- 確認したこと: `./build.sh` のフルビルド（`-Wall -Werror`、警告なし、FVMAIN_COMPACT 88%、`make-bl33.py --verify` OK）。リンクされるのは SwitchArchTimerLib のみで、本家 ArmArchTimerLib は 0 件。
-  QEMU（AArch64 virt、GICv2、Cortex-A57）上の UEFI Shell で `tools/timer-check/run-qemu.sh` を実行し、SwitchArchTimerLib 版・本家版とも 27 項目 PASS。ライブラリ内部だけ周波数を半分にした改変版は 15 件 FAIL になる（検出できることの確認）。
-- 確認していないこと: 実機、bl33.bin の起動（QEMU では動かせない）。QEMU は CNTFRQ_EL0 が 62.5 MHz なので、固定 19.2 MHz の遅延は実時間で約 3.3 倍短くなる。これは想定どおりの挙動で、Switch では一致するはず。
+- edk2-stable202602 以降の `ArmArchTimerLib` は `CNTFRQ_EL0` を直接読む（202402 は `PcdArmArchTimerFreqInHz` を優先）。移行時に `ArmGenericTimerGetTimerFreq()` も19.2 MHzへ固定し、TimerDxe・RTC・SMBIOSを含む利用側を同じ値にそろえる。CNTFRQ_EL0へは書き込まない。
+- `tools/timer-check` はCNTFRQ_EL0を診断表示し、経過時間換算にはプラットフォーム周波数を使う。レジスタ値とAPI値の差だけで失敗とはしない。
+- 変更後のEDK2フルビルド、QEMU計測、実機計測は未実施。以前の27項目PASSは、ArmGenericTimerCounterLibを固定周波数にする前の結果なので、今回の変更の検証結果としては扱わない。
 
 ### tools/timer-check
-`TimerCheck.efi`（TimerLib の検査と CNTFRQ_EL0 / CurrentEL の表示）。最終行は `RESULT: PASS` または `RESULT: FAIL (n)`。何も書き込まず、リセットもしない。
+`TimerCheck.efi`（TimerLib の検査とCNTFRQ_EL0 / CurrentELの診断表示）。最終行は `RESULT: PASS` または `RESULT: FAIL (n)`。CNTFRQ_EL0の不一致は診断情報で、何も書き込まず、リセットもしない。
 - 仮想環境: `./build.sh` のあとで `tools/timer-check/run-qemu.sh`（要: `qemu-system-arm qemu-efi-aarch64 efi-shell-aa64 mtools dosfstools`）。`out/timer-check/` に FAT イメージ・両版の .efi・シリアルログが出る。
-- 実機（土曜の確認）: `out/timer-check/TimerCheck-switch.efi` を SD の FAT 側に置き、UEFI Shell から実行して `CNTFRQ_EL0` の行を見る。
+- 実機（未確認）: `out/timer-check/TimerCheck-switch.efi` を SD の FAT 側に置き、UEFI Shell から実行して周波数と遅延計測を確認する。
 
 ## snapshot/
 `snapshot/NintendoSwitchPkg` は実際のビルドが読んだ winx のファイルだけ（tools/make_snapshot.py で抽出）。パッチと202611移行を適用済み。

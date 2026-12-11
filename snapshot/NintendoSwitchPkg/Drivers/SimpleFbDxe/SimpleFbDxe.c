@@ -108,6 +108,73 @@ STATIC BOOLEAN                                mRotatedActive;
 #define MODE_ROTATED  0
 #define MODE_NATIVE   1
 
+STATIC
+BOOLEAN
+IsBltRectangleValid (
+  IN UINTN  X,
+  IN UINTN  Y,
+  IN UINTN  Width,
+  IN UINTN  Height,
+  IN UINTN  SurfaceWidth,
+  IN UINTN  SurfaceHeight
+  )
+{
+  return (BOOLEAN)(
+                    (X <= SurfaceWidth) &&
+                    (Y <= SurfaceHeight) &&
+                    (Width <= SurfaceWidth - X) &&
+                    (Height <= SurfaceHeight - Y)
+                    );
+}
+
+STATIC
+EFI_STATUS
+ValidateBltBuffer (
+  IN CONST VOID  *Buffer,
+  IN UINTN  X,
+  IN UINTN  Y,
+  IN UINTN  Width,
+  IN UINTN  Height,
+  IN OUT UINTN  *Delta
+  )
+{
+  UINTN  Right;
+  UINTN  Bottom;
+  UINTN  RowBytes;
+  UINTN  LastRowOffset;
+  UINTN  BufferEndOffset;
+
+  if ((Buffer == NULL) || (Delta == NULL) || (Width > MAX_UINTN - X) || (Height > MAX_UINTN - Y)) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  Right  = X + Width;
+  Bottom = Y + Height;
+  if (Right > MAX_UINTN / FB_BYTES_PER_PIXEL) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  RowBytes = Right * FB_BYTES_PER_PIXEL;
+  if (*Delta == 0) {
+    *Delta = RowBytes;
+  }
+
+  if (*Delta < RowBytes) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  if ((Bottom == 0) || (((Bottom - 1) != 0) && (*Delta > (MAX_UINTN - RowBytes) / (Bottom - 1)))) {
+    return EFI_INVALID_PARAMETER;
+  }
+  LastRowOffset = (Bottom - 1) * *Delta;
+  BufferEndOffset = LastRowOffset + RowBytes;
+  if ((UINTN)Buffer > MAX_UINTN - BufferEndOffset) {
+    return EFI_INVALID_PARAMETER;
+  }
+
+  return EFI_SUCCESS;
+}
+
 /// Declares
 
 STATIC
@@ -260,16 +327,35 @@ DisplayBltRotated
 	UINT32       *Tmp;
 	EFI_STATUS   Status;
 
-	if (Width == 0 || Height == 0) return EFI_SUCCESS;
+	if ((Width == 0) || (Height == 0)) {
+		return EFI_SUCCESS;
+	}
 
-	if (Delta == 0)
-	{
-		Delta = Width * FB_BYTES_PER_PIXEL;
+	if (!IsBltRectangleValid (DestinationX, DestinationY, Width, Height, LW, LH) &&
+	    ((BltOperation == EfiBltVideoFill) || (BltOperation == EfiBltBufferToVideo) || (BltOperation == EfiBltVideoToVideo))) {
+		return EFI_INVALID_PARAMETER;
+	}
+	if (!IsBltRectangleValid (SourceX, SourceY, Width, Height, LW, LH) &&
+	    ((BltOperation == EfiBltVideoToBltBuffer) || (BltOperation == EfiBltVideoToVideo))) {
+		return EFI_INVALID_PARAMETER;
+	}
+	if ((BltOperation == EfiBltVideoToBltBuffer) || (BltOperation == EfiBltBufferToVideo)) {
+		Status = ValidateBltBuffer (
+		           BltBuffer,
+		           (BltOperation == EfiBltVideoToBltBuffer) ? DestinationX : SourceX,
+		           (BltOperation == EfiBltVideoToBltBuffer) ? DestinationY : SourceY,
+		           Width,
+		           Height,
+		           &Delta
+		           );
+		if (EFI_ERROR (Status)) {
+			return Status;
+		}
 	}
 
 	switch (BltOperation) {
 	case EfiBltVideoFill:
-		if (BltBuffer == NULL || DestinationX + Width > LW || DestinationY + Height > LH)
+		if (BltBuffer == NULL)
 			return EFI_INVALID_PARAMETER;
 
 		for (Lx = DestinationX; Lx < DestinationX + Width; Lx++)
@@ -278,7 +364,7 @@ DisplayBltRotated
 		break;
 
 	case EfiBltVideoToBltBuffer:
-		if (BltBuffer == NULL || SourceX + Width > LW || SourceY + Height > LH)
+		if (BltBuffer == NULL)
 			return EFI_INVALID_PARAMETER;
 
 		for (Ly = 0; Ly < Height; Ly++)
@@ -290,7 +376,7 @@ DisplayBltRotated
 		break;
 
 	case EfiBltBufferToVideo:
-		if (BltBuffer == NULL || DestinationX + Width > LW || DestinationY + Height > LH)
+		if (BltBuffer == NULL)
 			return EFI_INVALID_PARAMETER;
 
 		for (Ly = 0; Ly < Height; Ly++)
@@ -302,9 +388,10 @@ DisplayBltRotated
 		break;
 
 	case EfiBltVideoToVideo:
-		if (SourceX + Width > LW || SourceY + Height > LH ||
-		    DestinationX + Width > LW || DestinationY + Height > LH)
+		if ((Width > MAX_UINTN / Height) ||
+		    (Width * Height > MAX_UINTN / FB_BYTES_PER_PIXEL)) {
 			return EFI_INVALID_PARAMETER;
+		}
 
 		Status = gBS->AllocatePool(EfiBootServicesData, Width * Height * FB_BYTES_PER_PIXEL, (VOID **) &Tmp);
 		if (EFI_ERROR(Status)) return Status;
@@ -345,6 +432,50 @@ DisplayBlt(
 {
 	UINT8 *VidBuf, *BltBuf, *VidBuf1;
 	UINTN i;
+	UINTN ScreenWidth;
+	UINTN ScreenHeight;
+	EFI_STATUS Status;
+
+	if ((This == NULL) || (This->Mode == NULL) || (This->Mode->Info == NULL)) {
+		return EFI_INVALID_PARAMETER;
+	}
+
+	if ((Width == 0) || (Height == 0)) {
+		return EFI_SUCCESS;
+	}
+
+	ScreenWidth = This->Mode->Info->HorizontalResolution;
+	ScreenHeight = This->Mode->Info->VerticalResolution;
+
+	switch (BltOperation) {
+		case EfiBltVideoFill:
+			if ((BltBuffer == NULL) || !IsBltRectangleValid (DestinationX, DestinationY, Width, Height, ScreenWidth, ScreenHeight)) {
+				return EFI_INVALID_PARAMETER;
+			}
+			break;
+		case EfiBltVideoToBltBuffer:
+			if (!IsBltRectangleValid (SourceX, SourceY, Width, Height, ScreenWidth, ScreenHeight) || (BltBuffer == NULL)) {
+				return EFI_INVALID_PARAMETER;
+			}
+			Status = ValidateBltBuffer (BltBuffer, DestinationX, DestinationY, Width, Height, &Delta);
+			if (EFI_ERROR (Status)) return Status;
+			break;
+		case EfiBltBufferToVideo:
+			if (!IsBltRectangleValid (DestinationX, DestinationY, Width, Height, ScreenWidth, ScreenHeight) || (BltBuffer == NULL)) {
+				return EFI_INVALID_PARAMETER;
+			}
+			Status = ValidateBltBuffer (BltBuffer, SourceX, SourceY, Width, Height, &Delta);
+			if (EFI_ERROR (Status)) return Status;
+			break;
+		case EfiBltVideoToVideo:
+			if (!IsBltRectangleValid (SourceX, SourceY, Width, Height, ScreenWidth, ScreenHeight) ||
+			    !IsBltRectangleValid (DestinationX, DestinationY, Width, Height, ScreenWidth, ScreenHeight)) {
+				return EFI_INVALID_PARAMETER;
+			}
+			break;
+		default:
+			return EFI_INVALID_PARAMETER;
+	}
 
 	if (mRotatedActive)
 	{
@@ -357,7 +488,7 @@ DisplayBlt(
 		// (upstream read the fill colour from the framebuffer's first pixel instead of BltBuffer)
 		BltBuf = (UINT8 *) BltBuffer;
 
-		for (i = 0; i < Height; i++) 
+		for (i = 0; i < Height; i++)
 		{
 			VidBuf = POS_TO_FB(DestinationX, DestinationY + i);
 			
@@ -373,7 +504,7 @@ DisplayBlt(
 
 		// A R G B
 		// A B G R
-		for (i = 0; i < Height; i++) 
+		for (i = 0; i < Height; i++)
 		{
 			VidBuf = POS_TO_FB(SourceX, SourceY + i);
 
@@ -390,7 +521,7 @@ DisplayBlt(
 			Delta = Width * FB_BYTES_PER_PIXEL;
 		}
 
-		for (i = 0; i < Height; i++) 
+		for (i = 0; i < Height; i++)
 		{
 			VidBuf = POS_TO_FB(DestinationX, DestinationY + i);
 			BltBuf = (UINT8 *)((UINTN)BltBuffer + (SourceY + i) * Delta + SourceX * FB_BYTES_PER_PIXEL);
@@ -400,18 +531,23 @@ DisplayBlt(
 		break;
 
 	case EfiBltVideoToVideo:
-		for (i = 0; i < Height; i++) 
-		{
-			VidBuf = POS_TO_FB(SourceX, SourceY + i);
-			VidBuf1 = POS_TO_FB(DestinationX, DestinationY + i);
-
-			gBS->CopyMem((VOID *)VidBuf1, (VOID *)VidBuf, Width * FB_BYTES_PER_PIXEL);
+		if ((DestinationY > SourceY) && (DestinationY < SourceY + Height)) {
+			for (i = Height; i-- > 0;) {
+				VidBuf = POS_TO_FB(SourceX, SourceY + i);
+				VidBuf1 = POS_TO_FB(DestinationX, DestinationY + i);
+				gBS->CopyMem ((VOID *)VidBuf1, (VOID *)VidBuf, Width * FB_BYTES_PER_PIXEL);
+			}
+		} else {
+			for (i = 0; i < Height; i++) {
+				VidBuf = POS_TO_FB(SourceX, SourceY + i);
+				VidBuf1 = POS_TO_FB(DestinationX, DestinationY + i);
+				gBS->CopyMem ((VOID *)VidBuf1, (VOID *)VidBuf, Width * FB_BYTES_PER_PIXEL);
+			}
 		}
 		break;
 
 	default:
-		ASSERT_EFI_ERROR(EFI_SUCCESS);
-		break;
+		return EFI_INVALID_PARAMETER;
 	}
 
 	return EFI_SUCCESS;
@@ -608,9 +744,22 @@ SimpleFbDxeInitialize
     mNativeHeight = MipiFrameBufferHeight;
 
     /* SimpleFB runs on a8r8g8b8 (VIDEO_BPP32) for this device */
-    UINT32 LineLength = MipiFrameBufferWidth * VNBYTES(VIDEO_BPP32);
-    UINT32 FrameBufferSize = LineLength * MipiFrameBufferHeight;
+    UINT64 FrameBufferSize64;
+    UINT32 FrameBufferSize;
     EFI_PHYSICAL_ADDRESS FrameBufferAddress = MipiFrameBufferAddr;
+
+    if ((MipiFrameBufferWidth > (MAX_UINT32 / FB_BYTES_PER_PIXEL)) ||
+        (MipiFrameBufferHeight > (MAX_UINT32 / ((UINT64)MipiFrameBufferWidth * FB_BYTES_PER_PIXEL)))) {
+        DEBUG ((EFI_D_ERROR, "SimpleFbDxe: FrameBuffer dimensions overflow GOP size fields\n"));
+        return EFI_DEVICE_ERROR;
+    }
+
+    FrameBufferSize64 = (UINT64)MipiFrameBufferWidth * MipiFrameBufferHeight * FB_BYTES_PER_PIXEL;
+    if (FrameBufferSize64 > MAX_UINT32) {
+        DEBUG ((EFI_D_ERROR, "SimpleFbDxe: FrameBuffer size is not representable\n"));
+        return EFI_DEVICE_ERROR;
+    }
+    FrameBufferSize = (UINT32)FrameBufferSize64;
 
     /* Native (panel) mode */
     UINT32 NativeIndex = 0;

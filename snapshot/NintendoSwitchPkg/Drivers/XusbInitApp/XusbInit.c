@@ -825,9 +825,8 @@ DaemonOnExitBootServices (
   IN VOID       *Context
   )
 {
-  if (mDaemonTimer != NULL) {
-    gBS->SetTimer (mDaemonTimer, TimerCancel, 0);
-  }
+  // Firmware timer events are stopped by ExitBootServices. Do not call back into
+  // Boot Services from this notification; only mark the resident service inactive.
   mDaemonOn = FALSE;
 }
 

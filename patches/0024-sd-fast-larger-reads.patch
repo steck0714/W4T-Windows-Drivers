@@ -1,0 +1,24 @@
+diff --git a/Drivers/SdMmcDxe/EfiBlkDeviceOp.c b/Drivers/SdMmcDxe/EfiBlkDeviceOp.c
+--- a/Drivers/SdMmcDxe/EfiBlkDeviceOp.c
++++ b/Drivers/SdMmcDxe/EfiBlkDeviceOp.c
+@@ -98,7 +98,7 @@
+     UINT32 BlockSize = Instance->BlockMedia.BlockSize;
+     /* Operation block size. Will decrement until reaches 1 */
+ #ifdef SWITCH_SD_FAST
+-    UINT32 OpBlkSize = 256;     // 128 KiB per request (was 32 KiB): fewer command round trips
++    UINT32 OpBlkSize;           // Set after validating BlockSize; cap each request at 256 KiB.
+ #else
+     UINT32 OpBlkSize = 64;
+ #endif
+@@ -109,6 +109,11 @@
+     if (!BlockSize || (DataLen && !Buf) || DataAddr % BlockSize ||
+         DataLen % BlockSize || DataAddr > MAX_UINT64 - DataLen)
+         return 0;
++
++#ifdef SWITCH_SD_FAST
++    OpBlkSize = (256U * 1024U) / BlockSize;
++    if (OpBlkSize == 0) OpBlkSize = 1;
++#endif
+ 
+     /*
+     * DMA onto write back memory is unsafe/nonportable,
