@@ -32,3 +32,10 @@ W4T の修正(%SystemDrive% のログなど)は残した。競合なし。
 
 ## 未確認
 Windows PowerShell 5.1 での解析と実行、swbatt / swhid の WDK ビルド、実機。
+
+## OLED(t214-aula)の swbatt / swhid(同日)
+- 待ち時間切れの後に他のドライバのロックを解放していた問題があったため、上と同じ I2C5 修正 3 件を移した。
+- ntifs.h を使うようになったので、tools/ci/drivers-t214-aula.json の swhid / swbatt から w4t_wdm_compat.h の
+  強制インクルード(ntddk.h を先に取り込む)を外した。
+- layout.json の w4t_modified_sha256 を更新。aula_layout --check と test_bridge.py(materialize した配置)は通過。
+- 実機は未確認。

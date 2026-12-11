@@ -13,7 +13,9 @@
      "#include \"../../SwitchTouchRead/src/touchread.c\"",
      "#include \"../touchread/touchread.c\""
     ]
-   ]
+   ],
+   "w4t_modified_sha256": "5063670513ef6dbcaa6e6df245a830a97b6fddbd11c2240546abc684647e2e90",
+   "w4t_modified_note": "2026-12-11: I2C5 lock fixes from ruje0504-2/windows-switch 80dc6be, 1e52b65, 810ea37; differs from upstream on purpose"
   },
   {
    "path": "drivers/SwitchBattery/src/swbatt.c",
@@ -21,8 +23,8 @@
    "upstream_sha256": "d7e9f57b218ae1de0b325c4a3e5214266f6bb6b1f5e0b6f0e57d14edecba08b1",
    "credit_block": true,
    "include_rewrites": [],
-   "w4t_modified_sha256": "b4f9146c5f70d44bc405f4379a7d6099f9a211ffd9faab4c3d4b846c286c1517",
-   "w4t_modified_note": "2026-11-20: drive-letter fixes (system volume instead of C:/D:); differs from upstream on purpose"
+   "w4t_modified_sha256": "fb841328d60022492b49126e0c80b49d95439163c556484a9b15c9ac34a62553",
+   "w4t_modified_note": "2026-11-20: drive-letter fixes (system volume instead of C:/D:); differs from upstream on purpose; 2026-12-11: I2C5 lock fixes from ruje0504-2/windows-switch 80dc6be, 1e52b65, 810ea37"
   },
   {
    "path": "drivers/SwitchTouchRead/src/touchread.c",
