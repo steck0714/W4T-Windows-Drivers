@@ -4,8 +4,8 @@
 #   - any failed download / failed patch / no-op migration rule stops the build.
 # usage: ./build.sh [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : EHCI stack (SWITCH_USB=1 -> PciEmulation + EhciDxeTegra, USB keyboard in UEFI), no xHCI, SWOA ACPI devices kept.
-#             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA must NOT be set here: it removes
-#             PciEmulation/EhciDxeTegra from the FDF and pulls in XhciDxe + UsbPowerAuditDxe instead.
+#             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA also includes EHCI as a dormant
+#             fallback; it is activated only if XhciDxeTegra fails its runtime check.
 #   --ruje-uefi    : build NintendoSwitchPkg from ruje0504-2/winx (hdh001-hekate-sd) MERGED with steck0714/winx instead of
 #                    steck0714/winx alone. ruje is ahead (B01 UsbPrepare, board detect, JoyCon/Aula/Iowa ACPI, GPU power ASL,
 #                    wifi 0.5.8 records). Nothing of steck's is dropped; a merge conflict stops the build.
@@ -17,7 +17,8 @@
 #   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
 #   --joycon       : detachable Joy-Con ACPI profile (SWITCH_JOYCON, fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --skip-patch=NNNN : bisect helper, skip patch NNNN (repeatable).
-#   --woa   : hayato41200 WOA build (XhciDxe + UsbPowerAuditDxe, needs \tegra21x_xusb_firmware on the ESP).
+#   --woa   : TianoCore XhciDxeTegra + UsbPowerAuditDxe; on xHCI failure it logs and starts EhciDxeTegra.
+#             Needs \tegra21x_xusb_firmware on the ESP; also copies out/XhciDxeTegra.efi.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 WORK="$HERE/work"; OUT="$HERE/out"
@@ -137,6 +138,7 @@ fi
 if [ $GPU_PROBE = 1 ]; then python3 -I "$HERE/tools/gpu_probe.py" NintendoSwitchPkg; fi
 
 echo "== migrate DSC/FDF to $EDK2_TAG =="
+python3 -I "$HERE/tools/prepare_xhci_tegra.py" edk2 NintendoSwitchPkg
 python3 -I "$HERE/tools/migrate_edk2_202611.py" NintendoSwitchPkg edk2
 python3 -I "$HERE/tools/check_refs.py" "$WORK"
 
@@ -164,6 +166,7 @@ make -C BaseTools -j"$(nproc)" >/dev/null
 build -a AARCH64 -p NintendoSwitchPkg/NintendoSwitch.dsc -t GCC -b RELEASE "${ARGS[@]}" -n "$(nproc)" | tee "$OUT/build.log" | tail -3
 FV=$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/FV
 [ $GPU_PROBE = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/GpuProbeApp.efi" "$OUT/GpuProbe.efi"
+[ $WOA = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/XhciDxeTegra.efi" "$OUT/XhciDxeTegra.efi"
 cd "$WORK"
 
 echo "== bl33.bin =="

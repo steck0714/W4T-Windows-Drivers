@@ -23,6 +23,7 @@
 #include <Protocol/PciIo.h>
 #include <Protocol/SimpleFileSystem.h>
 #include <Protocol/Usb2HostController.h>
+#include <Protocol/TegraUsbFallback.h>
 #include <Protocol/UsbIo.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/Utc/Tegra210/PinMux.h>
@@ -2688,8 +2689,11 @@ STATIC BOOLEAN R362ProductionAttach (volatile UINT32 *Hcd, UINT32 OpBase,
          Status, Usb2Hc != NULL ? L"INSTALLED" : L"MISSING",
          Hcd[OpBase + 0x00 / 4], Hcd[OpBase + 0x04 / 4],
          Hcd[OpBase + (0x400 + 0x10 * 4) / 4]);
-  mR362Attached = (Usb2Hc != NULL);
+  mR362Attached = (Usb2Hc != NULL) &&
+                  ((Hcd[OpBase + 0x00 / 4] & 1U) != 0) &&
+                  ((Hcd[OpBase + 0x04 / 4] & ((1U << 0) | (1U << 2) | (1U << 11) | (1U << 12))) == 0);
   if (mR362Attached) {
+    Print (L"XhciDxeTegra operational: USB2_HC installed and controller RUNNING. EHCI fallback stays idle.\r\n");
     R389ShowXhciToOs ();
     mR300Gate = R300_GATE_DONE;
     mR362StatusRound = 0;
@@ -2697,8 +2701,45 @@ STATIC BOOLEAN R362ProductionAttach (volatile UINT32 *Hcd, UINT32 OpBase,
                                       R362UsbStatus, NULL, &mR362StatusEvent))) {
       gBS->SetTimer (mR362StatusEvent, TimerPeriodic, 5ULL * 1000ULL * 1000ULL * 10ULL);
     }
+  } else {
+    Print (L"XhciDxeTegra failed operational check: USB2_HC=%u USBCMD=%08x USBSTS=%08x.\r\n",
+           Usb2Hc != NULL, Hcd[OpBase + 0x00 / 4], Hcd[OpBase + 0x04 / 4]);
+    if (Usb2Hc != NULL) {
+      EFI_STATUS DisconnectStatus;
+      DisconnectStatus = gBS->DisconnectController (Controller, NULL, NULL);
+      Print (L"XhciDxeTegra disconnect after failed RUN check: %r\r\n", DisconnectStatus);
+    }
   }
   return mR362Attached;
+}
+
+STATIC
+EFI_STATUS
+R362ActivateEhciFallback (
+  VOID
+  )
+{
+  EFI_STATUS                       Status;
+  EFI_HANDLE                       Controller;
+  TEGRA_USB_FALLBACK_PROTOCOL      *Fallback;
+
+  Print (L"USB fallback: XhciDxeTegra did not become operational; activating EhciDxeTegra.\r\n");
+  Status = gBS->LocateProtocol (&gTegraUsbFallbackProtocolGuid, NULL, (VOID **)&Fallback);
+  if (EFI_ERROR (Status) || (Fallback == NULL) || (Fallback->StartEhci == NULL)) {
+    Print (L"USB fallback unavailable: Tegra EHCI fallback protocol missing: %r\r\n", Status);
+    return EFI_NOT_FOUND;
+  }
+
+  Controller = NULL;
+  Status = Fallback->StartEhci (Fallback, &Controller);
+  if (EFI_ERROR (Status) || (Controller == NULL)) {
+    Print (L"USB fallback failed: EhciDxeTegra activation status=%r controller=%p\r\n",
+           Status, Controller);
+    return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
+  }
+
+  Print (L"USB fallback active: EhciDxeTegra owns USB1 controller %p.\r\n", Controller);
+  return EFI_SUCCESS;
 }
 
 STATIC VOID RunR242XhciCapabilityAudit (BOOLEAN TransferOnly, BOOLEAN StartFalcon,
@@ -2962,7 +3003,12 @@ STATIC VOID RunR242XhciCapabilityAudit (BOOLEAN TransferOnly, BOOLEAN StartFalco
                                            (Hcd[0] & 0xFFU) / 4U : 0,
                                            &BindingSafeToRestore);
           if (!BindingSafeToRestore) {
-            Print (L"R362 XUSB left running for XhciDxe; R243 restore skipped.\r\n");
+            if (FalconOk) {
+              Print (L"R362 XUSB left running for XhciDxeTegra; R243 restore skipped.\r\n");
+            } else {
+              Print (L"R362 XhciDxeTegra failed after controller registration; R243 restore skipped.\r\n");
+              R362ActivateEhciFallback ();
+            }
             return;
           }
         } else if (FalconOk && UefiBinding) {
@@ -5092,6 +5138,9 @@ R363PathSetup:
     RunR244FirmwareLoadPlanAudit (4);
     if (!mR362Attached) {
       R295RestoreLinuxMatchedPath ();
+      if (XhciAttempted && mR362Production) {
+        R362ActivateEhciFallback ();
+      }
     }
   } else {
     Print (L"R295 SAFE STOP: path setup failed; xHCI window skipped.\r\n");

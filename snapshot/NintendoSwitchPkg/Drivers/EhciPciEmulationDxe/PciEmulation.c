@@ -46,6 +46,8 @@
 #include <Protocol/Cpu.h>
 #include <Protocol/DebugSupport.h>
 #include <Protocol/Pmic.h>
+#include <Protocol/Usb2HostController.h>
+#include <Protocol/TegraUsbFallback.h>
 #include <Shim/DebugLib.h>
 #include <Shim/UBootIo.h>
 #include <Shim/TimerLib.h>
@@ -60,6 +62,18 @@ STATIC EFI_EVENT              mUsbQuiesceEvent;
 STATIC EFI_EVENT              mBmPollEvent;
 STATIC EFI_CPU_ARCH_PROTOCOL *mUsbDiagCpu;
 STATIC BOOLEAN                mUsbDiagHandlerInstalled;
+STATIC EFI_HANDLE              mEhciFallbackController;
+STATIC BOOLEAN                 mEhciFallbackActive;
+
+STATIC
+EFI_STATUS
+EFIAPI
+StartEhciFallback (
+  IN  TEGRA_USB_FALLBACK_PROTOCOL  *This,
+  OUT EFI_HANDLE                   *Controller
+  );
+
+STATIC TEGRA_USB_FALLBACK_PROTOCOL mTegraUsbFallback = { StartEhciFallback };
 
 /*
  * Tegra210 USB1 (USBD / UTMIP) bring-up.
@@ -1076,12 +1090,94 @@ UsbQuiesceOnExitBootServices (
 
 EFI_STATUS
 EFIAPI
+StartEhciFallback (
+    IN  TEGRA_USB_FALLBACK_PROTOCOL  *This,
+    OUT EFI_HANDLE                   *Controller
+)
+{
+    EFI_STATUS Status;
+    EFI_USB2_HC_PROTOCOL *Usb2Hc = NULL;
+
+    if (Controller == NULL) return EFI_INVALID_PARAMETER;
+    *Controller = NULL;
+    if (mEhciFallbackActive) {
+        *Controller = mEhciFallbackController;
+        return (*Controller != NULL) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+    }
+
+    DEBUG ((DEBUG_WARN, "USB fallback: preparing Tegra210 EHCI after xHCI failure\n"));
+    Status = gBS->LocateProtocol (&gTegraUBootClockManagementProtocolGuid, NULL,
+                                  (VOID **)&mClkProtocol);
+    if (EFI_ERROR (Status)) goto Error;
+    Status = ConfigController ();
+    if (EFI_ERROR (Status)) goto Error;
+    if (UsbPadBackToEhci ()) {
+        DEBUG ((DEBUG_WARN, "USB fallback: USB2 pad mux returned to Tegra210 EHCI\n"));
+    }
+
+    Status = gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_CALLBACK,
+                               UsbQuiesceOnExitBootServices, NULL, &mUsbQuiesceEvent);
+    if (EFI_ERROR (Status)) goto Error;
+
+    Status = RegisterNonDiscoverableMmioDevice (
+               NonDiscoverableDeviceTypeEhci,
+               NonDiscoverableDeviceDmaTypeNonCoherent,
+               ConfigureUSBHost,
+               &mEhciFallbackController,
+               1,
+               &mPriv.reg->cap_length,
+               0x740
+               );
+    if (EFI_ERROR (Status) || (mEhciFallbackController == NULL)) {
+        if (!EFI_ERROR (Status)) Status = EFI_DEVICE_ERROR;
+        goto Error;
+    }
+
+    Status = gBS->ConnectController (mEhciFallbackController, NULL, NULL, TRUE);
+    if (EFI_ERROR (Status) && (Status != EFI_ALREADY_STARTED)) goto Error;
+    Status = gBS->HandleProtocol (mEhciFallbackController, &gEfiUsb2HcProtocolGuid,
+                                 (VOID **)&Usb2Hc);
+    if (EFI_ERROR (Status) || (Usb2Hc == NULL)) {
+        if (!EFI_ERROR (Status)) Status = EFI_DEVICE_ERROR;
+        goto Error;
+    }
+
+    mEhciFallbackActive = TRUE;
+    *Controller = mEhciFallbackController;
+    DEBUG ((DEBUG_WARN, "USB fallback: EhciDxeTegra connected and USB2_HC is available\n"));
+    return EFI_SUCCESS;
+
+Error:
+    DEBUG ((DEBUG_ERROR, "USB fallback: EhciDxeTegra activation failed: %r\n", Status));
+    if (mUsbQuiesceEvent != NULL) {
+        gBS->CloseEvent (mUsbQuiesceEvent);
+        mUsbQuiesceEvent = NULL;
+    }
+    mEhciFallbackController = NULL;
+    return Status;
+}
+
+EFI_STATUS
+EFIAPI
 PciEmulationEntryPoint(
     IN EFI_HANDLE       ImageHandle,
     IN EFI_SYSTEM_TABLE *SystemTable
 )
 {
     EFI_STATUS Status;
+
+#ifdef SWITCH_WOA
+    // Leave USB1 EHCI dormant while XhciDxeTegra is tried. UsbPowerAuditDxe
+    // activates this protocol only if the Tegra XUSB controller does not run.
+    mEhciFallbackController = NULL;
+    mEhciFallbackActive = FALSE;
+    return gBS->InstallMultipleProtocolInterfaces (
+                  &ImageHandle,
+                  &gTegraUsbFallbackProtocolGuid,
+                  &mTegraUsbFallback,
+                  NULL
+                  );
+#endif
 
     mUsbQuiesceEvent = NULL;
     mBmPollEvent = NULL;

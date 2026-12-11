@@ -1,0 +1,375 @@
+diff --git a/Drivers/EhciPciEmulationDxe/PciEmulation.c b/Drivers/EhciPciEmulationDxe/PciEmulation.c
+index 8787b10..9a2c0bd 100644
+--- a/Drivers/EhciPciEmulationDxe/PciEmulation.c
++++ b/Drivers/EhciPciEmulationDxe/PciEmulation.c
+@@ -46,6 +46,8 @@
+ #include <Protocol/Cpu.h>
+ #include <Protocol/DebugSupport.h>
+ #include <Protocol/Pmic.h>
++#include <Protocol/Usb2HostController.h>
++#include <Protocol/TegraUsbFallback.h>
+ #include <Shim/DebugLib.h>
+ #include <Shim/UBootIo.h>
+ #include <Shim/TimerLib.h>
+@@ -60,6 +62,18 @@ STATIC EFI_EVENT              mUsbQuiesceEvent;
+ STATIC EFI_EVENT              mBmPollEvent;
+ STATIC EFI_CPU_ARCH_PROTOCOL *mUsbDiagCpu;
+ STATIC BOOLEAN                mUsbDiagHandlerInstalled;
++STATIC EFI_HANDLE              mEhciFallbackController;
++STATIC BOOLEAN                 mEhciFallbackActive;
++
++STATIC
++EFI_STATUS
++EFIAPI
++StartEhciFallback (
++  IN  TEGRA_USB_FALLBACK_PROTOCOL  *This,
++  OUT EFI_HANDLE                   *Controller
++  );
++
++STATIC TEGRA_USB_FALLBACK_PROTOCOL mTegraUsbFallback = { StartEhciFallback };
+ 
+ /*
+  * Tegra210 USB1 (USBD / UTMIP) bring-up.
+@@ -1074,6 +1088,75 @@ UsbQuiesceOnExitBootServices (
+     UsbWr (USB1_PHY_VBUS_WAKEUP_ID, Val);
+ }
+ 
++EFI_STATUS
++EFIAPI
++StartEhciFallback (
++    IN  TEGRA_USB_FALLBACK_PROTOCOL  *This,
++    OUT EFI_HANDLE                   *Controller
++)
++{
++    EFI_STATUS Status;
++    EFI_USB2_HC_PROTOCOL *Usb2Hc = NULL;
++
++    if (Controller == NULL) return EFI_INVALID_PARAMETER;
++    *Controller = NULL;
++    if (mEhciFallbackActive) {
++        *Controller = mEhciFallbackController;
++        return (*Controller != NULL) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
++    }
++
++    DEBUG ((DEBUG_WARN, "USB fallback: preparing Tegra210 EHCI after xHCI failure\n"));
++    Status = gBS->LocateProtocol (&gTegraUBootClockManagementProtocolGuid, NULL,
++                                  (VOID **)&mClkProtocol);
++    if (EFI_ERROR (Status)) goto Error;
++    Status = ConfigController ();
++    if (EFI_ERROR (Status)) goto Error;
++    if (UsbPadBackToEhci ()) {
++        DEBUG ((DEBUG_WARN, "USB fallback: USB2 pad mux returned to Tegra210 EHCI\n"));
++    }
++
++    Status = gBS->CreateEvent (EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_CALLBACK,
++                               UsbQuiesceOnExitBootServices, NULL, &mUsbQuiesceEvent);
++    if (EFI_ERROR (Status)) goto Error;
++
++    Status = RegisterNonDiscoverableMmioDevice (
++               NonDiscoverableDeviceTypeEhci,
++               NonDiscoverableDeviceDmaTypeNonCoherent,
++               ConfigureUSBHost,
++               &mEhciFallbackController,
++               1,
++               &mPriv.reg->cap_length,
++               0x740
++               );
++    if (EFI_ERROR (Status) || (mEhciFallbackController == NULL)) {
++        if (!EFI_ERROR (Status)) Status = EFI_DEVICE_ERROR;
++        goto Error;
++    }
++
++    Status = gBS->ConnectController (mEhciFallbackController, NULL, NULL, TRUE);
++    if (EFI_ERROR (Status) && (Status != EFI_ALREADY_STARTED)) goto Error;
++    Status = gBS->HandleProtocol (mEhciFallbackController, &gEfiUsb2HcProtocolGuid,
++                                 (VOID **)&Usb2Hc);
++    if (EFI_ERROR (Status) || (Usb2Hc == NULL)) {
++        if (!EFI_ERROR (Status)) Status = EFI_DEVICE_ERROR;
++        goto Error;
++    }
++
++    mEhciFallbackActive = TRUE;
++    *Controller = mEhciFallbackController;
++    DEBUG ((DEBUG_WARN, "USB fallback: EhciDxeTegra connected and USB2_HC is available\n"));
++    return EFI_SUCCESS;
++
++Error:
++    DEBUG ((DEBUG_ERROR, "USB fallback: EhciDxeTegra activation failed: %r\n", Status));
++    if (mUsbQuiesceEvent != NULL) {
++        gBS->CloseEvent (mUsbQuiesceEvent);
++        mUsbQuiesceEvent = NULL;
++    }
++    mEhciFallbackController = NULL;
++    return Status;
++}
++
+ EFI_STATUS
+ EFIAPI
+ PciEmulationEntryPoint(
+@@ -1083,6 +1166,19 @@ PciEmulationEntryPoint(
+ {
+     EFI_STATUS Status;
+ 
++#ifdef SWITCH_WOA
++    // Leave USB1 EHCI dormant while XhciDxeTegra is tried. UsbPowerAuditDxe
++    // activates this protocol only if the Tegra XUSB controller does not run.
++    mEhciFallbackController = NULL;
++    mEhciFallbackActive = FALSE;
++    return gBS->InstallMultipleProtocolInterfaces (
++                  &ImageHandle,
++                  &gTegraUsbFallbackProtocolGuid,
++                  &mTegraUsbFallback,
++                  NULL
++                  );
++#endif
++
+     mUsbQuiesceEvent = NULL;
+     mBmPollEvent = NULL;
+     mUsbDiagCpu = NULL;
+diff --git a/Drivers/EhciPciEmulationDxe/PciEmulation.inf b/Drivers/EhciPciEmulationDxe/PciEmulation.inf
+index a11885b..44c2304 100644
+--- a/Drivers/EhciPciEmulationDxe/PciEmulation.inf
++++ b/Drivers/EhciPciEmulationDxe/PciEmulation.inf
+@@ -59,6 +59,8 @@
+   gPmicProtocolGuid
+   gEfiBlockIoProtocolGuid
+   gEfiDevicePathProtocolGuid
++  gEfiUsb2HcProtocolGuid
++  gTegraUsbFallbackProtocolGuid
+ 
+ [Depex]
+   gTegraUBootClockManagementProtocolGuid AND
+diff --git a/Drivers/UsbPowerAuditDxe/UsbPowerAudit.c b/Drivers/UsbPowerAuditDxe/UsbPowerAudit.c
+index d5f2a8d..82e9cba 100644
+--- a/Drivers/UsbPowerAuditDxe/UsbPowerAudit.c
++++ b/Drivers/UsbPowerAuditDxe/UsbPowerAudit.c
+@@ -23,6 +23,7 @@
+ #include <Protocol/PciIo.h>
+ #include <Protocol/SimpleFileSystem.h>
+ #include <Protocol/Usb2HostController.h>
++#include <Protocol/TegraUsbFallback.h>
+ #include <Protocol/UsbIo.h>
+ #include <Protocol/BlockIo.h>
+ #include <Protocol/Utc/Tegra210/PinMux.h>
+@@ -2688,8 +2689,11 @@ STATIC BOOLEAN R362ProductionAttach (volatile UINT32 *Hcd, UINT32 OpBase,
+          Status, Usb2Hc != NULL ? L"INSTALLED" : L"MISSING",
+          Hcd[OpBase + 0x00 / 4], Hcd[OpBase + 0x04 / 4],
+          Hcd[OpBase + (0x400 + 0x10 * 4) / 4]);
+-  mR362Attached = (Usb2Hc != NULL);
++  mR362Attached = (Usb2Hc != NULL) &&
++                  ((Hcd[OpBase + 0x00 / 4] & 1U) != 0) &&
++                  ((Hcd[OpBase + 0x04 / 4] & ((1U << 0) | (1U << 2) | (1U << 11) | (1U << 12))) == 0);
+   if (mR362Attached) {
++    Print (L"XhciDxeTegra operational: USB2_HC installed and controller RUNNING. EHCI fallback stays idle.\r\n");
+     R389ShowXhciToOs ();
+     mR300Gate = R300_GATE_DONE;
+     mR362StatusRound = 0;
+@@ -2697,10 +2701,47 @@ STATIC BOOLEAN R362ProductionAttach (volatile UINT32 *Hcd, UINT32 OpBase,
+                                       R362UsbStatus, NULL, &mR362StatusEvent))) {
+       gBS->SetTimer (mR362StatusEvent, TimerPeriodic, 5ULL * 1000ULL * 1000ULL * 10ULL);
+     }
++  } else {
++    Print (L"XhciDxeTegra failed operational check: USB2_HC=%u USBCMD=%08x USBSTS=%08x.\r\n",
++           Usb2Hc != NULL, Hcd[OpBase + 0x00 / 4], Hcd[OpBase + 0x04 / 4]);
++    if (Usb2Hc != NULL) {
++      EFI_STATUS DisconnectStatus;
++      DisconnectStatus = gBS->DisconnectController (Controller, NULL, NULL);
++      Print (L"XhciDxeTegra disconnect after failed RUN check: %r\r\n", DisconnectStatus);
++    }
+   }
+   return mR362Attached;
+ }
+ 
++STATIC
++EFI_STATUS
++R362ActivateEhciFallback (
++  VOID
++  )
++{
++  EFI_STATUS                       Status;
++  EFI_HANDLE                       Controller;
++  TEGRA_USB_FALLBACK_PROTOCOL      *Fallback;
++
++  Print (L"USB fallback: XhciDxeTegra did not become operational; activating EhciDxeTegra.\r\n");
++  Status = gBS->LocateProtocol (&gTegraUsbFallbackProtocolGuid, NULL, (VOID **)&Fallback);
++  if (EFI_ERROR (Status) || (Fallback == NULL) || (Fallback->StartEhci == NULL)) {
++    Print (L"USB fallback unavailable: Tegra EHCI fallback protocol missing: %r\r\n", Status);
++    return EFI_NOT_FOUND;
++  }
++
++  Controller = NULL;
++  Status = Fallback->StartEhci (Fallback, &Controller);
++  if (EFI_ERROR (Status) || (Controller == NULL)) {
++    Print (L"USB fallback failed: EhciDxeTegra activation status=%r controller=%p\r\n",
++           Status, Controller);
++    return EFI_ERROR (Status) ? Status : EFI_DEVICE_ERROR;
++  }
++
++  Print (L"USB fallback active: EhciDxeTegra owns USB1 controller %p.\r\n", Controller);
++  return EFI_SUCCESS;
++}
++
+ STATIC VOID RunR242XhciCapabilityAudit (BOOLEAN TransferOnly, BOOLEAN StartFalcon,
+                                         BOOLEAN RunStop, BOOLEAN UefiBinding) {
+   volatile UINT32 *Car = (volatile UINT32 *)CAR_BASE;
+@@ -2962,7 +3003,12 @@ STATIC VOID RunR242XhciCapabilityAudit (BOOLEAN TransferOnly, BOOLEAN StartFalco
+                                            (Hcd[0] & 0xFFU) / 4U : 0,
+                                            &BindingSafeToRestore);
+           if (!BindingSafeToRestore) {
+-            Print (L"R362 XUSB left running for XhciDxe; R243 restore skipped.\r\n");
++            if (FalconOk) {
++              Print (L"R362 XUSB left running for XhciDxeTegra; R243 restore skipped.\r\n");
++            } else {
++              Print (L"R362 XhciDxeTegra failed after controller registration; R243 restore skipped.\r\n");
++              R362ActivateEhciFallback ();
++            }
+             return;
+           }
+         } else if (FalconOk && UefiBinding) {
+@@ -5092,6 +5138,9 @@ R363PathSetup:
+     RunR244FirmwareLoadPlanAudit (4);
+     if (!mR362Attached) {
+       R295RestoreLinuxMatchedPath ();
++      if (XhciAttempted && mR362Production) {
++        R362ActivateEhciFallback ();
++      }
+     }
+   } else {
+     Print (L"R295 SAFE STOP: path setup failed; xHCI window skipped.\r\n");
+diff --git a/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf b/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
+index d1bd9e3..9354adc 100644
+--- a/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
++++ b/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
+@@ -45,9 +45,10 @@
+   gEfiUsbIoProtocolGuid
+   gEfiBlockIoProtocolGuid
+   gEfiSimpleFileSystemProtocolGuid
++  gTegraUsbFallbackProtocolGuid
+ 
+ [Guids]
+   gEfiAcpi20TableGuid
+ 
+ [Depex]
+-  gPmicProtocolGuid AND gEfiSimpleTextOutProtocolGuid
++  gPmicProtocolGuid AND gEfiSimpleTextOutProtocolGuid AND gTegraUsbFallbackProtocolGuid
+diff --git a/Include/Protocol/TegraUsbFallback.h b/Include/Protocol/TegraUsbFallback.h
+new file mode 100644
+index 0000000..3c0d577
+--- /dev/null
++++ b/Include/Protocol/TegraUsbFallback.h
+@@ -0,0 +1,30 @@
++/** @file
++  Optional Tegra USB1 EHCI fallback, activated only after XhciDxeTegra fails.
++
++  SPDX-License-Identifier: GPL-2.0-only
++**/
++
++#ifndef TEGRA_USB_FALLBACK_PROTOCOL_H_
++#define TEGRA_USB_FALLBACK_PROTOCOL_H_
++
++#include <Uefi.h>
++
++#define TEGRA_USB_FALLBACK_PROTOCOL_GUID \
++  { 0xd315c17b, 0x7d8b, 0x44e4, { 0x90, 0x38, 0x63, 0x7a, 0x58, 0x11, 0x2c, 0x91 } }
++
++typedef struct _TEGRA_USB_FALLBACK_PROTOCOL TEGRA_USB_FALLBACK_PROTOCOL;
++
++typedef
++EFI_STATUS
++(EFIAPI *TEGRA_USB_FALLBACK_START_EHCI)(
++  IN  TEGRA_USB_FALLBACK_PROTOCOL  *This,
++  OUT EFI_HANDLE                   *Controller
++  );
++
++struct _TEGRA_USB_FALLBACK_PROTOCOL {
++  TEGRA_USB_FALLBACK_START_EHCI  StartEhci;
++};
++
++extern EFI_GUID  gTegraUsbFallbackProtocolGuid;
++
++#endif
+diff --git a/NintendoSwitch.dec b/NintendoSwitch.dec
+index f3b0ec5..dd0b473 100644
+--- a/NintendoSwitch.dec
++++ b/NintendoSwitch.dec
+@@ -35,6 +35,7 @@
+   gTegraUBootClockManagementProtocolGuid = { 0x9c11c451, 0xc497, 0x4e95, { 0xac, 0x18, 0x9f, 0x91, 0xca, 0x8b, 0x9a, 0xd0 } }
+   gPmicProtocolGuid = { 0x9c11c45d, 0xc497, 0x4e95, { 0xac, 0x18, 0x9f, 0x91, 0xca, 0x8b, 0x9a, 0xd1 } }
+   gTegraPinMuxProtocolGuid = { 0x9c11c45d, 0xc497, 0x4e95, { 0xac, 0x18, 0x9f, 0x91, 0xca, 0x8b, 0x15, 0xd1 } }
++  gTegraUsbFallbackProtocolGuid = { 0xd315c17b, 0x7d8b, 0x44e4, { 0x90, 0x38, 0x63, 0x7a, 0x58, 0x11, 0x2c, 0x91 } }
+ 
+ [PcdsFixedAtBuild.common]
+   # Simple FrameBuffer
+diff --git a/NintendoSwitch.dsc b/NintendoSwitch.dsc
+index 515e38e..28f8bb2 100644
+--- a/NintendoSwitch.dsc
++++ b/NintendoSwitch.dsc
+@@ -768,8 +768,7 @@
+       GCC:*_*_AARCH64_CC_FLAGS = -mstrict-align
+   }
+ !ifdef SWITCH_WOA
+-  # hayato41200/Windows-for-Switch: board bring-up (XUSB, USB-C PD, charging, CPU clock, fan,
+-  # backlight, touch power) + the stock xHCI driver (needs patches/edk2/0001-...).
++  # Board bring-up plus TianoCore xHCI first; USB1 EHCI is activated only on xHCI failure.
+   NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf {
+ !ifdef SWITCH_FAST_INIT
+     <BuildOptions>
+@@ -777,7 +776,17 @@
+       GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_FAST_INIT=1
+ !endif
+   }
+-  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf {
++  NintendoSwitchPkg/Drivers/XhciDxeTegra/XhciDxeTegra.inf {
++    <LibraryClasses>
++      BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
++    <BuildOptions>
++      GCC:*_*_AARCH64_CC_FLAGS = -mstrict-align
++  }
++  NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf {
++    <BuildOptions>
++      GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_WOA=1
++  }
++  NintendoSwitchPkg/Drivers/EhciDxeTegra/EhciDxeTegra.inf {
+     <LibraryClasses>
+       BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
+     <BuildOptions>
+diff --git a/NintendoSwitch.fdf b/NintendoSwitch.fdf
+index 9494db6..28c6f9a 100644
+--- a/NintendoSwitch.fdf
++++ b/NintendoSwitch.fdf
+@@ -164,8 +164,8 @@ READ_LOCK_STATUS   = TRUE
+ !endif
+ !endif
+ !endif
+-!ifndef SWITCH_WOA
+ !ifdef SWITCH_USB
++!ifndef SWITCH_WOA
+   # USB host (Tegra210 UTMIP / EHCI) is opt-in: build with -D SWITCH_USB=1. Not needed to boot Windows
+   # from microSD. Uses the hekate-derived PHY bring-up in PciEmulation and EhciDxeTegra (EhciDxe plus
+   # a host-mode restore after HC reset).
+@@ -174,18 +174,21 @@ READ_LOCK_STATUS   = TRUE
+ !endif
+   INF MdeModulePkg/Bus/Pci/NonDiscoverablePciDeviceDxe/NonDiscoverablePciDeviceDxe.inf
+ !ifdef SWITCH_WOA
+-  # hayato41200/Windows-for-Switch: board bring-up + stock xHCI. The XUSB firmware is NOT embedded by default;
+-  # UsbPowerAuditDxe reads it from the SD/ESP (see Firmware/README.md). With -D EMBED_XUSB_FIRMWARE=TRUE it is
++  # Try the TianoCore xHCI driver first. USB1 EHCI stays dormant until UsbPowerAuditDxe requests fallback.
++  # The XUSB firmware is NOT embedded by default; UsbPowerAuditDxe reads it from the SD/ESP.
++  # With -D EMBED_XUSB_FIRMWARE=TRUE it is
+   # found through GetSectionFromAnyFv instead.
+   INF NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf
+-  # R392 (hayato41200): embed NVIDIA's firmware only with -D EMBED_XUSB_FIRMWARE=TRUE (private builds);
++  # Embed the XUSB firmware only with -D EMBED_XUSB_FIRMWARE=TRUE (private builds);
+   # otherwise UsbPowerAuditDxe reads \tegra21x_xusb_firmware from the ESP (FAT volume).
+ !if $(EMBED_XUSB_FIRMWARE) == TRUE
+   FILE FREEFORM = 5A0F6A3E-2D4C-4C1B-9E51-7B3F168A0C42 {
+     SECTION RAW = NintendoSwitchPkg/Firmware/tegra21x_xusb_firmware
+   }
+ !endif
+-  INF MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf
++  INF NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf
++  INF NintendoSwitchPkg/Drivers/XhciDxeTegra/XhciDxeTegra.inf
++  INF NintendoSwitchPkg/Drivers/EhciDxeTegra/EhciDxeTegra.inf
+ !else
+ !ifdef SWITCH_USB
+ !ifdef SWITCH_USB_STDEHCI

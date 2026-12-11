@@ -768,8 +768,7 @@
       GCC:*_*_AARCH64_CC_FLAGS = -mstrict-align
   }
 !ifdef SWITCH_WOA
-  # hayato41200/Windows-for-Switch: board bring-up (XUSB, USB-C PD, charging, CPU clock, fan,
-  # backlight, touch power) + the stock xHCI driver (needs patches/edk2/0001-...).
+  # Board bring-up plus TianoCore xHCI first; USB1 EHCI is activated only on xHCI failure.
   NintendoSwitchPkg/Drivers/UsbPowerAuditDxe/UsbPowerAudit.inf {
 !ifdef SWITCH_FAST_INIT
     <BuildOptions>
@@ -777,7 +776,17 @@
       GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_FAST_INIT=1
 !endif
   }
-  MdeModulePkg/Bus/Pci/XhciDxe/XhciDxe.inf {
+  NintendoSwitchPkg/Drivers/XhciDxeTegra/XhciDxeTegra.inf {
+    <LibraryClasses>
+      BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
+    <BuildOptions>
+      GCC:*_*_AARCH64_CC_FLAGS = -mstrict-align
+  }
+  NintendoSwitchPkg/Drivers/EhciPciEmulationDxe/PciEmulation.inf {
+    <BuildOptions>
+      GCC:*_*_AARCH64_CC_FLAGS = -DSWITCH_WOA=1
+  }
+  NintendoSwitchPkg/Drivers/EhciDxeTegra/EhciDxeTegra.inf {
     <LibraryClasses>
       BaseMemoryLib|MdePkg/Library/BaseMemoryLib/BaseMemoryLib.inf
     <BuildOptions>

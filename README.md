@@ -21,6 +21,7 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 - 既定ビルドは `SWITCH_ACPI_SD_NVTSDHC=1` を有効にし、DSDT に Windows 用 SD ホストを記述する。Erista の SDMMC 初期化は `patches/0004-sdmmc-erista-support.patch` が担当する。
 - EDK2 stable202602 以降の `ArmGenericTimerGetTimerFreq()` は `CNTFRQ_EL0` を直接読み、stable202402 のように `PcdArmArchTimerFreqInHz` を使わない。移行時にT210/T210B01共通の19.2 MHzをタイマー頻度APIへ固定し、TimerDxe・RTC・SMBIOS・TimerLibで値が食い違わないようにする（CNTFRQ_EL0自体には書き込まない）。
 - この構成では `SDLOADAA64*.EFI` を併用しない。SD ホスト ACPI が重複するため。`patches/0019-winx-switchroot-windows-bootaa64.patch` を含むビルドは、メニューに `\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` を候補として出す。ただし、そこから起動した場合にWinX側BCDが選ばれるかは未確認。確実にWinX側BCDを使う配置は、同じ `EFI\Microsoft\Boot` に `bootmgfw.efi` と `BCD` を置いて `Windows (winx bootmgr)` を選ぶ方法。
+- `--woa` はTianoCore EDK2の汎用XhciDxe（NVIDIAのXHCIドライバソースではない）を `XhciDxeTegra.efi` としてステージし、XUSBの起動後にHCがRUN状態になるか確認する。成功すればXHCIを使い、失敗時はログを出してUSB1側の `EhciDxeTegra` を起動する。実機での切替確認は未実施。
 - 0019/0020 は現時点で全パッチ適用後のEDK2ビルドと実機起動が未確認。起動前に生成物の `sources.txt` とSHA-256を保存し、既存の `bl33.bin` をバックアップする。
 
 ## 追加した機能 (patches/0001-touch-screenshot-osdetect.patch)
@@ -54,7 +55,7 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 |---|---|---|
 | (なし) | EHCI スタック（SWITCH_USB）。既定・既知の動作構成 | ビルド+静的検証 |
 | `--no-fsdrv` | EfiFs を入れない（FAT のみ）。`check_refs.py` が EfiFs 参照不足で止まる既知の問題あり | — |
-| `--woa` | xHCI + UsbPowerAuditDxe（XUSB ファームを ESP から読む） | 実機未確認 |
+| `--woa` | TianoCore 由来の XhciDxeTegra を試し、動作しない場合はログを出して EhciDxeTegra に切替（XUSB ファームを ESP から読む）。`out/XhciDxeTegra.efi` も出力 | 実機未確認 |
 | `--fast-init` | UsbPowerAudit の開始を 10 秒 → 0.5 秒、青画面抑止（`--woa` 必須、patch 0014/0015） | 実機未確認 |
 | `--sd-fast` | SdMmc 50 MHz ハイスピード + 25 MHz への自動フォールバック。低速で読めた後、同じデータを高速で再検証できれば高速へ復帰。読み取り要求は最大256 KiB（patch 0016/0022/0023/0024） | 実機未確認 |
 | `--erista-gpu` | T210/Icosa ボードプロファイルを選び、DSDT に `ACPI\SWOA0F02`（Erista GPU）を追加 | iasl のみ確認 |
@@ -68,6 +69,7 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 
 パッチは `patches/0001`〜`0018` を番号順に適用（steck0714/winx 最新に対し全件 `git apply` 成功を 2026-12-09 に確認）。
 `0019`〜`0020` は switchroot レイアウト用（2026-12-11 追加。確認できたのは snapshot の `SwitchBootEntries.c` / `LiteHomeBoot.c` に当たることだけで、0001〜0018 を順に当てた状態での確認は未実施）。
+`0025` は `--woa` 向けのTianoCore XHCI登録と、失敗時だけEHCIを起動するフォールバック。ビルドと実機確認はこれから。
 
 ## 未確認
 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。
