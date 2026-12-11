@@ -392,6 +392,9 @@ typedef struct {
 
 STATIC CONST WINX_AUTO_LOADER  mAutoLoaders[] = {
   { L"Windows Boot Manager", WinxBootCategoryWindows, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
+  { L"Windows (winx)",       WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOTAA64.EFI"                 },
+  { L"Windows (winx, EFI\\BOOT)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOT\\BOOTAA64.EFI"           },
+  { L"Windows (winx bootmgr)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
   { L"Windows (removable)",  WinxBootCategoryWindows, L"\\EFI\\BOOT\\bootaa64.efi"             },
   { L"Ubuntu",               WinxBootCategoryLinux,   L"\\EFI\\ubuntu\\grubaa64.efi"           },
   { L"Fedora",               WinxBootCategoryLinux,   L"\\EFI\\fedora\\shimaa64.efi"           },

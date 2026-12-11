@@ -1,0 +1,473 @@
+--- a/README.md
++++ b/README.md
+@@ -22,7 +22,7 @@
+    メニューは従来どおりタップで項目選択・実行。
+ 2. スクリーンショット: 保存先を「リムーバブル媒体」優先→無ければ書込可能な任意の FAT ボリュームへフォールバック
+    （SD が RemovableMedia=FALSE を返す場合に保存できなかった）。
+-3. OS 検出: entries.ini が無くても、全ボリュームの `\EFI\Microsoft\Boot\bootmgfw.efi`、`\EFI\BOOT\bootaa64.efi`、
++3. OS 検出: entries.ini が無くても、全ボリュームの `\EFI\Microsoft\Boot\bootmgfw.efi`、`\EFI\BOOT\bootaa64.efi`、`\switchroot\winx\windows\EFI\BOOTAA64.EFI`、`\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI`、
+    Ubuntu/Fedora/GRUB 等を探して起動項目に追加（0バイト・ディレクトリは除外、既存項目と重複しない）。
+ 4. ビルド修正: MouseCursorDxe に DevicePathLib、SidebandButtons.c のインクルード順。
+ 
+@@ -60,6 +60,7 @@
+ | `--skip-patch=NNNN` | 指定番号のパッチを飛ばす（切り分け用） | — |
+ 
+ パッチは `patches/0001`〜`0018` を番号順に適用（steck0714/winx 最新に対し全件 `git apply` 成功を 2026-12-09 に確認）。
++`0019`〜`0020` は switchroot レイアウト用（2026-12-11 追加。確認できたのは snapshot の `SwitchBootEntries.c` / `LiteHomeBoot.c` に当たることだけで、0001〜0018 を順に当てた状態での確認は未実施）。
+ 
+ ## 未確認
+ 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。
+--- a/extras/docs/winpe-installer-ja.md
++++ b/extras/docs/winpe-installer-ja.md
+@@ -80,6 +80,7 @@
+ - `TARGET` は空のままが安全です。WinPE ごとにドライブ文字が変わるので、項目 3 で毎回選びます（W4T の fwfetch と同じ考え方）。
+ - `BOOT_VOL` が空なら、起動ファイルはターゲット自身に作ります。Lite の Stage 6 は、読み取り専用 NTFS の UEFI ドライバーが `WINARM` の `\EFI\Microsoft\Boot\bootmgfw.efi` を読むのでこれです。
+ - Erista / hayato41200 方式（FAT32 の ESP に `EFI\Boot\bootaa64.efi` を置き、そこから `bootmgfw.efi` を起動）では、`BOOT_VOL` に ESP の文字、`SD_LOADER` に `kits\Switch-Sd\SDLOADAA64-NOCID.EFI`（Windows 11）を指定します。`DRIVER_MODE=recurse` で、HAC-001 のキットのフォルダーを `KIT` に指します。この経路の実機確認は、この道具ではできていません。
++- winx の配置: `winx-install.ini` に `BOOT_PREFIX=switchroot\winx\windows` を書くと、bcdboot のあとに `EFI\Microsoft\Boot`（bootmgfw.efi と BCD）を `<BOOT_VOL>\switchroot\winx\windows\EFI\Microsoft\Boot` へコピーし、`SD_LOADER` を `<BOOT_VOL>\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` に置きます（UEFI は `...\EFI\BOOTAA64.EFI` も検出します）。コピーのみで、従来の `\EFI\Microsoft\Boot` は消しません。UEFI の起動メニュー（`SwitchBootEntries.c`）と Lite の直接起動（`LiteHomeBoot.c`）は、この配置を先に探します。実機未確認。
+ - 全項目は `winx-install.sample.ini` のコメントにあります。
+ 
+ ## メニューを使わず、全部手打ちする場合
+@@ -144,3 +145,10 @@
+ - 目印ファイルと rescan の待ちループ: 同 `docs/hdh001-lab/startnet.cmd`、`winpe/startnet.cmd`（`WINPE_LOG_HERE.txt`）
+ - 安全の決まり・BCD のバックアップ・`bootaa64.efi` のローダー: `hayato41200/Windows-for-Switch-Drivers` の SwitchPatcher、`kits/Switch-Sd`
+ - ドライブ文字を固定しない方針・BCD のテスト署名: `steck0714/W4T-Windows-Drivers`（`test`）の `PROGRESS.md`、`Set-SwitchTestSigning.ps1`
++
++### BOOT_PREFIX を使うときの注意
++- **BCD は2か所になります。** bcdedit や Windows 更新が書き換えるのは `\EFI\Microsoft\Boot\BCD` です。`Sync-SwitchrootBcd.cmd`（引数なしなら、`<prefix>\EFI\Microsoft\Boot\BCD` があるドライブを自動で探します。`Sync-SwitchrootBcd.cmd E: switchroot\winx\windows` のように指定も可）で、古いコピーを `BCD.sync-bak.N` に退避してから最新の BCD を `{bootmgr}` のパス付きで上書きします。Rescue-Menu の「デバッグオプション」と「BCD 復元」は両方のコピーを更新します。
++- **「BCD は bootmgfw.efi と同じフォルダーにあれば読まれる」は未確認です。** 根拠は Rescue（`EFI\SwitchRescue\BCD`）の設計だけです。起動しない場合は、`\EFI\Microsoft\Boot` の従来の配置が残してあるので、そちらに戻して試してください。
++- **SD ローダー（SDLOADAA64*.EFI）が探す bootmgfw.efi は固定です。** 実物のバイナリの文字列から、`\EFI\BOOT\WIN10AA64.EFI`、`\EFI\Microsoft\Boot\bootmgfw.efi`、`\bootmgfw.efi` を確認しました（hayato41200/Windows-for-Switch-Drivers の kits/Switch-Sd）。新パスは探しません。SD ローダー経由で起動するなら、従来の `\EFI\Microsoft\Boot` を消さないでください。新パスのコピーは、UEFI メニューの「Windows (winx bootmgr)」から直接起動するときに使います。
++- **フォルダー名の大文字小文字。** FAT では区別されませんが、NTFS を EfiFs で読む構成では区別される可能性があります。インストーラは `BOOTAA64.EFI` と大文字で書きます。`BOOT_PREFIX` は実際のフォルダー名と同じ綴りで書いてください。
++- **コピー対象。** `EFI\Microsoft\Boot` を丸ごとコピーしますが、`.winx-bak*` のバックアップは除外します。
+--- a/extras/winpe/installer/Rescue-Menu.cmd
++++ b/extras/winpe/installer/Rescue-Menu.cmd
+@@ -164,6 +164,11 @@
+         set "_vn=%%V"
+         bcdedit /store "%%V\EFI\Microsoft\Boot\BCD" /enum all /v >"!OUT!\bcd-!_vn:~0,1!.txt" 2>&1
+     )
++    rem BOOT_PREFIX layout: the copy that the boot manager really reads (switchroot\winx\windows)
++    if exist "%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD" (
++        set "_vn=%%V"
++        bcdedit /store "%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD" /enum all /v >"!OUT!\bcd-!_vn:~0,1!-switchroot.txt" 2>&1
++    )
+ )
+ 
+ rem Services that start at boot, from the offline SYSTEM hive (always unloaded again)
+@@ -344,6 +349,7 @@
+ copy /y "!_bcd!" "!SAVE!\BCD" >nul || (echo Could not save the current BCD. Nothing changed.& exit /b 1)
+ copy /y "!_bcd!!_sfx!" "!_bcd!" >nul || (echo Restore failed.& call :act "BCD restore FAILED"& exit /b 1)
+ call :act "BCD restored from !_sfx!, original in !SAVE!\BCD"
++call :bcd_other_copy
+ echo Done. The replaced BCD is in !SAVE!\BCD
+ exit /b 0
+ 
+@@ -370,13 +376,54 @@
+     bcdedit /store "!_bcd!" /set {default} sos yes
+     bcdedit /store "!_bcd!" /set {default} nocrashautoreboot yes
+     bcdedit /store "!_bcd!" /set {default} bootstatuspolicy IgnoreAllFailures
++    call :bcd_other_apply on
+     call :act "debug options ON, BCD saved in !SAVE!\BCD"
+ ) else (
+     bcdedit /store "!_bcd!" /deletevalue {default} bootlog
+     bcdedit /store "!_bcd!" /deletevalue {default} sos
+     bcdedit /store "!_bcd!" /deletevalue {default} nocrashautoreboot
+     bcdedit /store "!_bcd!" /deletevalue {default} bootstatuspolicy
++    call :bcd_other_apply off
+     call :act "debug options OFF, BCD saved in !SAVE!\BCD"
+ )
+ echo Done. The previous BCD is in !SAVE!\BCD
+ exit /b 0
++
++rem ============================================================================
++rem Switchroot layout helpers: the copy at <vol>\switchroot\winx\windows\EFI\Microsoft\Boot\BCD
++rem (BOOT_PREFIX). The classic BCD is handled above; these keep the copy that the boot manager reads in step.
++rem ============================================================================
++:find_other_bcd
++set "_bcd2="
++for %%V in (!WIN_VOL! !RESC_VOL!) do (
++    if not defined _bcd2 if exist "%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD" set "_bcd2=%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD"
++)
++exit /b 0
++
++:bcd_other_apply
++call :find_other_bcd
++if not defined _bcd2 exit /b 0
++copy /y "!_bcd2!" "!SAVE!\BCD-switchroot" >nul
++if /i "%~1"=="on" (
++    bcdedit /store "!_bcd2!" /set {default} bootlog yes >nul
++    bcdedit /store "!_bcd2!" /set {default} sos yes >nul
++    bcdedit /store "!_bcd2!" /set {default} nocrashautoreboot yes >nul
++    bcdedit /store "!_bcd2!" /set {default} bootstatuspolicy IgnoreAllFailures >nul
++) else (
++    bcdedit /store "!_bcd2!" /deletevalue {default} bootlog >nul
++    bcdedit /store "!_bcd2!" /deletevalue {default} sos >nul
++    bcdedit /store "!_bcd2!" /deletevalue {default} nocrashautoreboot >nul
++    bcdedit /store "!_bcd2!" /deletevalue {default} bootstatuspolicy >nul
++)
++echo Also updated !_bcd2! (original in !SAVE!\BCD-switchroot)
++exit /b 0
++
++:bcd_other_copy
++call :find_other_bcd
++if not defined _bcd2 exit /b 0
++copy /y "!_bcd2!" "!SAVE!\BCD-switchroot" >nul
++copy /y "!_bcd!" "!_bcd2!" >nul || (echo Could not refresh !_bcd2!. & exit /b 1)
++bcdedit /store "!_bcd2!" /set {bootmgr} path "\switchroot\winx\windows\EFI\Microsoft\Boot\bootmgfw.efi" >nul 2>&1
++if errorlevel 1 echo WARNING: could not set the {bootmgr} path in !_bcd2!.
++echo Also refreshed !_bcd2! (original in !SAVE!\BCD-switchroot)
++exit /b 0
+--- /dev/null
++++ b/extras/winpe/installer/Sync-SwitchrootBcd.cmd
+@@ -0,0 +1,43 @@
++@echo off
++rem ============================================================================
++rem Sync-SwitchrootBcd.cmd  -  keep the BOOT_PREFIX copy of the BCD in step with the classic BCD
++rem
++rem   Sync-SwitchrootBcd.cmd [BOOT_VOL: [prefix]]
++rem     BOOT_VOL  the FAT volume that holds \EFI\Microsoft\Boot (default: the first drive that has <prefix>\EFI\Microsoft\Boot\BCD)
++rem     prefix    default switchroot\winx\windows
++rem
++rem Why: bcdedit and Windows updates change <BOOT_VOL>\EFI\Microsoft\Boot\BCD. Winx-Install.cmd with
++rem BOOT_PREFIX only COPIES it to <BOOT_VOL>\<prefix>\EFI\Microsoft\Boot\BCD, so the copy goes stale.
++rem This script saves the old copy (BCD.sync-bak.N), copies the classic BCD over it and rewrites the
++rem {bootmgr} path to the prefix location. The classic BCD is only read, never written.
++rem Not verified on a Switch.
++rem ============================================================================
++setlocal EnableExtensions EnableDelayedExpansion
++set "_bv=%~1"
++set "_pfx=%~2"
++if not defined _pfx set "_pfx=switchroot\winx\windows"
++if "!_pfx:~0,1!"=="\" set "_pfx=!_pfx:~1!"
++if "!_pfx:~-1!"=="\" set "_pfx=!_pfx:~0,-1!"
++if not defined _bv for %%D in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if not defined _bv if exist "%%D:\!_pfx!\EFI\Microsoft\Boot\BCD" set "_bv=%%D:"
++if not defined _bv (echo No volume with !_pfx!\EFI\Microsoft\Boot\BCD found. Give the drive: Sync-SwitchrootBcd.cmd E: & exit /b 1)
++set "_bv=!_bv:~0,1!:"
++set "_src=!_bv!\EFI\Microsoft\Boot\BCD"
++set "_dstd=!_bv!\!_pfx!\EFI\Microsoft\Boot"
++if not exist "!_src!" (echo No !_src!. Nothing to sync. & exit /b 1)
++if not exist "!_dstd!\" mkdir "!_dstd!"
++if not exist "!_dstd!\BCD" goto do_copy
++set "_n=1"
++:nextbak
++if exist "!_dstd!\BCD.sync-bak.!_n!" (
++    set /a _n+=1
++    goto nextbak
++)
++copy /y "!_dstd!\BCD" "!_dstd!\BCD.sync-bak.!_n!" >nul || (echo Could not save the old copy. Nothing changed.& exit /b 1)
++echo Old copy saved as !_dstd!\BCD.sync-bak.!_n!
++:do_copy
++copy /y "!_src!" "!_dstd!\BCD" >nul || (echo Copy failed. & exit /b 1)
++bcdedit /store "!_dstd!\BCD" /set {bootmgr} path "\!_pfx!\EFI\Microsoft\Boot\bootmgfw.efi" >nul 2>&1
++if errorlevel 1 echo WARNING: could not rewrite the {bootmgr} path. Check with: bcdedit /store "!_dstd!\BCD" /enum {bootmgr}
++if exist "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi" copy /y "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi" "!_dstd!\bootmgfw.efi" >nul
++echo Synced: !_src! -^> !_dstd!\BCD
++exit /b 0
+--- a/extras/winpe/installer/Winx-Install.cmd
++++ b/extras/winpe/installer/Winx-Install.cmd
+@@ -44,6 +44,10 @@
+ set "AUTO=0"
+ set "CONFIRM=1"
+ set "SD_LOADER="
++rem Boot-file root on BOOT_VOL (relative, e.g. switchroot\winx\windows). Empty = classic layout
++rem (\EFI\Microsoft\Boot, \EFI\Boot\bootaa64.efi). Set = <prefix>\EFI\Microsoft\Boot\{bootmgfw.efi,BCD}
++rem and the SD loader as <prefix>\EFI\BOOT\BOOTAA64.EFI.
++set "BOOT_PREFIX="
+ set "REQUIRE_RESCUE=0"
+ set "RESCUE_VOL="
+ 
+@@ -52,7 +56,7 @@
+ if defined WINX_DATA if exist "%WINX_DATA%\winx-install.ini" set "INI=%WINX_DATA%\winx-install.ini"
+ if exist "%INI%" (
+     for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%INI%") do (
+-        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED ALLOW_FORMAT AUTO CONFIRM SD_LOADER REQUIRE_RESCUE) do (
++        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED ALLOW_FORMAT AUTO CONFIRM SD_LOADER BOOT_PREFIX REQUIRE_RESCUE) do (
+             if /i "%%A"=="%%K" set "%%K=%%B"
+         )
+     )
+@@ -664,14 +668,18 @@
+     echo Boot volume !_bv! was not found.
+     exit /b 1
+ )
++call :calc_pfx
+ echo The Switch UEFI loads \EFI\Microsoft\Boot\bootmgfw.efi. Boot files go to !_bv!\EFI\Microsoft\Boot
++if defined _pfx echo BOOT_PREFIX is set: the finished boot files are then copied to !_bv!\!_pfx!\EFI\Microsoft\Boot
+ echo Run this in the same partition view the Switch uses, or the BCD will point at the wrong volume.
+ call :confirm "Create boot files on !_bv!" || exit /b 1
+ set "_bcd=!_bv!\EFI\Microsoft\Boot\BCD"
+ rem Every run keeps its own numbered copy (.winx-bak = the very first one, .winx-bak.N = each run).
+ call :bak_file "!_bcd!"
+ call :bak_file "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi"
+-call :bak_file "!_bv!\EFI\Boot\bootaa64.efi"
++call :bak_file "!_bv!\!_lrel!"
++if defined _pfx call :bak_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\BCD"
++if defined _pfx call :bak_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\bootmgfw.efi"
+ rem The Rescue files must come out of this step exactly as they went in.
+ call :rescue_find
+ call :rescue_snap "%LOGDIR%\rescue-before.txt"
+@@ -697,19 +705,44 @@
+         exit /b 1
+     )
+ )
++if defined _pfx (
++    set "_nb=!_bv!\!_pfx!\EFI\Microsoft\Boot"
++    if not exist "!_nb!\" mkdir "!_nb!"
++    rem Copy only. The classic \EFI\Microsoft\Boot written by bcdboot is left in place.
++    rem Skip the .winx-bak* backups: they are not needed for booting and only bloat the SD card.
++    set "_xl=!TEMP!\winx-xcopy-exclude.txt"
++    >"!_xl!" echo .winx-bak
++    xcopy "!_bv!\EFI\Microsoft\Boot" "!_nb!" /E /I /Y /H /R /Q /EXCLUDE:!_xl! >nul
++    set "_xrc=!errorlevel!"
++    del "!_xl!" >nul 2>&1
++    if not "!_xrc!"=="0" (
++        echo Could not copy the boot files to !_nb!.
++        exit /b 1
++    )
++    bcdedit /store "!_nb!\BCD" /set {bootmgr} path "\!_pfx!\EFI\Microsoft\Boot\bootmgfw.efi" >nul 2>&1
++    if errorlevel 1 (
++        echo WARNING: could not set the {bootmgr} path in !_nb!\BCD.
++        call :log "WARNING bootmgr path not set in !_nb!\BCD"
++    )
++    set "_bcd=!_nb!\BCD"
++    call :log "boot files !_bv!\EFI\Microsoft\Boot -> !_nb!"
++    echo Boot files copied to !_nb!
++    echo NOTE: this BCD is a COPY. After any later bcdedit or Windows change to \EFI\Microsoft\Boot\BCD,
++    echo       run Sync-SwitchrootBcd.cmd so the copy used at boot is updated too.
++)
+ if defined SD_LOADER (
+     if not exist "!SD_LOADER!" (
+         echo SD_LOADER not found: !SD_LOADER!
+         exit /b 1
+     )
+-    if not exist "!_bv!\EFI\Boot\" mkdir "!_bv!\EFI\Boot"
+-    copy /y "!SD_LOADER!" "!_bv!\EFI\Boot\bootaa64.efi" >nul
++    for %%D in ("!_bv!\!_lrel!") do if not exist "%%~dpD" mkdir "%%~dpD"
++    copy /y "!SD_LOADER!" "!_bv!\!_lrel!" >nul
+     if errorlevel 1 (
+         echo Could not copy the SD loader.
+         exit /b 1
+     )
+-    echo SD loader installed as !_bv!\EFI\Boot\bootaa64.efi
+-    call :log "sd loader !SD_LOADER! -> !_bv!\EFI\Boot\bootaa64.efi"
++    echo SD loader installed as !_bv!\!_lrel!
++    call :log "sd loader !SD_LOADER! -> !_bv!\!_lrel!"
+ )
+ bcdedit /store "!_bcd!" /enum {default} >"%LOGDIR%\bcd-default.txt" 2>&1
+ type "%LOGDIR%\bcd-default.txt"
+@@ -743,7 +776,10 @@
+ call :chk_file "!TARGET!\Windows\System32\config\SOFTWARE"
+ call :chk_file "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi"
+ call :chk_file "!_bv!\EFI\Microsoft\Boot\BCD"
+-if defined SD_LOADER call :chk_file "!_bv!\EFI\Boot\bootaa64.efi"
++call :calc_pfx
++if defined _pfx call :chk_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\bootmgfw.efi"
++if defined _pfx call :chk_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\BCD"
++if defined SD_LOADER call :chk_file "!_bv!\!_lrel!"
+ call :rescue_check
+ set "_rc2=!errorlevel!"
+ if "!_rc2!"=="1" set "_bad=1"
+@@ -836,6 +872,17 @@
+ rem ============================================================================
+ rem Rescue protection helpers
+ rem ============================================================================
++rem Sets _pfx (BOOT_PREFIX without leading/trailing backslash; empty = classic layout) and _lrel (loader path).
++:calc_pfx
++set "_pfx=!BOOT_PREFIX!"
++set "_lrel=EFI\Boot\bootaa64.efi"
++if not defined _pfx exit /b 0
++if "!_pfx:~0,1!"=="\" set "_pfx=!_pfx:~1!"
++if not defined _pfx exit /b 0
++if "!_pfx:~-1!"=="\" set "_pfx=!_pfx:~0,-1!"
++if defined _pfx set "_lrel=!_pfx!\EFI\BOOT\BOOTAA64.EFI"
++exit /b 0
++
+ :bak_file
+ rem %1 = file. .winx-bak keeps the first copy; .winx-bak.N is a new copy on every run.
+ if not exist "%~1" exit /b 0
+--- a/extras/winpe/installer/winx-install.sample.ini
++++ b/extras/winpe/installer/winx-install.sample.ini
+@@ -43,6 +43,13 @@
+ # Windows 11 (nvtsdhc), SDLOADAA64.EFI for Windows 10. Leave empty for the Lite
+ # Stage 6 layout, where the UEFI loads bootmgfw.efi from WINARM directly.
+ SD_LOADER=
++# Boot-file root on BOOT_VOL. Empty = classic: \EFI\Microsoft\Boot\{bootmgfw.efi,BCD} and
++# \EFI\Boot\bootaa64.efi. winx layout: switchroot\winx\windows  ->
++#   switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI       (SD_LOADER)
++#   switchroot\winx\windows\EFI\Microsoft\Boot\BCD       (copied after bcdboot; the classic copy is kept)
++#   The copy goes stale when the classic BCD changes later: run Sync-SwitchrootBcd.cmd.
++# The UEFI boot menu finds this layout by itself.
++BOOT_PREFIX=
+ # 1 = bcdedit /set {default} testsigning on
+ TESTSIGNING=1
+ # Services that must be boot-start. Only existing keys are changed.
+--- /dev/null
++++ b/patches/0019-winx-switchroot-windows-bootaa64.patch
+@@ -0,0 +1,12 @@
++--- a/Library/PlatformBootManagerLib/SwitchBootEntries.c
+++++ b/Library/PlatformBootManagerLib/SwitchBootEntries.c
++@@ -392,6 +392,9 @@
++ 
++ STATIC CONST WINX_AUTO_LOADER  mAutoLoaders[] = {
++   { L"Windows Boot Manager", WinxBootCategoryWindows, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
+++  { L"Windows (winx)",       WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOTAA64.EFI"                 },
+++  { L"Windows (winx, EFI\\BOOT)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOT\\BOOTAA64.EFI"           },
+++  { L"Windows (winx bootmgr)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
++   { L"Windows (removable)",  WinxBootCategoryWindows, L"\\EFI\\BOOT\\bootaa64.efi"             },
++   { L"Ubuntu",               WinxBootCategoryLinux,   L"\\EFI\\ubuntu\\grubaa64.efi"           },
++   { L"Fedora",               WinxBootCategoryLinux,   L"\\EFI\\fedora\\shimaa64.efi"           },
+--- /dev/null
++++ b/patches/0020-winx-switchroot-lite-boot-bcd.patch
+@@ -0,0 +1,59 @@
++--- a/Library/PlatformBootManagerLib/LiteHomeBoot.c
+++++ b/Library/PlatformBootManagerLib/LiteHomeBoot.c
++@@ -16,6 +16,10 @@
++ #endif
++ 
++ #define WINDOWS_LOADER L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
+++#define WINDOWS_BCD    L"\\EFI\\Microsoft\\Boot\\BCD"
+++// winx layout: the boot files live under \switchroot\winx\windows (BOOTAA64.EFI next to EFI\Microsoft\Boot).
+++#define WINX_WINDOWS_LOADER L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
+++#define WINX_WINDOWS_BCD    L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\BCD"
++ STATIC BOOLEAN IsWindowsPartition (EFI_HANDLE Handle);
++ #ifdef SWITCH_LITE_GPU
++ VOID LiteGpuPowerCheck (VOID);
++@@ -269,16 +273,34 @@
++ }
++ #endif
++ 
+++// TRUE when both the winx-layout boot manager and its BCD exist (quiet: no error output when absent).
+++STATIC BOOLEAN
+++WinxLayoutPresent (EFI_FILE_PROTOCOL *Root)
+++{
+++  EFI_FILE_PROTOCOL *File;
+++  if (EFI_ERROR (Root->Open (Root, &File, WINX_WINDOWS_LOADER, EFI_FILE_MODE_READ, 0))) return FALSE;
+++  File->Close (File);
+++  if (EFI_ERROR (Root->Open (Root, &File, WINX_WINDOWS_BCD, EFI_FILE_MODE_READ, 0))) return FALSE;
+++  File->Close (File);
+++  return TRUE;
+++}
+++
++ STATIC EFI_STATUS
++ BootWindows (EFI_HANDLE Volume, EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs)
++ {
++   EFI_BOOT_MANAGER_LOAD_OPTION Option;
++   EFI_DEVICE_PATH_PROTOCOL *Path;
++   EFI_FILE_PROTOCOL *Root;
+++  CONST CHAR16 *Loader = WINDOWS_LOADER;
+++  CONST CHAR16 *Bcd = WINDOWS_BCD;
++   EFI_STATUS Status = Fs->OpenVolume (Fs, &Root);
++   if (EFI_ERROR (Status)) return Status;
++-  Status = CheckBootFile (Root, WINDOWS_LOADER, "MZ", 2);
++-  if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, L"\\EFI\\Microsoft\\Boot\\BCD", "regf", 4);
+++  if (WinxLayoutPresent (Root)) {
+++    Loader = WINX_WINDOWS_LOADER;
+++    Bcd = WINX_WINDOWS_BCD;
+++  }
+++  Status = CheckBootFile (Root, (CHAR16 *)Loader, "MZ", 2);
+++  if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, (CHAR16 *)Bcd, "regf", 4);
++   if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, L"\\Windows\\System32\\winload.efi", "MZ", 2);
++   Root->Close (Root);
++   if (EFI_ERROR (Status)) return Status;
++@@ -302,7 +324,7 @@
++   if (EFI_ERROR (UsbStatus)) Print (L"USB host preparation returned %r; XHC0 stays hidden.\r\n", UsbStatus);
++ #endif
++ #endif
++-  Path = FileDevicePath (Volume, WINDOWS_LOADER);
+++  Path = FileDevicePath (Volume, Loader);
++   if (Path == NULL) return EFI_OUT_OF_RESOURCES;
++   Status = EfiBootManagerInitializeLoadOption (&Option, LoadOptionNumberUnassigned,
++       LoadOptionTypeBoot, LOAD_OPTION_ACTIVE, L"Windows 11 Lite", Path, NULL, 0);
+--- a/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/LiteHomeBoot.c
++++ b/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/LiteHomeBoot.c
+@@ -16,6 +16,10 @@
+ #endif
+ 
+ #define WINDOWS_LOADER L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
++#define WINDOWS_BCD    L"\\EFI\\Microsoft\\Boot\\BCD"
++// winx layout: the boot files live under \switchroot\winx\windows (BOOTAA64.EFI next to EFI\Microsoft\Boot).
++#define WINX_WINDOWS_LOADER L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\bootmgfw.efi"
++#define WINX_WINDOWS_BCD    L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\BCD"
+ STATIC BOOLEAN IsWindowsPartition (EFI_HANDLE Handle);
+ #ifdef SWITCH_LITE_GPU
+ VOID LiteGpuPowerCheck (VOID);
+@@ -269,16 +273,34 @@
+ }
+ #endif
+ 
++// TRUE when both the winx-layout boot manager and its BCD exist (quiet: no error output when absent).
++STATIC BOOLEAN
++WinxLayoutPresent (EFI_FILE_PROTOCOL *Root)
++{
++  EFI_FILE_PROTOCOL *File;
++  if (EFI_ERROR (Root->Open (Root, &File, WINX_WINDOWS_LOADER, EFI_FILE_MODE_READ, 0))) return FALSE;
++  File->Close (File);
++  if (EFI_ERROR (Root->Open (Root, &File, WINX_WINDOWS_BCD, EFI_FILE_MODE_READ, 0))) return FALSE;
++  File->Close (File);
++  return TRUE;
++}
++
+ STATIC EFI_STATUS
+ BootWindows (EFI_HANDLE Volume, EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs)
+ {
+   EFI_BOOT_MANAGER_LOAD_OPTION Option;
+   EFI_DEVICE_PATH_PROTOCOL *Path;
+   EFI_FILE_PROTOCOL *Root;
++  CONST CHAR16 *Loader = WINDOWS_LOADER;
++  CONST CHAR16 *Bcd = WINDOWS_BCD;
+   EFI_STATUS Status = Fs->OpenVolume (Fs, &Root);
+   if (EFI_ERROR (Status)) return Status;
+-  Status = CheckBootFile (Root, WINDOWS_LOADER, "MZ", 2);
+-  if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, L"\\EFI\\Microsoft\\Boot\\BCD", "regf", 4);
++  if (WinxLayoutPresent (Root)) {
++    Loader = WINX_WINDOWS_LOADER;
++    Bcd = WINX_WINDOWS_BCD;
++  }
++  Status = CheckBootFile (Root, (CHAR16 *)Loader, "MZ", 2);
++  if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, (CHAR16 *)Bcd, "regf", 4);
+   if (!EFI_ERROR (Status)) Status = CheckBootFile (Root, L"\\Windows\\System32\\winload.efi", "MZ", 2);
+   Root->Close (Root);
+   if (EFI_ERROR (Status)) return Status;
+@@ -302,7 +324,7 @@
+   if (EFI_ERROR (UsbStatus)) Print (L"USB host preparation returned %r; XHC0 stays hidden.\r\n", UsbStatus);
+ #endif
+ #endif
+-  Path = FileDevicePath (Volume, WINDOWS_LOADER);
++  Path = FileDevicePath (Volume, Loader);
+   if (Path == NULL) return EFI_OUT_OF_RESOURCES;
+   Status = EfiBootManagerInitializeLoadOption (&Option, LoadOptionNumberUnassigned,
+       LoadOptionTypeBoot, LOAD_OPTION_ACTIVE, L"Windows 11 Lite", Path, NULL, 0);
+--- a/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/SwitchBootEntries.c
++++ b/snapshot/NintendoSwitchPkg/Library/PlatformBootManagerLib/SwitchBootEntries.c
+@@ -392,6 +392,9 @@
+ 
+ STATIC CONST WINX_AUTO_LOADER  mAutoLoaders[] = {
+   { L"Windows Boot Manager", WinxBootCategoryWindows, L"\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
++  { L"Windows (winx)",       WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOTAA64.EFI"                 },
++  { L"Windows (winx, EFI\\BOOT)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\BOOT\\BOOTAA64.EFI"           },
++  { L"Windows (winx bootmgr)", WinxBootCategoryWindows, L"\\switchroot\\winx\\windows\\EFI\\Microsoft\\Boot\\bootmgfw.efi" },
+   { L"Windows (removable)",  WinxBootCategoryWindows, L"\\EFI\\BOOT\\bootaa64.efi"             },
+   { L"Ubuntu",               WinxBootCategoryLinux,   L"\\EFI\\ubuntu\\grubaa64.efi"           },
+   { L"Fedora",               WinxBootCategoryLinux,   L"\\EFI\\fedora\\shimaa64.efi"           },
+--- a/snapshot/NintendoSwitchPkg/OperatingSystems/Windows/Boot/grub.cfg
++++ b/snapshot/NintendoSwitchPkg/OperatingSystems/Windows/Boot/grub.cfg
+@@ -1,4 +1,9 @@
+ menuentry "Windows ARM64" --id winx-windows {
+-    search --no-floppy --file --set=win /EFI/Microsoft/Boot/bootmgfw.efi
+-    chainloader ($win)/EFI/Microsoft/Boot/bootmgfw.efi
++    # BOOT_PREFIX layout first, then the classic path
++    if search --no-floppy --file --set=win /switchroot/winx/windows/EFI/Microsoft/Boot/bootmgfw.efi; then
++        chainloader ($win)/switchroot/winx/windows/EFI/Microsoft/Boot/bootmgfw.efi
++    else
++        search --no-floppy --file --set=win /EFI/Microsoft/Boot/bootmgfw.efi
++        chainloader ($win)/EFI/Microsoft/Boot/bootmgfw.efi
++    fi
+ }
+--- a/snapshot/NintendoSwitchPkg/README.winx.md
++++ b/snapshot/NintendoSwitchPkg/README.winx.md
+@@ -32,7 +32,7 @@
+ boot_prefixes=switchroot/winx/
+ id=WINXHKT
+ ```
+-Put `bl31.bin` and `bl33.bin` in `switchroot/winx/`. UEFI looks for `\EFI\BOOT\BOOTAA64.EFI` on the SD card FAT volume.
++Put `bl31.bin` and `bl33.bin` in `switchroot/winx/`. UEFI looks for `\EFI\BOOT\BOOTAA64.EFI` on the SD card FAT volume, and also for `\switchroot\winx\windows\EFI\BOOTAA64.EFI` (menu entry "Windows (winx)") and `\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` (menu entry "Windows (winx, EFI\BOOT)").
+ If you use a UEFI Shell binary there, it stays landscape.
+ 
+ ## Build (Linux, GCC5, `aarch64-linux-gnu-`)

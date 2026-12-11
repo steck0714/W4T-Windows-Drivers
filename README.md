@@ -22,7 +22,7 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
    メニューは従来どおりタップで項目選択・実行。
 2. スクリーンショット: 保存先を「リムーバブル媒体」優先→無ければ書込可能な任意の FAT ボリュームへフォールバック
    （SD が RemovableMedia=FALSE を返す場合に保存できなかった）。
-3. OS 検出: entries.ini が無くても、全ボリュームの `\EFI\Microsoft\Boot\bootmgfw.efi`、`\EFI\BOOT\bootaa64.efi`、
+3. OS 検出: entries.ini が無くても、全ボリュームの `\EFI\Microsoft\Boot\bootmgfw.efi`、`\EFI\BOOT\bootaa64.efi`、`\switchroot\winx\windows\EFI\BOOTAA64.EFI`、`\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI`、
    Ubuntu/Fedora/GRUB 等を探して起動項目に追加（0バイト・ディレクトリは除外、既存項目と重複しない）。
 4. ビルド修正: MouseCursorDxe に DevicePathLib、SidebandButtons.c のインクルード順。
 
@@ -60,6 +60,7 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 | `--skip-patch=NNNN` | 指定番号のパッチを飛ばす（切り分け用） | — |
 
 パッチは `patches/0001`〜`0018` を番号順に適用（steck0714/winx 最新に対し全件 `git apply` 成功を 2026-12-09 に確認）。
+`0019`〜`0020` は switchroot レイアウト用（2026-12-11 追加。確認できたのは snapshot の `SwitchBootEntries.c` / `LiteHomeBoot.c` に当たることだけで、0001〜0018 を順に当てた状態での確認は未実施）。
 
 ## 未確認
 実機での動作は未確認（ビルドと静的検証のみ）。SWITCH_EXCFB(FbExceptionHandlerLib)は 202611 未対応。

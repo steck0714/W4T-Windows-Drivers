@@ -44,6 +44,10 @@ set "ALLOW_FORMAT=0"
 set "AUTO=0"
 set "CONFIRM=1"
 set "SD_LOADER="
+rem Boot-file root on BOOT_VOL (relative, e.g. switchroot\winx\windows). Empty = classic layout
+rem (\EFI\Microsoft\Boot, \EFI\Boot\bootaa64.efi). Set = <prefix>\EFI\Microsoft\Boot\{bootmgfw.efi,BCD}
+rem and the SD loader as <prefix>\EFI\BOOT\BOOTAA64.EFI.
+set "BOOT_PREFIX="
 set "REQUIRE_RESCUE=0"
 set "RESCUE_VOL="
 
@@ -52,7 +56,7 @@ set "INI=%SELF%\winx-install.ini"
 if defined WINX_DATA if exist "%WINX_DATA%\winx-install.ini" set "INI=%WINX_DATA%\winx-install.ini"
 if exist "%INI%" (
     for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%INI%") do (
-        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED ALLOW_FORMAT AUTO CONFIRM SD_LOADER REQUIRE_RESCUE) do (
+        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED ALLOW_FORMAT AUTO CONFIRM SD_LOADER BOOT_PREFIX REQUIRE_RESCUE) do (
             if /i "%%A"=="%%K" set "%%K=%%B"
         )
     )
@@ -664,14 +668,18 @@ if not exist "!_bv!\" (
     echo Boot volume !_bv! was not found.
     exit /b 1
 )
+call :calc_pfx
 echo The Switch UEFI loads \EFI\Microsoft\Boot\bootmgfw.efi. Boot files go to !_bv!\EFI\Microsoft\Boot
+if defined _pfx echo BOOT_PREFIX is set: the finished boot files are then copied to !_bv!\!_pfx!\EFI\Microsoft\Boot
 echo Run this in the same partition view the Switch uses, or the BCD will point at the wrong volume.
 call :confirm "Create boot files on !_bv!" || exit /b 1
 set "_bcd=!_bv!\EFI\Microsoft\Boot\BCD"
 rem Every run keeps its own numbered copy (.winx-bak = the very first one, .winx-bak.N = each run).
 call :bak_file "!_bcd!"
 call :bak_file "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi"
-call :bak_file "!_bv!\EFI\Boot\bootaa64.efi"
+call :bak_file "!_bv!\!_lrel!"
+if defined _pfx call :bak_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\BCD"
+if defined _pfx call :bak_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\bootmgfw.efi"
 rem The Rescue files must come out of this step exactly as they went in.
 call :rescue_find
 call :rescue_snap "%LOGDIR%\rescue-before.txt"
@@ -697,19 +705,44 @@ if "!TESTSIGNING!"=="1" (
         exit /b 1
     )
 )
+if defined _pfx (
+    set "_nb=!_bv!\!_pfx!\EFI\Microsoft\Boot"
+    if not exist "!_nb!\" mkdir "!_nb!"
+    rem Copy only. The classic \EFI\Microsoft\Boot written by bcdboot is left in place.
+    rem Skip the .winx-bak* backups: they are not needed for booting and only bloat the SD card.
+    set "_xl=!TEMP!\winx-xcopy-exclude.txt"
+    >"!_xl!" echo .winx-bak
+    xcopy "!_bv!\EFI\Microsoft\Boot" "!_nb!" /E /I /Y /H /R /Q /EXCLUDE:!_xl! >nul
+    set "_xrc=!errorlevel!"
+    del "!_xl!" >nul 2>&1
+    if not "!_xrc!"=="0" (
+        echo Could not copy the boot files to !_nb!.
+        exit /b 1
+    )
+    bcdedit /store "!_nb!\BCD" /set {bootmgr} path "\!_pfx!\EFI\Microsoft\Boot\bootmgfw.efi" >nul 2>&1
+    if errorlevel 1 (
+        echo WARNING: could not set the {bootmgr} path in !_nb!\BCD.
+        call :log "WARNING bootmgr path not set in !_nb!\BCD"
+    )
+    set "_bcd=!_nb!\BCD"
+    call :log "boot files !_bv!\EFI\Microsoft\Boot -> !_nb!"
+    echo Boot files copied to !_nb!
+    echo NOTE: this BCD is a COPY. After any later bcdedit or Windows change to \EFI\Microsoft\Boot\BCD,
+    echo       run Sync-SwitchrootBcd.cmd so the copy used at boot is updated too.
+)
 if defined SD_LOADER (
     if not exist "!SD_LOADER!" (
         echo SD_LOADER not found: !SD_LOADER!
         exit /b 1
     )
-    if not exist "!_bv!\EFI\Boot\" mkdir "!_bv!\EFI\Boot"
-    copy /y "!SD_LOADER!" "!_bv!\EFI\Boot\bootaa64.efi" >nul
+    for %%D in ("!_bv!\!_lrel!") do if not exist "%%~dpD" mkdir "%%~dpD"
+    copy /y "!SD_LOADER!" "!_bv!\!_lrel!" >nul
     if errorlevel 1 (
         echo Could not copy the SD loader.
         exit /b 1
     )
-    echo SD loader installed as !_bv!\EFI\Boot\bootaa64.efi
-    call :log "sd loader !SD_LOADER! -> !_bv!\EFI\Boot\bootaa64.efi"
+    echo SD loader installed as !_bv!\!_lrel!
+    call :log "sd loader !SD_LOADER! -> !_bv!\!_lrel!"
 )
 bcdedit /store "!_bcd!" /enum {default} >"%LOGDIR%\bcd-default.txt" 2>&1
 type "%LOGDIR%\bcd-default.txt"
@@ -743,7 +776,10 @@ call :chk_file "!TARGET!\Windows\System32\config\SYSTEM"
 call :chk_file "!TARGET!\Windows\System32\config\SOFTWARE"
 call :chk_file "!_bv!\EFI\Microsoft\Boot\bootmgfw.efi"
 call :chk_file "!_bv!\EFI\Microsoft\Boot\BCD"
-if defined SD_LOADER call :chk_file "!_bv!\EFI\Boot\bootaa64.efi"
+call :calc_pfx
+if defined _pfx call :chk_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\bootmgfw.efi"
+if defined _pfx call :chk_file "!_bv!\!_pfx!\EFI\Microsoft\Boot\BCD"
+if defined SD_LOADER call :chk_file "!_bv!\!_lrel!"
 call :rescue_check
 set "_rc2=!errorlevel!"
 if "!_rc2!"=="1" set "_bad=1"
@@ -836,6 +872,17 @@ exit /b 0
 rem ============================================================================
 rem Rescue protection helpers
 rem ============================================================================
+rem Sets _pfx (BOOT_PREFIX without leading/trailing backslash; empty = classic layout) and _lrel (loader path).
+:calc_pfx
+set "_pfx=!BOOT_PREFIX!"
+set "_lrel=EFI\Boot\bootaa64.efi"
+if not defined _pfx exit /b 0
+if "!_pfx:~0,1!"=="\" set "_pfx=!_pfx:~1!"
+if not defined _pfx exit /b 0
+if "!_pfx:~-1!"=="\" set "_pfx=!_pfx:~0,-1!"
+if defined _pfx set "_lrel=!_pfx!\EFI\BOOT\BOOTAA64.EFI"
+exit /b 0
+
 :bak_file
 rem %1 = file. .winx-bak keeps the first copy; .winx-bak.N is a new copy on every run.
 if not exist "%~1" exit /b 0

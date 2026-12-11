@@ -32,7 +32,7 @@ l4t=1
 boot_prefixes=switchroot/winx/
 id=WINXHKT
 ```
-Put `bl31.bin` and `bl33.bin` in `switchroot/winx/`. UEFI looks for `\EFI\BOOT\BOOTAA64.EFI` on the SD card FAT volume.
+Put `bl31.bin` and `bl33.bin` in `switchroot/winx/`. UEFI looks for `\EFI\BOOT\BOOTAA64.EFI` on the SD card FAT volume, and also for `\switchroot\winx\windows\EFI\BOOTAA64.EFI` (menu entry "Windows (winx)") and `\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` (menu entry "Windows (winx, EFI\BOOT)").
 If you use a UEFI Shell binary there, it stays landscape.
 
 ## Build (Linux, GCC5, `aarch64-linux-gnu-`)

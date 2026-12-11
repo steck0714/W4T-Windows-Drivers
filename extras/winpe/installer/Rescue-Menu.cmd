@@ -164,6 +164,11 @@ for %%V in (!RESC_VOL! !WIN_VOL!) do (
         set "_vn=%%V"
         bcdedit /store "%%V\EFI\Microsoft\Boot\BCD" /enum all /v >"!OUT!\bcd-!_vn:~0,1!.txt" 2>&1
     )
+    rem BOOT_PREFIX layout: the copy that the boot manager really reads (switchroot\winx\windows)
+    if exist "%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD" (
+        set "_vn=%%V"
+        bcdedit /store "%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD" /enum all /v >"!OUT!\bcd-!_vn:~0,1!-switchroot.txt" 2>&1
+    )
 )
 
 rem Services that start at boot, from the offline SYSTEM hive (always unloaded again)
@@ -344,6 +349,7 @@ call :newdir SAVE backup
 copy /y "!_bcd!" "!SAVE!\BCD" >nul || (echo Could not save the current BCD. Nothing changed.& exit /b 1)
 copy /y "!_bcd!!_sfx!" "!_bcd!" >nul || (echo Restore failed.& call :act "BCD restore FAILED"& exit /b 1)
 call :act "BCD restored from !_sfx!, original in !SAVE!\BCD"
+call :bcd_other_copy
 echo Done. The replaced BCD is in !SAVE!\BCD
 exit /b 0
 
@@ -370,13 +376,54 @@ if "!_o!"=="1" (
     bcdedit /store "!_bcd!" /set {default} sos yes
     bcdedit /store "!_bcd!" /set {default} nocrashautoreboot yes
     bcdedit /store "!_bcd!" /set {default} bootstatuspolicy IgnoreAllFailures
+    call :bcd_other_apply on
     call :act "debug options ON, BCD saved in !SAVE!\BCD"
 ) else (
     bcdedit /store "!_bcd!" /deletevalue {default} bootlog
     bcdedit /store "!_bcd!" /deletevalue {default} sos
     bcdedit /store "!_bcd!" /deletevalue {default} nocrashautoreboot
     bcdedit /store "!_bcd!" /deletevalue {default} bootstatuspolicy
+    call :bcd_other_apply off
     call :act "debug options OFF, BCD saved in !SAVE!\BCD"
 )
 echo Done. The previous BCD is in !SAVE!\BCD
+exit /b 0
+
+rem ============================================================================
+rem Switchroot layout helpers: the copy at <vol>\switchroot\winx\windows\EFI\Microsoft\Boot\BCD
+rem (BOOT_PREFIX). The classic BCD is handled above; these keep the copy that the boot manager reads in step.
+rem ============================================================================
+:find_other_bcd
+set "_bcd2="
+for %%V in (!WIN_VOL! !RESC_VOL!) do (
+    if not defined _bcd2 if exist "%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD" set "_bcd2=%%V\switchroot\winx\windows\EFI\Microsoft\Boot\BCD"
+)
+exit /b 0
+
+:bcd_other_apply
+call :find_other_bcd
+if not defined _bcd2 exit /b 0
+copy /y "!_bcd2!" "!SAVE!\BCD-switchroot" >nul
+if /i "%~1"=="on" (
+    bcdedit /store "!_bcd2!" /set {default} bootlog yes >nul
+    bcdedit /store "!_bcd2!" /set {default} sos yes >nul
+    bcdedit /store "!_bcd2!" /set {default} nocrashautoreboot yes >nul
+    bcdedit /store "!_bcd2!" /set {default} bootstatuspolicy IgnoreAllFailures >nul
+) else (
+    bcdedit /store "!_bcd2!" /deletevalue {default} bootlog >nul
+    bcdedit /store "!_bcd2!" /deletevalue {default} sos >nul
+    bcdedit /store "!_bcd2!" /deletevalue {default} nocrashautoreboot >nul
+    bcdedit /store "!_bcd2!" /deletevalue {default} bootstatuspolicy >nul
+)
+echo Also updated !_bcd2! (original in !SAVE!\BCD-switchroot)
+exit /b 0
+
+:bcd_other_copy
+call :find_other_bcd
+if not defined _bcd2 exit /b 0
+copy /y "!_bcd2!" "!SAVE!\BCD-switchroot" >nul
+copy /y "!_bcd!" "!_bcd2!" >nul || (echo Could not refresh !_bcd2!. & exit /b 1)
+bcdedit /store "!_bcd2!" /set {bootmgr} path "\switchroot\winx\windows\EFI\Microsoft\Boot\bootmgfw.efi" >nul 2>&1
+if errorlevel 1 echo WARNING: could not set the {bootmgr} path in !_bcd2!.
+echo Also refreshed !_bcd2! (original in !SAVE!\BCD-switchroot)
 exit /b 0

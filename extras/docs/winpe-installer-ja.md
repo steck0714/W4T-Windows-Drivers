@@ -80,6 +80,7 @@ PC の管理者 PowerShell で:
 - `TARGET` は空のままが安全です。WinPE ごとにドライブ文字が変わるので、項目 3 で毎回選びます（W4T の fwfetch と同じ考え方）。
 - `BOOT_VOL` が空なら、起動ファイルはターゲット自身に作ります。Lite の Stage 6 は、読み取り専用 NTFS の UEFI ドライバーが `WINARM` の `\EFI\Microsoft\Boot\bootmgfw.efi` を読むのでこれです。
 - Erista / hayato41200 方式（FAT32 の ESP に `EFI\Boot\bootaa64.efi` を置き、そこから `bootmgfw.efi` を起動）では、`BOOT_VOL` に ESP の文字、`SD_LOADER` に `kits\Switch-Sd\SDLOADAA64-NOCID.EFI`（Windows 11）を指定します。`DRIVER_MODE=recurse` で、HAC-001 のキットのフォルダーを `KIT` に指します。この経路の実機確認は、この道具ではできていません。
+- winx の配置: `winx-install.ini` に `BOOT_PREFIX=switchroot\winx\windows` を書くと、bcdboot のあとに `EFI\Microsoft\Boot`（bootmgfw.efi と BCD）を `<BOOT_VOL>\switchroot\winx\windows\EFI\Microsoft\Boot` へコピーし、`SD_LOADER` を `<BOOT_VOL>\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` に置きます（UEFI は `...\EFI\BOOTAA64.EFI` も検出します）。コピーのみで、従来の `\EFI\Microsoft\Boot` は消しません。UEFI の起動メニュー（`SwitchBootEntries.c`）と Lite の直接起動（`LiteHomeBoot.c`）は、この配置を先に探します。実機未確認。
 - 全項目は `winx-install.sample.ini` のコメントにあります。
 
 ## メニューを使わず、全部手打ちする場合
@@ -144,3 +145,10 @@ SwitchPatcher の設計（`Design-SwitchPatcher-ja.md`）の決まりを、WinPE
 - 目印ファイルと rescan の待ちループ: 同 `docs/hdh001-lab/startnet.cmd`、`winpe/startnet.cmd`（`WINPE_LOG_HERE.txt`）
 - 安全の決まり・BCD のバックアップ・`bootaa64.efi` のローダー: `hayato41200/Windows-for-Switch-Drivers` の SwitchPatcher、`kits/Switch-Sd`
 - ドライブ文字を固定しない方針・BCD のテスト署名: `steck0714/W4T-Windows-Drivers`（`test`）の `PROGRESS.md`、`Set-SwitchTestSigning.ps1`
+
+### BOOT_PREFIX を使うときの注意
+- **BCD は2か所になります。** bcdedit や Windows 更新が書き換えるのは `\EFI\Microsoft\Boot\BCD` です。`Sync-SwitchrootBcd.cmd`（引数なしなら、`<prefix>\EFI\Microsoft\Boot\BCD` があるドライブを自動で探します。`Sync-SwitchrootBcd.cmd E: switchroot\winx\windows` のように指定も可）で、古いコピーを `BCD.sync-bak.N` に退避してから最新の BCD を `{bootmgr}` のパス付きで上書きします。Rescue-Menu の「デバッグオプション」と「BCD 復元」は両方のコピーを更新します。
+- **「BCD は bootmgfw.efi と同じフォルダーにあれば読まれる」は未確認です。** 根拠は Rescue（`EFI\SwitchRescue\BCD`）の設計だけです。起動しない場合は、`\EFI\Microsoft\Boot` の従来の配置が残してあるので、そちらに戻して試してください。
+- **SD ローダー（SDLOADAA64*.EFI）が探す bootmgfw.efi は固定です。** 実物のバイナリの文字列から、`\EFI\BOOT\WIN10AA64.EFI`、`\EFI\Microsoft\Boot\bootmgfw.efi`、`\bootmgfw.efi` を確認しました（hayato41200/Windows-for-Switch-Drivers の kits/Switch-Sd）。新パスは探しません。SD ローダー経由で起動するなら、従来の `\EFI\Microsoft\Boot` を消さないでください。新パスのコピーは、UEFI メニューの「Windows (winx bootmgr)」から直接起動するときに使います。
+- **フォルダー名の大文字小文字。** FAT では区別されませんが、NTFS を EfiFs で読む構成では区別される可能性があります。インストーラは `BOOTAA64.EFI` と大文字で書きます。`BOOT_PREFIX` は実際のフォルダー名と同じ綴りで書いてください。
+- **コピー対象。** `EFI\Microsoft\Boot` を丸ごとコピーしますが、`.winx-bak*` のバックアップは除外します。
