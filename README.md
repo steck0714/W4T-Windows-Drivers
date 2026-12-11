@@ -18,10 +18,11 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 
 ## Erista から Windows を起動する場合
 
-- 既定ビルドは `SWITCH_ACPI_SD_NVTSDHC=1` を有効にし、DSDT に Windows 用 SD ホストを記述する。Erista の SDMMC 初期化は `patches/0004-sdmmc-erista-support.patch` が担当する。
+- 既定ビルドは `SWITCH_ACPI_SD_NVTSDHC=1` を有効にし、DSDT に Windows 用 SD ホストを記述する。Windows起動中にブートSDを抜かない前提で、SDホストとカードスロット子デバイスの `_RMV` をともに `Zero` にし、Windowsに固定デバイスとして扱わせる。これによりページファイルの保存先候補になることを狙う。Erista の SDMMC 初期化は `patches/0004-sdmmc-erista-support.patch` が担当する。
 - EDK2 stable202602 以降の `ArmGenericTimerGetTimerFreq()` は `CNTFRQ_EL0` を直接読み、stable202402 のように `PcdArmArchTimerFreqInHz` を使わない。移行時にT210/T210B01共通の19.2 MHzをタイマー頻度APIへ固定し、TimerDxe・RTC・SMBIOS・TimerLibで値が食い違わないようにする（CNTFRQ_EL0自体には書き込まない）。
 - この構成では `SDLOADAA64*.EFI` を併用しない。SD ホスト ACPI が重複するため。`patches/0019-winx-switchroot-windows-bootaa64.patch` を含むビルドは、メニューに `\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` を候補として出す。ただし、そこから起動した場合にWinX側BCDが選ばれるかは未確認。確実にWinX側BCDを使う配置は、同じ `EFI\Microsoft\Boot` に `bootmgfw.efi` と `BCD` を置いて `Windows (winx bootmgr)` を選ぶ方法。
 - `--woa` はTianoCore EDK2の汎用XhciDxe（NVIDIAのXHCIドライバソースではない）を `XhciDxeTegra.efi` としてステージし、XUSBの起動後にHCがRUN状態になるか確認する。成功すればXHCIを使い、失敗時はログを出してUSB1側の `EhciDxeTegra` を起動する。実機での切替確認は未実施。
+- ACPI の固定扱い変更は静的な記述のみ確認済み。Windows上でC:の媒体種別やページファイル設定が変わるかは実機未確認。Windowsを完全にシャットダウンする前にSDカードを抜かないこと。
 - 0019/0020 は現時点で全パッチ適用後のEDK2ビルドと実機起動が未確認。起動前に生成物の `sources.txt` とSHA-256を保存し、既存の `bl33.bin` をバックアップする。
 
 ## 追加した機能 (patches/0001-touch-screenshot-osdetect.patch)

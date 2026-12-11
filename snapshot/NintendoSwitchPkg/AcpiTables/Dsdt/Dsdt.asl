@@ -195,11 +195,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name (_HID, "NVDA0101")
             Name (_CID, "NVD0D40")
             Name (_CCA, Zero)
-#ifdef SWITCH_LITE_BOOT_SD
             Name (_RMV, Zero)
-#else
-            Name (_RMV, One)
-#endif
 #else
             Method (_HID, 0, NotSerialized)
             {
@@ -218,10 +214,11 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             {
                 Return (0x0F)
             }
-#ifdef SWITCH_LITE_BOOT_SD
-            // SDPORT evaluates the slot child, not just the controller _RMV.
-            // Home's boot card stays installed for the entire Windows session.
-            // Slot 0 / memory function 0. Physical removal is shutdown-only.
+#if defined(SWITCH_ACPI_SD_NVTSDHC) || defined(SWITCH_LITE_BOOT_SD)
+            // Windows SDPORT uses the slot child to associate removability with
+            // the SD card. The boot card must remain mounted while Windows runs,
+            // so advertise slot 0 / memory function 0 as non-removable too.
+            // Physical removal is only safe after Windows shuts down.
             Device (CARD)
             {
                 Name (_ADR, Zero)
