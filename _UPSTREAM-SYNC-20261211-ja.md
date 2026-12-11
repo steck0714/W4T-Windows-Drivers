@@ -20,9 +20,15 @@ W4T の修正(%SystemDrive% のログなど)は残した。競合なし。
 - t210-icosa のドライバ C ソースの差分は W4T の独自修正。上流にだけある行はすべて 10-31 以前のもの。
 - t214-hoag は ruje の最新と一致(INF 2 本の W4T 注記行を除く)。
 - Erista の TegraGpu は dvfs / platform_io / pmic / clock / dock を意図して独自のままにしている(ad4d06f、7cf4ee0)。
-- external/mesa-switch-woa のヘッダ 3 本(windows/pmic.h、gpu_pmic.h、emc_gpu_vote.h)はピンの f5327b6 より古い。
-  CI はこのディレクトリを削除して取り直すのでビルドには影響しない。未更新。
-- windows-switch/ の swbatt / swhid には ruje0504-2/windows-switch の I2C5 修正(80dc6be、1e52b65、810ea37)が無い。未更新。
+
+## 追加の対応(同日)
+- external/mesa-switch-woa のヘッダ 3 本を、ピンの f5327b6 と同じ内容に更新した。
+- windows-switch/ の swbatt / swhid に ruje0504-2/windows-switch の I2C5 修正(80dc6be、1e52b65、810ea37)を入れた。
+  W4T の %SystemDrive% ログ出力は残した。競合なし。
+- 上流の swbatt/tests/test_bridge.py を追加した。PLLP のモックが ULONG 1 個で、この環境の gcc では
+  -Werror=array-bounds で止まるため、配列に直してある。2 件とも PASS(ホスト上の模擬)。
+- PowerShell 7.4.6 の Parser で全 .ps1(366 本)を構文解析。エラーは tools/fwfetch/startup/FwFetchStartup.ps1 の
+  171 行目($Profile: → ${Profile}:)のみで、修正した。build/*/fwfetch/ のコピー 3 本は手で直していない。
 
 ## 未確認
-PowerShell の構文チェックと実行、実機。.cmd が呼ぶ -Mode と ValidateSet の一致は確認した。
+Windows PowerShell 5.1 での解析と実行、swbatt / swhid の WDK ビルド、実機。

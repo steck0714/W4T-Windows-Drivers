@@ -17,6 +17,7 @@
 // Services\swhid\Parameters\RtcOffset; at every start the system time is set to RTC + offset.
 // The RTC itself is never written (Horizon uses it).
 #define TOUCHREAD_CORE_ONLY
+#include <ntifs.h>
 #include "../touchread/touchread.c"
 #include <hidport.h>
 
@@ -258,7 +259,7 @@ static VOID FlushReports(VOID)
 // ---- I2C5 (PMIC, RTC), normal mode, up to 4 bytes; only this driver uses it in Windows ----
 
 // I2C5 is shared with swbatt (the GPU power bridge): one user at a time through a named
-// synchronization event. A wait that times out proceeds, so the buttons never stall for good.
+// synchronization event. A failed wait skips the transfer and leaves the owner's event alone.
 static PKEVENT g_i2c5Lock;
 static HANDLE g_i2c5LockHandle;
 
@@ -266,7 +267,8 @@ static VOID I2c5LockOpen(VOID)
 {
     UNICODE_STRING name;
 
-    RtlInitUnicodeString(&name, L"\\BaseNamedObjects\\SwitchWoaI2c5");
+    // Same event as swbatt; \KernelObjects exists from kernel start (\BaseNamedObjects does not).
+    RtlInitUnicodeString(&name, L"\\KernelObjects\\SwitchWoaI2c5");
     g_i2c5Lock = IoCreateSynchronizationEvent(&name, &g_i2c5LockHandle);
 }
 
@@ -286,11 +288,12 @@ static BOOLEAN P5Xfer(UCHAR addr, BOOLEAN read, ULONG *data, ULONG size)
     BOOLEAN ok;
 
     timeout.QuadPart = -10000LL * 200;
-    if (g_i2c5Lock != NULL)
-        (VOID) KeWaitForSingleObject(g_i2c5Lock, Executive, KernelMode, FALSE, &timeout);
+    if (g_i2c5Lock == NULL)
+        return P5XferRaw(addr, read, data, size);       // no event: unlocked, as before
+    if (KeWaitForSingleObject(g_i2c5Lock, Executive, KernelMode, FALSE, &timeout) != STATUS_SUCCESS)
+        return FALSE;
     ok = P5XferRaw(addr, read, data, size);
-    if (g_i2c5Lock != NULL)
-        KeSetEvent(g_i2c5Lock, IO_NO_INCREMENT, FALSE);
+    KeSetEvent(g_i2c5Lock, IO_NO_INCREMENT, FALSE);
     return ok;
 }
 

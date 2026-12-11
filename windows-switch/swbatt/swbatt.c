@@ -24,9 +24,10 @@
 // \Device\SwitchBacklight (IOCTL 0x222410, struct tg_gpu_pmic_request, as winx's SwitchFan
 // serves it on the Lite). Served here, kernel callers only, and narrowed to what that driver
 // needs: reads of the MAX77812 (0x31/0x33); writes only to M1 (the GPU rail): its voltage
-// (0x23) between 0.6 and 1.05 V and its enable bit in EN_CTRL (0x06), never M3 (DRAM) or M4
-// (CPU). I2C5 is shared with swhid through a named synchronization event.
-#include <ntddk.h>
+// (0x23) between 0.6 and 1.05 V while enabled and its enable bit in EN_CTRL (0x06).
+// A disabled M1 can restore its low boot voltage code. I2C5 is shared with swhid
+// through a named synchronization event.
+#include <ntifs.h>
 #include <batclass.h>
 
 // Exported by ntoskrnl.lib but not declared in the WDK headers.
@@ -733,16 +734,17 @@ static UCHAR g_gpuPmic;                     // 0x31 or 0x33 once found
 static volatile LONG g_socC = 255;          // last SoC temperature, 255 = unknown
 static volatile LONG g_gpuReport[4];        // GPU driver reports: kHz, uV, status, protocol id
 
-// The same named event as swhid: one I2C5 user at a time. A wait that times out (another driver
-// stuck) proceeds and is logged rather than blocking the caller for good.
-static VOID I2c5Lock(VOID)
+// Hold the shared bus across each complete bridge request, including the
+// M1 state check and write. Only the successful waiter may release the event.
+// Without the event (it could not be created) the bridge works unlocked, as before.
+static BOOLEAN I2c5Lock(VOID)
 {
     LARGE_INTEGER timeout;
 
+    if (g_i2c5Lock == NULL)
+        return TRUE;
     timeout.QuadPart = -10000LL * 200;
-    if (g_i2c5Lock != NULL &&
-            KeWaitForSingleObject(g_i2c5Lock, Executive, KernelMode, FALSE, &timeout) == STATUS_TIMEOUT)
-        LogText("bridge: i2c5 lock timeout\r\n");
+    return KeWaitForSingleObject(g_i2c5Lock, Executive, KernelMode, FALSE, &timeout) == STATUS_SUCCESS;
 }
 
 static VOID I2c5Unlock(VOID)
@@ -782,9 +784,7 @@ static BOOLEAN PmicRead(UCHAR addr, UCHAR reg, UCHAR *value)
 
     if (g_i2c5 == NULL)
         return FALSE;
-    I2c5Lock();
     ok = P5Xfer(addr, FALSE, &data, 1) && P5Xfer(addr, TRUE, &data, 1);
-    I2c5Unlock();
     if (ok)
         *value = (UCHAR) data;
     return ok;
@@ -797,9 +797,7 @@ static BOOLEAN PmicWrite(UCHAR addr, UCHAR reg, UCHAR value)
 
     if (g_i2c5 == NULL)
         return FALSE;
-    I2c5Lock();
     ok = P5Xfer(addr, FALSE, &data, 2);
-    I2c5Unlock();
     return ok;
 }
 
@@ -857,7 +855,7 @@ static VOID LogGpu(const CHAR *what, ULONG reg, ULONG value)
     SaveLog();
 }
 
-static NTSTATUS BridgeRequest(BRIDGE_REQUEST *r)
+static NTSTATUS BridgeRequestLocked(BRIDGE_REQUEST *r)
 {
     UCHAR value, now;
 
@@ -929,9 +927,15 @@ static NTSTATUS BridgeRequest(BRIDGE_REQUEST *r)
     if (r->value > 0xFF)
         return STATUS_INVALID_PARAMETER;
     if (r->reg == GPU_PMIC_M1_VOUT) {
-        if (r->value < GPU_M1_MIN || r->value > GPU_M1_MAX) {
-            LogGpu("refused M1 voltage", r->reg, r->value);
+        if (r->value > GPU_M1_MAX)
             return STATUS_ACCESS_DENIED;
+        if (r->value < GPU_M1_MIN) {
+            // The KMD isolates the GPU, restores EN_CTRL, then restores VOUT.
+            // Preserve the observed low boot code only while M1 is disabled.
+            if (!PmicReadRetry(g_gpuPmic, GPU_PMIC_EN_CTRL, &now))
+                return STATUS_IO_DEVICE_ERROR;
+            if (now & GPU_PMIC_M1_EN)
+                return STATUS_ACCESS_DENIED;
         }
     } else if (r->reg == GPU_PMIC_EN_CTRL) {
         // Only the M1 enable bit may change; M2-M4 (DRAM, CPU) keep their current state.
@@ -941,6 +945,12 @@ static NTSTATUS BridgeRequest(BRIDGE_REQUEST *r)
             LogGpu("refused EN_CTRL", r->reg, r->value);
             return STATUS_ACCESS_DENIED;
         }
+        if (r->value & GPU_PMIC_M1_EN) {
+            if (!PmicReadRetry(g_gpuPmic, GPU_PMIC_M1_VOUT, &value))
+                return STATUS_IO_DEVICE_ERROR;
+            if (value < GPU_M1_MIN || value > GPU_M1_MAX)
+                return STATUS_ACCESS_DENIED;
+        }
     } else {
         LogGpu("refused write", r->reg, r->value);
         return STATUS_ACCESS_DENIED;
@@ -949,6 +959,18 @@ static NTSTATUS BridgeRequest(BRIDGE_REQUEST *r)
         return STATUS_IO_DEVICE_ERROR;
     LogGpu("write", r->reg, r->value);
     return STATUS_SUCCESS;
+}
+
+static NTSTATUS BridgeRequest(BRIDGE_REQUEST *r)
+{
+    NTSTATUS status;
+    if (g_i2c5 == NULL)
+        return STATUS_DEVICE_NOT_READY;
+    if (!I2c5Lock())
+        return STATUS_IO_TIMEOUT;
+    status = BridgeRequestLocked(r);
+    I2c5Unlock();
+    return status;
 }
 
 // IRP_MJ_CREATE/CLOSE and IRP_MJ_DEVICE_CONTROL on the bridge device. User-mode opens are refused.
@@ -984,8 +1006,13 @@ static VOID BridgeStart(PDRIVER_OBJECT driver)
     UNICODE_STRING name, lockName;
     PHYSICAL_ADDRESS address;
 
-    RtlInitUnicodeString(&lockName, L"\\BaseNamedObjects\\SwitchWoaI2c5");
+    // \KernelObjects exists from kernel start; \BaseNamedObjects only appears once the
+    // session manager runs, after both drivers have started, so the event was never
+    // created there and the bridge device was not either (2026-12-03).
+    RtlInitUnicodeString(&lockName, L"\\KernelObjects\\SwitchWoaI2c5");
     g_i2c5Lock = IoCreateSynchronizationEvent(&lockName, &g_i2c5LockHandle);
+    if (g_i2c5Lock == NULL)
+        LogText("bridge: no i2c5 lock event, running unlocked\r\n");
     address.QuadPart = I2C5_PHYS;
     g_i2c5 = MmMapIoSpace(address, 0x100, MmNonCached);
     RtlInitUnicodeString(&name, L"\\Device\\SwitchBacklight");
