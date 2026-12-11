@@ -6,17 +6,17 @@
   {
    "path": "SwitchWOA-Test.cer",
    "size": 804,
-   "sha256": "1db7e004378b3c18be8385168a70eacdbc8bac685e98a6433e0e82748f51fe4d"
+   "sha256": "a0e7a6ff54ad13585408ccb13c14c94a8ebf93306e726050392e6fab2acde851"
   },
   {
    "path": "drivers/agent/arm64/swbatt.sys",
    "size": 39848,
-   "sha256": "29e8a86d7a45fd6849487f832a01b88ccfaa848ebe00fb39a1dddf43973020e1"
+   "sha256": "fac2d395b060b598688960657b522e7e9293d3373543fa21286c6c7a14207d34"
   },
   {
    "path": "drivers/agent/arm64/swhid.sys",
    "size": 29096,
-   "sha256": "2fb6ecfa5891fb61706638aa6da3194b2732513c43f907e6f6c5a60aa95b1a94"
+   "sha256": "72e82ac3a697852ba887a814f8b27f6e0dfb6b68b16710c6498d3b93c3178803"
   },
   {
    "path": "drivers/agent/audio/switchaudio.inf",
@@ -30,7 +30,7 @@
   {
    "path": "drivers/agent/audio/switchaudio.sys",
    "size": 31144,
-   "sha256": "315d13399177b6f4f3a0684e903c0284fd622ddeff2f96f66690f9162579872e"
+   "sha256": "3b506ba732edd4ea08677d94f61ca792fe86d8013f328c32051c638f3b63cc45"
   },
   {
    "path": "drivers/agent/bt/switchbt.inf",
@@ -44,7 +44,7 @@
   {
    "path": "drivers/agent/bt/switchbt.sys",
    "size": 43432,
-   "sha256": "82fa0daf4032ba14010eeb8cd2e6d48b9b440907a0c3ca6d72f21ab220b2eec7"
+   "sha256": "1b62ad103c49a5e5a08ea2db8b686e45e1f7f4e15e7bc7a99969c6e6ca9477d8"
   },
   {
    "path": "drivers/agent/wifi/switchwifi.inf",
@@ -58,7 +58,7 @@
   {
    "path": "drivers/agent/wifi/switchwifi.sys",
    "size": 187304,
-   "sha256": "817863e5ded08d679e8ec39c8402cfba80b0a82b2769e109b4162cbed8f35201"
+   "sha256": "510dc0f111de5f7e9d53ff9a8af419649c067e45325febffa359ecfb270c29b9"
   }
  ]
 }
