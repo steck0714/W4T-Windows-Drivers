@@ -74,6 +74,13 @@ namespace SwitchCenter
         readonly Label perfStatus = new Label { Font = Theme.BodyBold };
         readonly List<RadioButton> profileButtons = new List<RadioButton>();
         bool updatingRadios;
+        // 0.13.0: automatic CPU clock (switchcpu 1.0.0.5). Set by the tray.
+        public Func<int, bool> ChooseAutoMax;
+        public Func<int> GetAutoMax;
+        readonly ComboBox autoCap = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList };
+        readonly Label autoCapLabel = new Label { Font = Theme.BodyBold, AutoSize = true };
+        readonly List<int> autoCapIndexes = new List<int>();
+        bool updatingAutoCap;
         // 0.9.2: manual fan (switchfan 1.0.0.3). The driver keeps it until the next boot only.
         readonly ToggleSwitch fanManual = new ToggleSwitch();
         readonly Label fanLabel = new Label { Font = Theme.BodyBold };
@@ -308,9 +315,20 @@ namespace SwitchCenter
             var cpu = new Card { Title = T("CPU のプロファイル", "CPU profile") };
             cpu.Controls.Add(perfStatus);
             cpu.Controls.Add(profilePanel);
-            cpu.Controls.Add(Theme.Note(T("・SoC が 80℃ 以上になると、自動で標準に下げます（70℃ 未満で戻ります）。\n" +
+            Theme.StyleCombo(autoCap);
+            autoCapLabel.Text = T("自動のときの上限", "Automatic: highest clock");
+            autoCap.SelectionChangeCommitted += (_, _) =>
+            {
+                if (updatingAutoCap || autoCap.SelectedIndex < 0 || ChooseAutoMax == null) return;
+                if (!ChooseAutoMax(autoCapIndexes[autoCap.SelectedIndex])) RefreshAll();
+            };
+            cpu.Controls.Add(autoCapLabel);
+            cpu.Controls.Add(autoCap);
+            cpu.Controls.Add(Theme.Note(T("・自動: 負荷に合わせて 614.4 MHz から上限まで 0.1 秒ごとに切り替えます。画面が消えている間は 614.4 MHz です。\n" +
+                                          "・SoC が 80℃ 以上になると、自動で標準に下げます（70℃ 未満で戻ります）。\n" +
                                           "・ログインしたとき、前回のプロファイルに戻します。\n" +
                                           "・タスクマネージャーの「速度」は変わりません。ここの値が実際のクロックです。",
+                                          "- Automatic: every 0.1 s the clock follows the load, from 614.4 MHz up to the highest clock chosen. 614.4 MHz while the display is off.\n" +
                                           "- At 80℃ or more the SoC is held at the standard profile (released below 70℃).\n" +
                                           "- At login the last profile is restored.\n" +
                                           "- Task Manager keeps showing the boot speed; the clock shown here is the real one.")));
@@ -340,8 +358,10 @@ namespace SwitchCenter
             box.Controls.Add(fanLabel);
             box.Controls.Add(fanBar);
             box.Controls.Add(fanState);
-            box.Controls.Add(Theme.Note(T("・68℃ 以上になると、手動でもファンを 100% にします（65℃ 未満で戻ります）。\n" +
+            box.Controls.Add(Theme.Note(T("・自動: 42℃ で 20% から 70℃ で 100% まで、温度に合わせてなだらかに変えます（ファンのドライバー 1.0.0.5 以降）。\n" +
+                                          "・68℃ 以上になると、手動でもファンを 100% にします（65℃ 未満で戻ります）。\n" +
                                           "・Windows を再起動すると、自動に戻ります。",
+                                          "- Automatic: from 20% at 42℃ to 100% at 70℃, changing gradually with the temperature (fan driver 1.0.0.5 or later).\n" +
                                           "- At 68℃ or more the fan runs at 100% even when manual (released below 65℃).\n" +
                                           "- Restarting Windows goes back to automatic.")));
             return box;
@@ -386,6 +406,23 @@ namespace SwitchCenter
         {
             profilePanel.Controls.Clear();
             profileButtons.Clear();
+            autoCap.Items.Clear();
+            autoCapIndexes.Clear();
+            var autoRadio = new ChoiceButton { Text = T("自動（負荷に合わせる）", "Automatic (follows the load)"), Tag = CpuClock.AutoIndex };
+            autoRadio.CheckedChanged += (sender, _) =>
+            {
+                var r = (RadioButton)sender;
+                if (updatingRadios || !r.Checked) return;
+                if (!chooseProfile(CpuClock.AutoIndex)) RefreshAll();
+            };
+            profileButtons.Add(autoRadio);
+            profilePanel.Controls.Add(autoRadio);
+            foreach (CpuClock.Profile p in profiles)
+            {
+                if (p.Index == 0 || p.Experimental) continue;
+                autoCap.Items.Add(label(p));
+                autoCapIndexes.Add(p.Index);
+            }
             foreach (CpuClock.Profile p in profiles)
             {
                 var radio = new ChoiceButton { Text = label(p), Tag = p.Index, Highlight = p.Experimental };
@@ -650,6 +687,7 @@ namespace SwitchCenter
         readonly UiButton installButton = new UiButton { Primary = true, AutoSize = true, Enabled = false };
         readonly UiButton appButton = new UiButton { Primary = true, Visible = false };
         readonly UiButton uefiButton = new UiButton { Visible = false };
+        readonly UiButton sdLoaderButton = new UiButton { Visible = false };
         readonly Label updateStatus = new Label();
         // Kept away from the buttons (a tap meant for them opened it), at the bottom.
         readonly LinkLabel releaseLink = new LinkLabel { Visible = false, Margin = new Padding(3, 24, 3, 3), LinkColor = Theme.Accent, ActiveLinkColor = Theme.AccentPressed };
@@ -702,6 +740,7 @@ namespace SwitchCenter
             installButton.Click += async (_, _) => await InstallUpdates();
             appButton.Click += async (_, _) => await UpdateApp();
             uefiButton.Click += async (_, _) => await UpdateUefi();
+            sdLoaderButton.Click += async (_, _) => await UpdateSdLoader();
             releaseLink.Text = T("リリースのページを開く", "Open the release page");
             releaseLink.LinkClicked += (_, _) => { if (latest != null) OpenInBrowser(latest.PageUrl); };
             signButton.Click += async (_, _) => await SignInOrOut();
@@ -718,6 +757,7 @@ namespace SwitchCenter
             update.Controls.Add(new Row(checkButton, installButton, reload));
             update.Controls.Add(appButton);
             update.Controls.Add(uefiButton);
+            update.Controls.Add(sdLoaderButton);
             var list = new Card { Title = T("ドライバー", "Drivers") };
             list.Controls.Add(driverList);
             var account = new Card { Title = "GitHub" };
@@ -837,6 +877,12 @@ namespace SwitchCenter
                     uefiButton.Text = same ? T($"UEFI は最新です（{running}）", $"UEFI is up to date ({running})")
                                     : running != null ? T($"UEFI を {running} から {latest.Uefi.Version} にする…", $"Update the UEFI from {running} to {latest.Uefi.Version}...")
                                     : T($"UEFI を {latest.Uefi.Version} にする（hekate から起動のとき）…", $"UEFI {latest.Uefi.Version} (when booted from hekate)...");
+                // SD loader (EFI\Boot\bootaa64.efi): only on Switches that boot through one.
+                bool sdSame = SdLoaderUpdate.UpToDate(latest.Sd);
+                sdLoaderButton.Visible = latest.Sd != null && SdLoaderUpdate.Present();
+                sdLoaderButton.Enabled = !sdSame;
+                sdLoaderButton.Text = sdSame ? T("SD ローダーは最新です", "The SD loader is up to date")
+                                             : T($"SD ローダーを {latest.Tag} のものにする…", $"Update the SD loader from {latest.Tag}...");
                 releaseLink.Visible = true;
             }
             catch (SignInRequiredException e)
@@ -922,6 +968,37 @@ namespace SwitchCenter
                 _ => T("UEFI を更新できませんでした。理由は、更新の画面に出ています。", "The UEFI update failed; the update window shows why."),
             };
             uefiButton.Enabled = checkButton.Enabled = true;
+        }
+
+        /// <summary>The SD loader on the ESP (EFI\Boot\bootaa64.efi), replaced by the elevated --update-sd-loader process.</summary>
+        async System.Threading.Tasks.Task UpdateSdLoader()
+        {
+            if (latest?.Sd == null) return;
+            if (MessageBox.Show(this,
+                    T($"SD の起動用ローダー（ESP の EFI\\Boot\\bootaa64.efi）を、{latest.Tag} のものにします。\n\n" +
+                      "Windows に SD ホストを見せるローダーです。今のものは bootaa64.efi.prev として残します。" +
+                      "新しいローダーで起動しなくなったら、PC で SD の bootaa64.efi.prev を bootaa64.efi に戻してください。\n\n" +
+                      "管理者の確認が出ます。置く前に SHA-256 を確かめます。",
+                      $"Replace the SD boot loader (EFI\\Boot\\bootaa64.efi on the ESP) with the one from {latest.Tag}?\n\n" +
+                      "This loader shows the SD host to Windows. The current one stays as bootaa64.efi.prev; " +
+                      "if Windows no longer starts, rename bootaa64.efi.prev back to bootaa64.efi on a PC.\n\n" +
+                      "Windows will ask for administrator approval. The SHA-256 is checked first."),
+                    T("SD ローダーの更新", "SD loader update"), MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            sdLoaderButton.Enabled = checkButton.Enabled = false;
+            int? code = await SdLoaderUpdate.RunElevatedAsync(latest.Tag);
+            updateStatus.ForeColor = code is SdLoaderUpdate.ExitUpdated or SdLoaderUpdate.ExitUpToDate ? Theme.Success : Theme.Danger;
+            updateStatus.Text = code switch
+            {
+                null => T("管理者の確認がキャンセルされました。", "Administrator approval was cancelled."),
+                SdLoaderUpdate.ExitUpdated => T("SD ローダーを新しくしました。再起動すると使われます。", "The SD loader is updated; it is used after a restart."),
+                SdLoaderUpdate.ExitUpToDate => T("SD ローダーはもう最新です。", "The SD loader is already up to date."),
+                SdLoaderUpdate.ExitNoLoader => T("ESP に SD ローダーがないので、何も変えていません。", "There is no SD loader on the ESP, so nothing was changed."),
+                _ => T("SD ローダーを更新できませんでした。理由は、更新の画面に出ています。", "The SD loader update failed; the update window shows why."),
+            };
+            bool same = code is SdLoaderUpdate.ExitUpdated or SdLoaderUpdate.ExitUpToDate;
+            if (same) sdLoaderButton.Text = T("SD ローダーは最新です", "The SD loader is up to date");
+            sdLoaderButton.Enabled = !same;
+            checkButton.Enabled = true;
         }
 
         async System.Threading.Tasks.Task UpdateApp()
@@ -1028,7 +1105,7 @@ namespace SwitchCenter
 
         public void RefreshAll(CpuClock.Profile[] profiles, Func<CpuClock.Profile, string> label)
         {
-            if (profiles != null && profileButtons.Count != profiles.Length) BuildProfileButtons(profiles, label);
+            if (profiles != null && profileButtons.Count != profiles.Length + 1) BuildProfileButtons(profiles, label);   // + automatic
             if (!Visible) return;
 
             CpuClock.Status cpu = null;
@@ -1069,11 +1146,21 @@ namespace SwitchCenter
                 updatingRadios = true;
                 foreach (RadioButton r in profileButtons)
                 {
-                    r.Checked = (int)r.Tag == cpu.Requested;
-                    r.Font = (int)r.Tag == cpu.Active ? bodyBoldFont : bodyFont;
+                    int tag = (int)r.Tag;
+                    r.Checked = tag == CpuClock.AutoIndex ? cpu.Auto : !cpu.Auto && tag == cpu.Requested;
+                    r.Font = tag == cpu.Active ? bodyBoldFont : bodyFont;
+                    if (tag == CpuClock.AutoIndex) r.Visible = cpu.AutoSupported;
                 }
                 updatingRadios = false;
+                autoCap.Visible = autoCapLabel.Visible = cpu.AutoSupported;
+                if (cpu.AutoSupported && !autoCap.DroppedDown)
+                {
+                    updatingAutoCap = true;
+                    autoCap.SelectedIndex = autoCapIndexes.IndexOf(cpu.Auto ? cpu.AutoMax : GetAutoMax?.Invoke() ?? 3);
+                    updatingAutoCap = false;
+                }
                 perfStatus.Text = T("今: ", "Now: ") + $"{cpu.Khz / 1000.0:0.0} MHz / {cpu.Mv} mV" +
+                                  (cpu.Auto ? T($"（自動、負荷 {cpu.LoadMax}%）", $" (automatic, load {cpu.LoadMax}%)") : "") +
                                   (cpu.Throttled ? T("（温度で標準に制限中）", " (held at standard: too hot)") : "");
             }
             else
