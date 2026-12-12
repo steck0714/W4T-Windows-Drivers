@@ -5,6 +5,7 @@
 #include "../platform/t214_resources.h"
 #include <ntimage.h>
 #include "platform_unicode_fixture.h"
+#include "platform_event_fixture.h"
 static ULONG_PTR image_cookie=0x00002b992ddfa232ULL;
 const IMAGE_LOAD_CONFIG_DIRECTORY64 _load_config_used={
     .Size=sizeof(IMAGE_LOAD_CONFIG_DIRECTORY64),.SecurityCookie=(ULONGLONG)&image_cookie
@@ -115,15 +116,19 @@ NTSTATUS Img2_TgGpuRetryUnresolvedRailRelease(VOID);
 BOOLEAN Img2_TgGpuQueryUnresolvedRail(BOOLEAN *GpuIsolated,UCHAR *PmicAddress,
                                       ULONG *RetryCount,NTSTATUS *LastStatus);
 
-static PKSPIN_LOCK spin_stack[2];
+static PKSPIN_LOCK spin_stack[3];
 static UINT spin_depth;
 static VOID NTAPI InitSpin(PKSPIN_LOCK l){*l=0;}
 static KIRQL NTAPI LockSpin(PKSPIN_LOCK l)
 {
     KIRQL old=model.irql;
     /* KeAcquireSpinLock permits callers already at DISPATCH_LEVEL. Keep
-     * recursion, depth and LIFO checks while modeling the publication pair. */
+     * recursion and LIFO checks for state -> HandleLock -> SignalLock. */
     CHECK(!*l && old<=DISPATCH_LEVEL && spin_depth<RTL_NUMBER_OF(spin_stack));
+    if (spin_depth==2) {
+        TG_GPU_PLATFORM *p=CONTAINING_RECORD(spin_stack[1],TG_GPU_PLATFORM,HandleLock);
+        CHECK(l==&p->SignalLock);
+    }
     spin_stack[spin_depth++]=l;*l=1;model.irql=DISPATCH_LEVEL;return old;
 }
 static VOID run_unlock_hook(PKSPIN_LOCK l);
@@ -512,7 +517,7 @@ static NTSTATUS FASTCALL CallDriver(PDEVICE_OBJECT dev,PIRP irp)
     } else if(op->reg==TG_GPU_PMIC_RELEASE_RAIL){
         ULONG req_tok=(op->value>>16)&0xffffu;
         ULONG rel_val=op->value&0xffffu;
-        CHECK(op->write==1 && op->address==0x33 && rel_val==0x5446u);
+        CHECK(op->write==1 && op->address==model.address && rel_val==0x5446u);
         if(!model.token_aware_provider)CHECK(req_tok==0u);
         if(model.token_aware_provider &&
            ((model.provider_claim_token!=0u && req_tok!=model.provider_claim_token) ||
@@ -529,8 +534,8 @@ static NTSTATUS FASTCALL CallDriver(PDEVICE_OBJECT dev,PIRP irp)
             }
         }
     } else {
-        CHECK(op->address==0x33 && (op->reg==0x23 || op->reg==0x06));
-        UCHAR *reg=op->reg==0x23?&model.voltage:&model.enable;
+        CHECK(op->address==model.address && (op->reg==(model.address==0x1c?1u:0x23u) || op->reg==(model.address==0x1c?0u:0x06u)));
+        UCHAR *reg=op->reg==(model.address==0x1c?1u:0x23u)?&model.voltage:&model.enable;
         if(op->write){*reg=(UCHAR)op->value;++model.raw_writes;}
         else {
             op->value=*reg;
@@ -654,6 +659,22 @@ static void Setup(void)
     model.enable=0x55;model.voltage=80;
 }
 #ifndef TG_PLATFORM_FIXTURE_ONLY
+static void TestPmicAddressAdmission(void)
+{
+    const ULONG addresses[]={0,0x1c,0x30,0x31,0x33,0x34,0x80,MAXULONG};
+    for(UINT i=0;i<RTL_NUMBER_OF(addresses);++i) {
+        UCHAR address=0;
+        Setup();model.address=addresses[i];
+        CHECK(TgGpuOpenPlatform(&platform,&resources)==STATUS_SUCCESS);
+        const BOOLEAN valid=addresses[i]==0x31 || addresses[i]==0x33;
+        CHECK(TgGpuPlatformPreflight(&platform,&address)==
+            (valid?STATUS_SUCCESS:STATUS_DEVICE_PROTOCOL_ERROR));
+        CHECK(address==(valid?addresses[i]:0));
+        CHECK(model.claims==(valid?1u:0u) && !model.raw_writes);
+        CHECK(TgGpuClosePlatform(&platform)==STATUS_SUCCESS);
+    }
+}
+
 static void TestSwBattControl(void)
 {
     DECLARE_CONST_UNICODE_STRING(swbatt,L"\\Driver\\SwBatt");
@@ -705,6 +726,35 @@ static void TestSwBattControl(void)
     fake_target_device.DriverObject=NULL;
 }
 
+static void TestT210Platform(void)
+{
+    ULONG spare[3]={1,1,0};
+    UCHAR address=0;
+    for(UINT fault=0;fault<4;++fault) {
+        Setup();model.address=0x1c;model.token_aware_provider=TRUE;
+        registers[TgGpuHidrev][0]=0x2110;
+        resources.SpeedoRevisionMapping=fault==1?NULL:spare;
+        if(fault==2) model.claim=STATUS_NOT_SUPPORTED;
+        if(fault==3) model.token_aware_provider=FALSE;
+        CHECK(TgGpuOpenPlatform(&platform,&resources)==STATUS_SUCCESS);
+        CHECK(TgGpuPlatformPreflight(&platform,&address)==
+            ((fault==1 || fault==3)?STATUS_DEVICE_PROTOCOL_ERROR:fault==2?STATUS_NOT_SUPPORTED:STATUS_SUCCESS));
+        if(!fault) {
+            CHECK(address==0x1c && platform.RailClaimed && model.provider_claimed);
+            struct tg_gpu_power_io io=TgGpuPlatformIo(&platform);
+            CHECK(io.read32(io.context,T210_GPU_SPEEDO_REV_BASE)==1);
+            io.write32(io.context,T210_GPU_SPEEDO_REV_BASE,0);
+            CHECK(spare[0]==1 && platform.IoStatus==STATUS_DEVICE_CONFIGURATION_ERROR);
+            platform.IoStatus=STATUS_SUCCESS;
+            model.enable=0x54;model.voltage=0x46;
+            CHECK(TgGpuPlatformAbandonRail(&platform,0x1c)==STATUS_SUCCESS && !platform.RailClaimed);
+            CHECK(model.releases==1 && !model.raw_writes);
+        } else CHECK(!platform.RailClaimed && !model.raw_writes);
+        CHECK(TgGpuClosePlatform(&platform)==STATUS_SUCCESS);
+    }
+    resources.SpeedoRevisionMapping=NULL;registers[TgGpuHidrev][0]=0;
+}
+
 static void TestSwBattVersioned(void)
 {
     DECLARE_CONST_UNICODE_STRING(name,L"\\Driver\\swbatt");
@@ -740,6 +790,7 @@ void start(void)
     }
     resources.LicMapping=lic;
     TestSwBattControl();
+    TestPmicAddressAdmission();
     Setup();CHECK(TgGpuOpenPlatform(NULL,&resources)==STATUS_INVALID_PARAMETER);
     resources.Mapping[4]=NULL;
     CHECK(TgGpuOpenPlatform(&platform,&resources)==STATUS_DEVICE_CONFIGURATION_ERROR && !model.opens);
@@ -1665,6 +1716,7 @@ void start(void)
     }
     CHECK(!model.live_pool && !model.live_irps && !model.live_workitems && !model.file_refs && !model.owner_refs);
     TestSwBattVersioned();
+    TestT210Platform();
     CHECK(!model.live_pool && !model.live_irps && !model.live_workitems && !model.file_refs && !model.owner_refs);
     CHECK(WriteFile(GetStdHandle((ULONG)-11),pass,sizeof(pass)-1,&written,NULL));ExitProcess(0);
 }

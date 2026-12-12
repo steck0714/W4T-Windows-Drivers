@@ -78,6 +78,40 @@ def exercise(shell, work):
     original = commit("Previously accepted baseline")
     run("git", "push", "-q", "origin", "HEAD:refs/heads/tgd3d-vulkan")
     run(sys.executable, hook, "--install")
+    # Retained DC history also contains content-addressed reference objects.
+    # A well-formed hash must be checked against the actual repository bytes.
+    ledger["faults"][0]["evidence"] = [{"file": (docs / "case.json").as_posix(), "sha256": case_hash}]
+    write(ledger_path, ledger)
+    run(shell, "-NoProfile", "-File", gate, "-Action", "CheckLedger")
+    ledger["faults"][0]["evidence"][0]["sha256"] = "f" * 64
+    write(ledger_path, ledger)
+    run(shell, "-NoProfile", "-File", gate, "-Action", "CheckLedger",
+        succeeds=False, contains="Mismatched structured fault evidence")
+    ledger["faults"][0]["evidence"][0]["sha256"] = case_hash
+    write(ledger_path, ledger)
+    commit("Retain structured fault evidence")
+    print("PASS structured fault references require the actual file hash")
+    # Exercise the real push snapshot with a host that requests CRLF. The
+    # Markdown proof is LF in Git and its bound hash must remain exact.
+    markdown = docs / "historical-proof.md"
+    (repo / markdown).write_bytes(b"# Recorded observation\n\nExact historical bytes.\n")
+    with (repo / docs / ".gitattributes").open("a") as attributes:
+        attributes.write("*.md text\n")
+    ledger["faults"][0]["evidence"].append({"file": markdown.as_posix(), "sha256": sha(repo / markdown)})
+    write(ledger_path, ledger)
+    original = commit("Retain hashed Markdown evidence")
+    run("git", "config", "--file", str(work / "host-config"), "core.eol", "crlf")
+    import os
+    prior_config = os.environ.get("GIT_CONFIG_GLOBAL")
+    os.environ["GIT_CONFIG_GLOBAL"] = str(work / "host-config")
+    try:
+        run("git", "push", "origin", "HEAD:refs/heads/tgd3d-vulkan")
+    finally:
+        if prior_config is None:
+            os.environ.pop("GIT_CONFIG_GLOBAL", None)
+        else:
+            os.environ["GIT_CONFIG_GLOBAL"] = prior_config
+    print("PASS historical Markdown hashes survive a CRLF host checkout")
     (repo / "shader.cpp").write_text("// candidate\n")
     src = commit("Independent shader change")
     names = run("git", "diff", "--name-only", base_source, src).splitlines()
@@ -235,7 +269,7 @@ def exercise(shell, work):
     run("git", "reset", "--hard", scoped_selected)
     (repo / "shader.cpp").write_text("// Later independent shader revision\n")
     later_source = commit("Later independent source")
-    later_components = dict(repaired, **{"tg_d3d_arm64.dll": "7" * 64})
+    later_components = dict(repaired, **{"TegraGpuD3DVk.dll": "7" * 64})
     later = json.loads(json.dumps(scoped))
     later.update(change_kind="independent", source_commit=later_source, base_commit=repair_source,
                  components=later_components,
@@ -249,6 +283,27 @@ def exercise(shell, work):
         evidence_file="later-boot.json", evidence_sha256=sha(repo / docs / "later-boot.json"))
     later["cases"][0].update(before_boot=310, after_boot=310, loaded_components=later_components,
         evidence_file="later-case.json", evidence_sha256=sha(repo / docs / "later-case.json"))
+    # A complete ARM64X entry needs its own retained PE proof and three ABI
+    # receipts. These are synthetic policy fixtures in the isolated repository.
+    dual_pe = {"sha256": later_components["TegraGpuD3DVk.dll"],
+               "native_machine": "0xaa64", "ec_machine": "0x8664",
+               "native_exports": {"OpenAdapter": 4096, "OpenAdapter10": 4128, "OpenAdapter10_2": 4160},
+               "ec_exports": {"OpenAdapter": 8192, "OpenAdapter10": 8224, "OpenAdapter10_2": 8256}}
+    write(repo / docs / "dual-pe.json", dual_pe)
+    later["trial"]["arm64x_implementation"] = dict(dual_pe, evidence_file="dual-pe.json",
+        evidence_sha256=sha(repo / docs / "dual-pe.json"))
+    later["trial"]["loaded"] = {name: digest for name, digest in later_components.items()
+                                if name not in ("tg_d3d_arm64.dll", "tg_d3d_x64.dll")}
+    abi_cases = []
+    for i, abi in enumerate(("arm64", "x64", "arm64ec")):
+        abi_file = repo / docs / f"later-{abi}.json"
+        write(abi_file, {"client": abi, "boot": 310, "result": "synthetic passing pixels"})
+        abi_case = dict(later["cases"][0], client_abi=abi, client_sha256=str(i + 1) * 64,
+            hardware_draw=True, output_verified=True, evidence_file=abi_file.name,
+            evidence_sha256=sha(abi_file), loaded_components=later["trial"]["loaded"],
+            loaded_component_paths={"TegraGpuD3DVk.dll": later["directory"] + r"\app\TegraGpuD3DVk.dll"})
+        abi_cases.append(abi_case)
+    later["cases"] = abi_cases
     later_file = (docs / "later-qualification.json").as_posix()
     write(repo / later_file, later)
     ledger["independent_qualifications"].append({"evidence_sha256": sha(repo / later_file), "independence": [
@@ -265,6 +320,13 @@ def exercise(shell, work):
     run("git", "push", "origin", "HEAD:refs/heads/tgd3d-vulkan", succeeds=False, contains="mismatched scoped repair evidence")
     assert remote_head() == later_selected
     print("PASS supporting repair evidence retained across a later baseline")
+    run("git", "reset", "--hard", later_selected)
+    write(repo / docs / "dual-pe.json", {"changed_after_qualification": True})
+    commit("Replace the retained full ARM64X PE proof")
+    run("git", "push", "origin", "HEAD:refs/heads/tgd3d-vulkan", succeeds=False,
+        contains="mismatched hardware evidence")
+    assert remote_head() == later_selected
+    print("PASS full ARM64X PE proof retained by the plain Git push gate")
 
 
 if __name__ == "__main__":

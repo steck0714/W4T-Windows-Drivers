@@ -6,6 +6,33 @@
  * No second driver programs I2C5 registers or opens the CPU's connection.
  */
 #define TG_GPU_IOCTL_PMIC 0x00222410u
+/* Buffered kernel WAIT. The provider advances seq (skipping zero) and
+ * completes immediately on an epoch/sequence mismatch or window exit. */
+#define TG_GPU_IOCTL_PMIC_WAIT_EVENT 0x00222418u
+#define TG_GPU_EVENT_ABI             0x00010001u
+#define TG_GPU_EVT_POLICY            0x00000001u
+#define TG_GPU_EVT_EMC_VOTE          0x00000002u
+#define TG_GPU_EVT_THERMAL           0x00000004u
+#define TG_GPU_EVT_TELEMETRY         0x00000008u
+#define TG_GPU_EVT_RAIL              0x00000010u
+#define TG_GPU_EVT_PROVIDER_UP       0x00000020u
+#define TG_GPU_EVT_PROVIDER_DOWN     0x00000040u
+#define TG_GPU_EVT_RESYNC            0x80000000u
+#define TG_GPU_EVT_FLAG_PROVIDER_D0  0x00000001u
+#define TG_GPU_EVT_FLAG_TEMP_VALID   0x00000002u
+#define TG_GPU_EVT_FLAG_HW_THERMAL_ALERT 0x00000004u
+struct tg_gpu_platform_event {
+    uint32_t abi, size, epoch, seq;
+    int32_t temp_lo_c, temp_hi_c; /* inclusive; use the int32 limits to unsubscribe */
+    uint32_t reasons, policy_word, emc_vote_word;
+    int32_t temp_c;
+    uint32_t telemetry_ms, flags;
+};
+#if defined(__cplusplus)
+static_assert(sizeof(struct tg_gpu_platform_event) == 48, "platform event ABI");
+#else
+_Static_assert(sizeof(struct tg_gpu_platform_event) == 48, "platform event ABI");
+#endif
 #define TG_GPU_PMIC_QUERY_ADDRESS     0x100u
 #define TG_GPU_PMIC_QUERY_PLLP        0x101u
 #define TG_GPU_PMIC_QUERY_TEMP        0x102u
@@ -22,6 +49,17 @@
 #define TG_GPU_PMIC_RELEASE_RAIL      0x10du
 #define TG_GPU_PMIC_CLAIM_RAIL        0x10eu
 #define TG_GPU_PMIC_REPORT_EMC_FAILURE 0x10fu
+/* Optional SwitchFan DP rail extension, WinX Common/SwitchFan/dp_rail.h.
+ * These operations never address SwBatt's direct-I2C protocol. */
+#define TG_GPU_PMIC_DP_QUERY          0x110u
+#define TG_GPU_PMIC_DP_CLAIM          0x111u
+#define TG_GPU_PMIC_DP_ENABLE         0x112u
+#define TG_GPU_PMIC_DP_RELEASE        0x113u
+#define TG_GPU_PMIC_DP_SHARED_READ    0x114u
+#define TG_GPU_PMIC_DP_SHARED_LEVEL2  0x115u
+#define TG_GPU_DP_MAGIC               0x4450524cu
+#define TG_GPU_DP_ABI                 0x00010001u
+#define TG_GPU_DP_SHARED_IO           8u
 #define TG_GPU_LIVE_COUNTER_ABI       0x00020001u
 #define TG_GPU_EMC_VOTE_ABI           0x00010001u
 

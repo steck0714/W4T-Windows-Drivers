@@ -34,6 +34,21 @@
 [Sources]
   PlatformBm.c
   LiteHomeBoot.c
+  SwitchBootMenu.c
+  SwitchBootMenu.h
+  SwitchBootEntries.c
+  SwitchBootEntries.h
+  SwitchScreenshot.c
+  SwitchScreenshot.h
+  SwitchVisuals.c
+  SwitchVisuals.h
+  ../../Platforms/Switch/SwitchBoardDetect.h
+  WifiPrepareBoot.c
+  WindowsDevicePrepare.c
+  B01UsbPrepareBoot.c
+  LiteGpuPowerCheck.c
+  GpuHandoff.c
+  GpuHandoff.h
 
 [Packages]
   MdeModulePkg/MdeModulePkg.dec
@@ -46,6 +61,7 @@
   BaseMemoryLib
   CacheMaintenanceLib
   BootLogoLib
+  BmpSupportLib
   CapsuleLib
   DebugLib
   DevicePathLib
@@ -61,9 +77,6 @@
   I2cLib
   TimerLib
   UefiLib
-
-[FeaturePcd]
-  gEfiMdePkgTokenSpaceGuid.PcdUgaConsumeSupport
 
 [FixedPcd]
   gEfiMdeModulePkgTokenSpaceGuid.PcdFirmwareVersionString
@@ -87,10 +100,18 @@
   gUefiShellFileGuid
 
 [Protocols]
+  gWinXJoyConInputProtocolGuid
+  gEfiAbsolutePointerProtocolGuid
+  gEfiSimplePointerProtocolGuid
+  gEfiSimpleTextInProtocolGuid
+  gWinXMouseCursorProtocolGuid
+  gWinXSidebandButtonProtocolGuid
   gEfiBlockIoProtocolGuid
   gEfiPartitionInfoProtocolGuid
   gEfiDevicePathProtocolGuid
   gEfiGraphicsOutputProtocolGuid
+  gEdkiiBootLogo2ProtocolGuid
+  gEfiBootLogoProtocolGuid
   gEfiLoadedImageProtocolGuid
   gEfiPciRootBridgeIoProtocolGuid
   gEfiSimpleFileSystemProtocolGuid

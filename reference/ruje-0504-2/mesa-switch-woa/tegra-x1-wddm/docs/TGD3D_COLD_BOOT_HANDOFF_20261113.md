@@ -1,5 +1,56 @@
 # GM20B 图形与 H.264 硬解基线
 
+## 当前正式日用基线（2026-11-29）
+
+日用源码 `5feeedc4d58a88fbf96f4069ebdbd441a554e665`，永久启动boot122138/Code0，无一次许可。Q32已修复DWM虚拟账户缺失LocalAppData造成的持久缓存失效；按实际SID使用私有目录，现有父目录和SYSTEM profile权限不变。同key受控miss→真实写回→后续成功导入已闭环，暖轮45hit/0miss；没有游戏FPS声明。Q20/Q24/Q21/Q22a/b/Q23a等已有优化全部保留。当前八组件、三种实现ABI、五个NVK入口、外设及缓存配置见[正式选择](q32-dwm-account-cache-20261129/daily-selection.json)和[启用/清理](q32-dwm-account-cache-20261129/activation.json)。
+
+Q32实机工具、五项自有任务和暂存目录已归档清理，已选核心目录和私有缓存保留。Q32之后继续Q25的Q1–Q19补缺，然后按同一NEXT_QUEUE推进原生游戏/FL11_1、DXVK、Zink、独立stencil export及相关WDDM2.6缺口；不因本项完成结束扩展目标。Q16/Q19/Q11不自动全量重开。恢复使用工作区current-baseline.json指向的5fe新清单，保留Audio11、Wi-Fi0.5.8.0、电池15、PowerTray603、Touch1.0.1.2及日用策略。下方旧8a/B0/窗口/候选均为历史记录，不能作为当前恢复目标。
+
+| 当前GPU组件 | SHA-256 |
+|---|---|
+| nv_acr_ucode_prod.bin | `f948c259ca1c9fc8aad3013fe67372243be025b2790016f0ad9e60f7f4534841` |
+| tegragpurender.sys | `895d990179ba0cc1e0a67a5a7d72182112967a9d0e8b577afde57a73e69bda63` |
+| libvulkan_nouveau.dll | `3ca2d9eb0fdfd6aff8a7b667cb364f605629cb3e97dd7a4fe9ac924b10a6a8ab` |
+| tg_d3d_x64.dll | `cbadb043f168c27084bbff6458cbe248fe2211e9f478dc10ad9d79182ef4c313` |
+| tg_nvk_x64.dll | `652dabf0ff6d3f15f06162164999735f7bcf980c932ab4a59846920d34c64953` |
+| TegraGpuD3DVk.dll | `9ff198aeabf1bcfad98410733d19bacd85e580e65023738be5641826936ba3ff` |
+| tg_nvk_arm64.dll | `5ca53740776824b12463f0b7e79f26a2ff13ca8517844d4d4328a0b0a15f87c8` |
+| tg_d3d_arm64.dll | `2a5047d3eff93ffd579cf80c7238e4afa3d59554ca38ad4aed7396ef7df4c8bc` |
+
+## 以下保留历史交接原文
+
+
+## Q21 全部分组验收完成，实机窗口已交接
+
+B0 已恢复到 boot 116348：Code 0、oem53.inf、永久许可、原八项组件/101 文件、private x86、loader 及日用动态频率核对通过，Q21 全部自有任务与暂存文件已归档清退。已验收源码为 `95a30ced9672497507ecabbe2d4a2722e9ad68c3`。[最后一轮验收与恢复](gm20b-q21-additional-state-20261128/README.md)
+
+用户已授权仅协调设备窗口，另一个用户会话正在独占触摸驱动验收。本 GPU 会话继续 Q22a 本地源码/构建，在触摸会话明确释放窗口前不连接或操作 Switch。当前触摸完整哈希未由本会话采集，不以历史参考替代现场。当前没有“保持 GPU 现场”请求；已恢复日用 B0。
+
+下一条：同 device、重叠生命周期的 program interning；之后 Q22b → Q23a → Q23b。Q16/Q19/Q11 继续暂停。最新进度与窗口状态以[唯一队列](</Users/rujian/Documents/Codex/switch-gm20b-perf-evidence-20261127/followup-20261128/NEXT_QUEUE.md>)为准。
+
+## 2026-11-28 当前日用 B0 与 Q11 恢复状态
+
+日用目录 `C:\ProgramData\SwitchWOA\GpuUpdate\shutdown-d3-4a4ccc9a7c80`，boot 113716、GPU Code 0、oem53.inf、永久许可生效。八项组件与 101 个原包文件吻合。私有 x86 ICD SHA-256 为 `cc343903b674b61aeeee52708a32c9a75997bd082768c1a9e2626f825d7312d4`，加载器设置为 `514cd85d8158ac317da11745f6d8c4286c2b41d488b52eda30e4d110c6f085c1`，既有日用收据 SHA-256 为 `2c435d4c06e93243711b23a78b3e59603d8e9cff9df5ac4726532698623a2b7b`。[恢复与清理](gm20b-q11-stability-20261128/cleanup.json)
+
+一次性 Q5 生产组合在 boot 113538 连续完成 36/36 个真实硬件图形客户端。用户亲眼观察横屏方向和三个真实触摸位置正确。两项正式晋升检查未通过。[Q11 验收](gm20b-q11-stability-20261128/qualification.json) · [系统事件](gm20b-q11-stability-20261128/system-events.json)
+
+Q3 计数试验 boot 110327 曾经实机无响应并人工重启，尚缺跨故障源计数和因果证据。Q4 的不限帧回放确认 x86 组合改善，x64 游戏提速未达阈值。Q7 保留已测的纹理 SRV 描述符分配优化，私有入口已放弃。当前队列下一项 Q12。[Q3 故障](gm20b-q3-irq-20261128/unresponsive-110327.json) · [Q4 回放](gm20b-q4-fte-20261128/README.md) · [Q7 描述符](gm20b-q7-descriptors-20261128/README.md)
+
+| 已核组件 | SHA-256 |
+|---|---|
+| nv_acr_ucode_prod.bin | `f948c259ca1c9fc8aad3013fe67372243be025b2790016f0ad9e60f7f4534841` |
+| tegragpurender.sys | `4a4ccc9a7c80d074462b2e659837367aa56a1aa35b88ca30455f359c6e53acc9` |
+| libvulkan_nouveau.dll | `3ca2d9eb0fdfd6aff8a7b667cb364f605629cb3e97dd7a4fe9ac924b10a6a8ab` |
+| tg_d3d_x64.dll | `d4b99b9c2e76ec9c19e327611256e6c918a471ff2d3a514361a78d4a4f9feae7` |
+| tg_nvk_x64.dll | `4f2829a2a8723b7db226402eb0937e2e984705b8444966b711a273a5e2e118e2` |
+| TegraGpuD3DVk.dll | `9ff198aeabf1bcfad98410733d19bacd85e580e65023738be5641826936ba3ff` |
+| tg_nvk_arm64.dll | `13ae4c9c5c347529e3d3fa76c52fda31ce014842946f3c90e05d0e10d8d8e5e8` |
+| tg_d3d_arm64.dll | `1f81681c0862619f591f596c537d8fc37ffc8555fa39c03c964a368c1c7e38c1` |
+
+回滚材料、设备清理和未完成项见[轮次索引](gm20b-fastpath-20261128/README.md)及[工作队列](</Users/rujian/Documents/Codex/switch-gm20b-perf-evidence-20261127/followup-20261128/NEXT_QUEUE.md>)。
+
+## 历史记录
+
 2026-11-19 选定 `video-pool-900b8d5d1b2c`，GPU Code 0，已授予永久开机许可。测试播放器加载官方 x64 wiliwili 1.6.0 内置的 mpv，使用 D3D11VA 在 GM20B 上解码两段 720p H.264。两段共 480 帧，逐帧校验和 NVDEC 提交均匹配，窗口显示并正常退出。ARM64 原有解码与 FL11_1 绘图回归通过。[源码与组件哈希、实机验收记录](dxvk-games-20261118/mpv-h264-output-pool-baseline.json)
 
 ## 此前的 1080p 硬解与横屏验收
@@ -604,7 +655,7 @@ SetDisplayMode。**观察器不覆盖 DWM/KMD，因此不能据此推断桌面�
 全屏不再作为桌面横屏的前置条件。已退掉本轮临时 ETW 源码，冻结副本和结果仍保留。
 
 用户要求核对 WDDM 2.6，本轮完成显示路径静态审查，见
-[WDDM 2.6 显示契约核对](WDDM26_DISPLAY_AUDIT_20261116.md)。明确缺失的是
+历史记录引用 `WDDM26_DISPLAY_AUDIT_20261116.md`（该文件未入库，当前不作为已核验依据）。明确缺失的是
 CollectDiagnosticInfo；更贴近横屏的问题是活动路径方向到主表面/DC 的衔接，以及
 现代 UMD 呈现接口尚未注册。三项分别记录，均未冒充已证明的黑屏根因。
 实际 VBlank 完成回调存在，不添加伪造 HsyncFlipCompletion，不盲目强开显示窗口。

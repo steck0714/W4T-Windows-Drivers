@@ -32,6 +32,8 @@ NTSTATUS APIENTRY TgGpuDdiResetFromTimeout(HANDLE adapter)
         return STATUS_INVALID_DEVICE_STATE;
     trace_adapter_tdr(&a->Engine,TgGpuTdrResetAdapter,0,0);
     a->State=TgGpuAdapterResetting;
+    status=TgGpuDockStop(a);
+    if(status!=STATUS_SUCCESS)return status;
     status=TgGpuDisarmFaultIsr(&a->Engine.FaultIsr,&a->Engine.Dxgk,
         a->Hardware.Power.owned && a->Hardware.Power.ready);
     if(!NT_SUCCESS(status)) {
@@ -64,8 +66,11 @@ NTSTATUS TgGpuRestartAdapterHardware(TG_GPU_ADAPTER *a)
     struct tg_gpu_power_io io;UCHAR address=0;NTSTATUS status;
     PVOID gpu_regs=NULL,lic_regs=NULL;
     PAGED_CODE();
-    if(!a || a->ShutdownFinal || !a->EngineReady || !a->Engine.Resetting ||
-       !a->Platform.Resources || !a->Hardware.Isolated)return STATUS_INVALID_DEVICE_STATE;
+    if(!a)return STATUS_INVALID_DEVICE_STATE;
+    TgGpuBeginRestart(&a->Engine);
+    if(a->ShutdownFinal || !a->EngineReady || !a->Engine.Resetting ||
+       !a->Platform.Resources || !a->Hardware.Isolated)
+        return TgGpuRecordRestartFailure(&a->Engine,TgGpuRestartGuard,STATUS_INVALID_DEVICE_STATE);
     if(a->Resources.Mapping[TgGpuRegisters] && a->Resources.LicMapping &&
        a->Resources.Memory[TgGpuRegisters].u.Memory.Length>=T214_GPU_REG_SIZE &&
        a->Resources.Lic.u.Memory.Length>=T214_GPU_LIC_SIZE) {
@@ -76,7 +81,11 @@ NTSTATUS TgGpuRestartAdapterHardware(TG_GPU_ADAPTER *a)
      * from the prior epoch before preflight and cold hardware initialization. */
     a->Platform.IoStatus=STATUS_SUCCESS;
     status=TgGpuPlatformPreflight(&a->Platform,&address);
-    if(NT_SUCCESS(status))status=TgGpuFirmwareLoad(&firmware);
+    if(!NT_SUCCESS(status))TgGpuRecordRestartFailure(&a->Engine,TgGpuRestartPreflight,status);
+    else {
+        status=TgGpuFirmwareLoad(&firmware);
+        if(!NT_SUCCESS(status))TgGpuRecordRestartFailure(&a->Engine,TgGpuRestartFirmware,status);
+    }
     if(NT_SUCCESS(status)) {
         io=TgGpuPlatformIo(&a->Platform);
         status=TgGpuRestartBackendEx(&a->Engine,&a->Queue,&a->Hardware,&a->Worker,
@@ -87,11 +96,13 @@ NTSTATUS TgGpuRestartAdapterHardware(TG_GPU_ADAPTER *a)
     if(NT_SUCCESS(status)) {
         TgGpuDvfsAttach(&a->Hardware,&a->Platform,&a->Queue);
         a->State=TgGpuAdapterReady;
+        if(a->Panel.ChildReported&&a->Resources.DockAvailable)(VOID)TgGpuDockStart(a);
     } else if(!a->Hardware.Power.owned) {
         /* LastAbandonStatus and AbandonFailureCount are recorded on Platform
          * even when an earlier restart error already latched in status (A05). */
         NTSTATUS abandon=TgGpuPlatformAbandonRail(&a->Platform,address);
-        if(!NT_SUCCESS(abandon) && NT_SUCCESS(status))status=abandon;
+        if(!NT_SUCCESS(abandon))
+            InterlockedCompareExchange(&a->Engine.DiagRestartCleanup,abandon,STATUS_SUCCESS);
     }
     return status;
 }
@@ -118,6 +129,7 @@ static NTSTATUS terminal_shutdown(TG_GPU_ADAPTER *a)
         a->Engine.Resetting=TRUE;a->Engine.ShutdownFinal=TRUE;
         KeReleaseSpinLock(&a->Engine.Lock,e_irql);
     }
+    status=TgGpuDockStop(a);if(status!=STATUS_SUCCESS)return status;
     status=TgGpuDisarmFaultIsrEx(&a->Engine.FaultIsr,&a->Engine.Dxgk,
         a->Hardware.Power.owned && a->Hardware.Power.ready,NULL,NULL);
     if(!NT_SUCCESS(status))return status;
@@ -159,7 +171,7 @@ NTSTATUS TgGpuSetAdapterPowerState(TG_GPU_ADAPTER *a,ULONG uid,
      * DispatchGate with ZERO timeout when not busy (never inferring mutex
      * ownership from Queue.Servicing!). Both hardware faults AND prior software
      * RecoveryPending / Queue.Failure hand off recovery without ever entering
-     * TgGpuSuspendBackend's infinite KeWaitForSingleObject(..., NULL). */
+     * TgGpuSuspendBackend's teardown waits (now separately bounded). */
     BOOLEAN prior_fault_or_failed=FALSE;
     BOOLEAN gate_held=FALSE;
     NTSTATUS recovery_status=STATUS_DEVICE_DATA_ERROR;
@@ -254,11 +266,15 @@ NTSTATUS TgGpuSetAdapterPowerState(TG_GPU_ADAPTER *a,ULONG uid,
         return STATUS_DEVICE_BUSY;
     }
 
-    status=TgGpuSuspendBackend(&a->Engine,&a->Queue,&a->Hardware,&a->Worker);
+    status=TgGpuDockStop(a);
+    if(status==STATUS_SUCCESS)
+        status=TgGpuSuspendBackend(&a->Engine,&a->Queue,&a->Hardware,&a->Worker);
     if(a->Engine.Resetting) {
         a->State=TgGpuAdapterSuspended;
         a->QueueReady=a->Queue.Engine==&a->Engine;
     } else if(!NT_SUCCESS(status)) {
+        if(a->Panel.ChildReported&&a->Resources.DockAvailable&&!a->Dock.Thread)
+            (VOID)TgGpuDockStart(a);
         if(a->QueueReady && a->Queue.Engine==&a->Engine &&
            !TgGpuIsFaultLatched(&a->Engine.FaultIsr) && !a->Engine.RecoveryPending) {
             KIRQL q_irql;
@@ -283,7 +299,11 @@ NTSTATUS TgGpuSetAdapterPowerState(TG_GPU_ADAPTER *a,ULONG uid,
 NTSTATUS APIENTRY TgGpuDdiRestartFromTimeout(HANDLE adapter)
 {
     TG_GPU_ADAPTER *a=adapter;
-    if (!a || a->State!=TgGpuAdapterResetting) return STATUS_INVALID_DEVICE_STATE;
+    if (!a) return STATUS_INVALID_DEVICE_STATE;
+    if (a->State!=TgGpuAdapterResetting) {
+        TgGpuBeginRestart(&a->Engine);
+        return TgGpuRecordRestartFailure(&a->Engine,TgGpuRestartGuard,STATUS_INVALID_DEVICE_STATE);
+    }
     trace_adapter_tdr(&a->Engine,TgGpuTdrRestartAdapter,0,0);
     NTSTATUS status=TgGpuRestartAdapterHardware(a);
     trace_adapter_tdr(&a->Engine,TgGpuTdrRestartAdapter,1,status);return status;
@@ -405,9 +425,14 @@ static NTSTATUS APIENTRY collect_debug_info(HANDLE adapter,const DXGKARG_COLLECT
         ((commit_coherent && mmio_enter==mmio_done+1u)?TgGpuBreadcrumbMmioInFlight:0u)|
         ((!commit_coherent)?TgGpuBreadcrumbCommitUncertain:0u)|
         ((priv_valid&1u)?TgGpuBreadcrumbPrivSysValid:0u)|
-        ((priv_valid&2u)?TgGpuBreadcrumbPrivGpcValid:0u);
+        ((priv_valid&2u)?TgGpuBreadcrumbPrivGpcValid:0u)|
+        (InterlockedCompareExchange(&d->Engine.DiagRestartPmcSampled,0,0)?TgGpuBreadcrumbRestartPmcSampled:0u);
     TG_GPU_DIAG_BREADCRUMBS breadcrumbs={
-        .Version=2u,
+        .Version=3u,
+        .RestartSite=(ULONG)InterlockedCompareExchange(&d->Engine.DiagRestartSite,0,0),
+        .RestartStatus=(ULONG)InterlockedCompareExchange(&d->Engine.DiagRestartStatus,0,0),
+        .RestartCleanup=(ULONG)InterlockedCompareExchange(&d->Engine.DiagRestartCleanup,0,0),
+        .RestartPmcIntr=(ULONG)InterlockedCompareExchange(&d->Engine.DiagRestartPmcIntr,0,0),
         .WorkerStage=(UCHAR)InterlockedCompareExchange(&d->Engine.DiagWorkerStage,0,0),
         .LastPagingKind=(UCHAR)InterlockedCompareExchange(&d->Engine.DiagLastPagingKind,0,0),
         .FaultState=fault_state,

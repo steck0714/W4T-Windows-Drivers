@@ -26,6 +26,7 @@
 #include <Protocol/UsbIo.h>
 #include <Protocol/BlockIo.h>
 #include <Protocol/Utc/Tegra210/PinMux.h>
+#include "WinXAudioOutput.h"
 
 #define BASE_ADDR       0x7000C000UL
 #define CNFG            0x00
@@ -3973,7 +3974,14 @@ STATIC UINTN R390UartEvent (UINT8 *Buf, UINTN Max, UINTN TimeoutMs) {
 #define CAR_CLK_SOURCE_APE   0x6C0U
 
 STATIC BOOLEAN mR395CodecAnswers;
-STATIC BOOLEAN mLiteAudioProfile;
+STATIC BOOLEAN mNxCodecProfile;
+STATIC BOOLEAN mWinXAudioPathReady;
+STATIC BOOLEAN mWinXAudioProtocolInstalled;
+STATIC BOOLEAN mWinXAudioWriteActive;
+STATIC BOOLEAN mWinXAudioDmaBufferReady;
+STATIC EFI_HANDLE mWinXAudioProtocolHandle;
+STATIC EFI_PHYSICAL_ADDRESS mWinXAudioDmaBuffer;
+STATIC WINX_AUDIO_OUTPUT_PROTOCOL mWinXAudioOutput;
 #include "t214/audio-pads.h"
 
 STATIC BOOLEAN R393CodecRead16 (UINT8 Reg, UINT16 *Value) {
@@ -3990,7 +3998,7 @@ STATIC VOID R393AudioProbe (VOID) {
   volatile UINT32 *Car = (volatile UINT32 *)CAR_BASE;
   volatile UINT32 *Pmc = (volatile UINT32 *)PMC_BASE;
   UINT16 Id1 = 0, Id2 = 0, Reset = 0;
-  BOOLEAN Ok1, Ok2, Ok3;
+  BOOLEAN Ok1, Ok3;
 
   // Codec LDO1 enable: PZ4 as a GPIO output, high (pad as in the L4T pinmux, pull down, driven).
   Pin[PINMUX_GPIO_PZ4 / 4] = PINMUX_PULL_DOWN_BITS;
@@ -4011,7 +4019,7 @@ STATIC VOID R393AudioProbe (VOID) {
       if (Try != 0) gBS->Stall (100000);
       Ok1 = R393CodecRead16 (RT5640_VENDOR_ID1, &Id1);
     }
-    Ok2 = R393CodecRead16 (RT5640_VENDOR_ID2, &Id2);
+    (VOID)R393CodecRead16 (RT5640_VENDOR_ID2, &Id2);
     Ok3 = R393CodecRead16 (RT5640_RESET, &Reset);
     Print (L"R394 audio codec: I2C1 0x1C %s after %u tries VENDOR_ID1=%04x (10ec = Realtek) ID2=%04x reg00=%04x\r\n",
            Ok1 ? L"answers" : L"NO ANSWER", (UINT32)Try, Id1, Id2, Reset);
@@ -4152,12 +4160,12 @@ STATIC BOOLEAN R395CodecSetup (VOID) {
   };
   // Switchroot's NX init_list retains BIAS_CUR3 bit 15 and programs the
   // class-D tuning/bias registers omitted by the generic upstream sequence.
-  STATIC CONST UINT16 LitePrivate[][2] = {
+  STATIC CONST UINT16 NxPrivate[][2] = {
     { 0x1D, 0x0347 }, { 0x3D, 0x3600 }, { 0x12, 0x0AA8 }, { 0x14, 0x8AAA },
     { 0x20, 0x6110 }, { 0x21, 0xE0E0 }, { 0x23, 0x1804 },
   };
-  CONST UINT16 (*Init)[2] = mLiteAudioProfile ? LitePrivate : Private;
-  UINTN InitCount = mLiteAudioProfile ? ARRAY_SIZE (LitePrivate) : ARRAY_SIZE (Private);
+  CONST UINT16 (*Init)[2] = mNxCodecProfile ? NxPrivate : Private;
+  UINTN InitCount = mNxCodecProfile ? ARRAY_SIZE (NxPrivate) : ARRAY_SIZE (Private);
   BOOLEAN Ok = TRUE;
   UINTN Index;
 
@@ -4301,9 +4309,9 @@ STATIC BOOLEAN R395AudioTone (BOOLEAN PlayTone) {
 
   // DAP1 pins to I2S1 (function 0), Tegra drives SCLK, FS and DOUT.
   // Switchroot's Vali pinmux uses no pull/input on the driven DAP1 pins.
-  Pin[PINMUX_DAP1_FS / 4] = mLiteAudioProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
-  Pin[PINMUX_DAP1_SCLK / 4] = mLiteAudioProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
-  Pin[PINMUX_DAP1_DOUT / 4] = mLiteAudioProfile ? 0 : PINMUX_PULL_DOWN_BITS;
+  Pin[PINMUX_DAP1_FS / 4] = mNxCodecProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
+  Pin[PINMUX_DAP1_SCLK / 4] = mNxCodecProfile ? 0 : PINMUX_PULL_DOWN_BITS | PINMUX_INPUT_EN_BIT;
+  Pin[PINMUX_DAP1_DOUT / 4] = mNxCodecProfile ? 0 : PINMUX_PULL_DOWN_BITS;
   Pin[PINMUX_DAP1_DIN / 4] = PINMUX_PULL_DOWN_BITS | PINMUX_TRISTATE_BIT | PINMUX_INPUT_EN_BIT;
   R366GpioSet (GPIO_PB_OFFSET, GPIO_CNF, 0, FALSE);
   R366GpioSet (GPIO_PB_OFFSET, GPIO_CNF, 1, FALSE);
@@ -4406,12 +4414,112 @@ STATIC BOOLEAN R395AudioTone (BOOLEAN PlayTone) {
   Print (L"R402 audio: left running for Windows, speaker volume %04x: %s\r\n", R402_SPK_VOL,
          R395CodecWrite (RT5640_SPK_VOL, (UINT16)R402_SPK_VOL) ? L"ok" : L"I2C FAIL");
   R403Headphones ();
+  mWinXAudioPathReady = CodecOk;
   return CodecOk;
+}
+
+STATIC EFI_STATUS EFIAPI WinXAudioStop (IN WINX_AUDIO_OUTPUT_PROTOCOL *This) {
+  volatile UINT32 *Adma;
+
+  if (This != &mWinXAudioOutput) return EFI_INVALID_PARAMETER;
+  if (!mWinXAudioPathReady) return EFI_NOT_READY;
+  if (mWinXAudioWriteActive) return EFI_NOT_READY;
+
+  Adma = (volatile UINT32 *)APE_ADMA_BASE;
+  Adma[ADMA_CH_CMD / 4] = 0;
+  gBS->Stall (50);
+  return EFI_SUCCESS;
+}
+
+STATIC EFI_STATUS EFIAPI WinXAudioWritePcm16 (
+  IN WINX_AUDIO_OUTPUT_PROTOCOL *This,
+  IN CONST INT16 *InterleavedStereo,
+  IN UINTN FrameCount
+  )
+{
+  volatile UINT32 *Adma;
+  UINTN Bytes;
+  UINT64 DurationUs;
+
+  if (This != &mWinXAudioOutput || InterleavedStereo == NULL || FrameCount == 0) {
+    return EFI_INVALID_PARAMETER;
+  }
+  if (!mWinXAudioPathReady) return EFI_NOT_READY;
+  if (FrameCount > WINX_AUDIO_OUTPUT_MAX_FRAMES) return EFI_BAD_BUFFER_SIZE;
+  if (mWinXAudioWriteActive) return EFI_NOT_READY;
+  if (!mWinXAudioDmaBufferReady) return EFI_NOT_READY;
+
+  Bytes = FrameCount * WINX_AUDIO_OUTPUT_CHANNELS * sizeof (INT16);
+  CopyMem ((VOID *)(UINTN)mWinXAudioDmaBuffer, InterleavedStereo, Bytes);
+  WriteBackDataCacheRange ((VOID *)(UINTN)mWinXAudioDmaBuffer, Bytes);
+
+  mWinXAudioWriteActive = TRUE;
+  Adma = (volatile UINT32 *)APE_ADMA_BASE;
+  Adma[ADMA_CH_CMD / 4] = 0;
+  gBS->Stall (10);
+  Adma[ADMA_GLOBAL_CMD / 4] = 1;
+  Adma[ADMA_CH_TC / 4] = (UINT32)Bytes;
+  Adma[ADMA_CH_CTRL / 4] = ADMA_CTRL_TX1;
+  Adma[ADMA_CH_LOWER_SRC / 4] = (UINT32)mWinXAudioDmaBuffer;
+  Adma[ADMA_CH_LOWER_TRG / 4] = 0;
+  Adma[ADMA_CH_FIFO_CTRL / 4] = ADMA_FIFO_TX3;
+  Adma[ADMA_CH_CONFIG / 4] = ADMA_CONFIG_1BUF;
+  Adma[ADMA_CH_CMD / 4] = 1;
+
+  DurationUs = (((UINT64)FrameCount * 1000000ULL) + (WINX_AUDIO_OUTPUT_SAMPLE_RATE - 1)) /
+               WINX_AUDIO_OUTPUT_SAMPLE_RATE;
+  gBS->Stall ((UINTN)DurationUs);
+  Adma[ADMA_CH_CMD / 4] = 0;
+  gBS->Stall (50);
+  mWinXAudioWriteActive = FALSE;
+  return EFI_SUCCESS;
+}
+
+STATIC WINX_AUDIO_OUTPUT_PROTOCOL mWinXAudioOutput = {
+  WINX_AUDIO_OUTPUT_PROTOCOL_REVISION,
+  WINX_AUDIO_OUTPUT_SAMPLE_RATE,
+  WINX_AUDIO_OUTPUT_CHANNELS,
+  WINX_AUDIO_OUTPUT_BITS_PER_SAMPLE,
+  WinXAudioWritePcm16,
+  WinXAudioStop
+};
+
+STATIC EFI_STATUS InstallWinXAudioOutputProtocol (VOID) {
+  EFI_STATUS Status;
+  EFI_PHYSICAL_ADDRESS Buffer;
+
+  if (!mWinXAudioPathReady) return EFI_NOT_READY;
+  if (mWinXAudioProtocolInstalled) return EFI_SUCCESS;
+
+  Buffer = MAX_UINT32;
+  Status = gBS->AllocatePages (AllocateMaxAddress, EfiBootServicesData, 1, &Buffer);
+  if (EFI_ERROR (Status)) return Status;
+  if (Buffer > MAX_UINT32) {
+    gBS->FreePages (Buffer, 1);
+    return EFI_UNSUPPORTED;
+  }
+  mWinXAudioDmaBuffer = Buffer;
+  mWinXAudioDmaBufferReady = TRUE;
+
+  Status = gBS->InstallProtocolInterface (
+                  &mWinXAudioProtocolHandle,
+                  &gWinXAudioOutputProtocolGuid,
+                  EFI_NATIVE_INTERFACE,
+                  &mWinXAudioOutput
+                  );
+  if (!EFI_ERROR (Status)) {
+    mWinXAudioProtocolInstalled = TRUE;
+  } else {
+    mWinXAudioDmaBufferReady = FALSE;
+    gBS->FreePages (mWinXAudioDmaBuffer, 1);
+    mWinXAudioDmaBuffer = 0;
+  }
+  return Status;
 }
 
 // Audio-only entry for the Hekate HDH-001 profile. Reuse the upstream codec,
 // I2S and headphone setup without running the Erista USB/CPU bring-up path.
-EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable) {
+STATIC EFI_STATUS InitializeB01Audio (VOID) {
   volatile UINT32 *Car = (volatile UINT32 *)CAR_BASE;
   volatile UINT32 *Pmc = (volatile UINT32 *)PMC_BASE;
   UINT32 Power = 1U << PMC_PG_APE_BIT;
@@ -4419,7 +4527,7 @@ EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *Syste
   EFI_STATUS PadStatus;
 
   if ((MmioRead32 (0x70000804) & 0xFFF0) != 0x2120) return EFI_UNSUPPORTED;
-  mLiteAudioProfile = TRUE;
+  mNxCodecProfile = TRUE;
   PadStatus = LiteAudioPreparePads ();
   if (EFI_ERROR (PadStatus)) return PadStatus;
   // Follow the Hekate PMC power-up sequence. The Erista MBIST workaround is
@@ -4449,8 +4557,27 @@ EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *Syste
   i2c_init (I2C_1);
   R393AudioProbe ();
   if (!mR395CodecAnswers) return EFI_NOT_FOUND;
-  return R395AudioTone (FALSE) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+  if (!R395AudioTone (FALSE)) return EFI_DEVICE_ERROR;
+  return InstallWinXAudioOutputProtocol ();
 }
+
+EFI_STATUS EFIAPI LiteAudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable) {
+  (VOID)Image; (VOID)SystemTable;
+  return InitializeB01Audio ();
+}
+
+#ifdef SWITCH_B01_AUDIO
+#include "../../Platforms/Switch/SwitchBoardDetect.h"
+EFI_STATUS EFIAPI B01AudioInitialize (EFI_HANDLE Image, EFI_SYSTEM_TABLE *SystemTable) {
+  WINX_SWITCH_BOARD Board = WinxSwitchDetectBoard ().Board;
+  (VOID)Image; (VOID)SystemTable;
+  if (!WinxSwitchBuildMatchesBoard (Board) ||
+      (Board != WinxSwitchBoardIowa && Board != WinxSwitchBoardAula)) return EFI_UNSUPPORTED;
+  if ((MmioRead32 (CAR_BASE + 0x50) >> 28) != 5) return EFI_UNSUPPORTED;
+  // These boards share NX codec setup, I2S pins and 1.8 V pads in fixed Switchroot DTS.
+  return InitializeB01Audio ();
+}
+#endif
 
 STATIC BOOLEAN R390BluetoothPowerOn (VOID) {
   volatile UINT32 *Pin = (volatile UINT32 *)PINMUX_BASE;
@@ -4838,7 +4965,11 @@ STATIC VOID EFIAPI RunTest (EFI_EVENT Event, VOID *Context) {
   R379SensorsPowerOn ();
   R390BluetoothPowerOn ();
   R393AudioProbe ();
-  if (mR395CodecAnswers) R395AudioTone (SWITCH_AUDIO_TEST_TONE != 0);
+  if (mR395CodecAnswers && R395AudioTone (SWITCH_AUDIO_TEST_TONE != 0)) {
+    EFI_STATUS AudioStatus = InstallWinXAudioOutputProtocol ();
+    Print (L"WinX audio PCM protocol: %r (%u Hz, stereo S16LE)\r\n",
+           AudioStatus, WINX_AUDIO_OUTPUT_SAMPLE_RATE);
+  }
   // R397: the codec went through I2cLib, which leaves I2C1 out of packet mode;
   // the BM92T reads then failed (R396: "BM92T read FAIL", USB skipped).
   ((volatile UINT32 *)BASE_ADDR)[CNFG] |= 0x400U;

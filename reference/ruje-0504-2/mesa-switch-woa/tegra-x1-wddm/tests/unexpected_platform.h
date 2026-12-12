@@ -25,6 +25,14 @@ static NTSTATUS UnexpectedThread(PHANDLE h,ULONG access,POBJECT_ATTRIBUTES a,HAN
     CHECK(restart_fixture.active && h && access==SYNCHRONIZE && a &&
         a->Attributes==OBJ_KERNEL_HANDLE && !p && !id && routine && context);
     if(!NT_SUCCESS(restart_fixture.thread_status))return restart_fixture.thread_status;
+    if(restart_fixture.irq_at_worker_start) {
+        TG_GPU_CONTEXT_ENGINE *e=((TG_GPU_WORKER *)context)->Queue->Engine;
+        CHECK(e->Resetting && e->FaultIsr.Armed);
+        in_sync=TRUE;
+        CHECK(TgGpuServiceFaultIsr(&e->FaultIsr,&e->Dxgk));
+        in_sync=FALSE;
+        fail_sync=restart_fixture.fail_restart_disarm;
+    }
     restart_fixture.active_worker=context;
     *h=(HANDLE)0x777;
     ++restart_fixture.threads_started;
@@ -41,7 +49,7 @@ static BOOLEAN UnexpectedTimerDelete(PEX_TIMER timer,BOOLEAN cancel,BOOLEAN wait
 {CHECK(FALSE);return FALSE;}
 static NTSTATUS NTAPI UnexpectedWait(ULONG count,PVOID objects[],WAIT_TYPE type,KWAIT_REASON reason,
     KPROCESSOR_MODE mode,BOOLEAN alertable,PLARGE_INTEGER timeout,PKWAIT_BLOCK blocks)
-{CHECK(FALSE);return STATUS_UNSUCCESSFUL;}
+{return WaitDispatch(count,objects,type,reason,mode,alertable,timeout,blocks);}
 static NTSTATUS NTAPI UnexpectedOpen(PHANDLE h,ACCESS_MASK access,POBJECT_ATTRIBUTES a,PIO_STATUS_BLOCK iosb,
     PLARGE_INTEGER size,ULONG attr,ULONG share,ULONG disposition,ULONG options,PVOID ea,ULONG ea_size)
 {
@@ -56,7 +64,7 @@ static NTSTATUS NTAPI UnexpectedIo(HANDLE h,HANDLE event,PIO_APC_ROUTINE apc,PVO
 {CHECK(FALSE);return STATUS_UNSUCCESSFUL;}
 static VOID NTAPI UnexpectedStall(ULONG us){CHECK(restart_fixture.active && us>0);}
 static NTSTATUS NTAPI UnexpectedDelay(KPROCESSOR_MODE mode,BOOLEAN alertable,PLARGE_INTEGER interval)
-{CHECK(restart_fixture.active && mode==KernelMode && !alertable && interval && interval->QuadPart<0);return STATUS_SUCCESS;}
+{CHECK(mode==KernelMode && !alertable && interval && (interval->QuadPart==-1000000LL || (restart_fixture.active && interval->QuadPart<0)));return STATUS_SUCCESS;}
 static NTSTATUS NTAPI UnexpectedOpenKey(PHANDLE k,ACCESS_MASK a,POBJECT_ATTRIBUTES o)
 {CHECK(restart_fixture.active && k && o);return STATUS_OBJECT_NAME_NOT_FOUND;}
 static NTSTATUS NTAPI UnexpectedQueryValueKey(HANDLE k,PUNICODE_STRING n,KEY_VALUE_INFORMATION_CLASS c,
@@ -64,6 +72,15 @@ static NTSTATUS NTAPI UnexpectedQueryValueKey(HANDLE k,PUNICODE_STRING n,KEY_VAL
 {CHECK(FALSE);return STATUS_UNSUCCESSFUL;}
 static LARGE_INTEGER NTAPI UnexpectedQpc(PLARGE_INTEGER f)
 {
+    if (sampling_clock) {
+        CHECK(level<=DISPATCH_LEVEL);
+        if (f) f->QuadPart=1000000;
+        if (fault_on_clock_qpc) {
+            InterlockedExchange(fault_on_clock_qpc,1);
+            fault_on_clock_qpc=NULL;
+        }
+        return (LARGE_INTEGER){.QuadPart=clock_base+10*(clock_qpcs++)};
+    }
     LARGE_INTEGER z={0};
     CHECK(restart_fixture.active);
     if(f)f->QuadPart=1000000LL;

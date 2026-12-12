@@ -14,6 +14,7 @@ import shutil
 import subprocess
 
 MESA_REVISION = "0ff52079ca9e9e837ed27eb95a8d239f439a1864"
+NATIVE_TRIAL_VERSION = 161
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--mesa", type=Path, default=root.parent)
@@ -34,7 +35,7 @@ parser.add_argument("--acr-firmware", type=Path, help="external NVIDIA 32.7.6 AC
 parser.add_argument("--keep-fan", action="store_true", help="with --probe, preserve the existing signed SwitchFan package")
 parser.add_argument("--windows-tests", action="store_true", help="build the real-WDK paging test executable for ARM64 Windows")
 parser.add_argument("--native-test-version", type=int, metavar="N",
-                    help="with --display, build gated native submission as package 0.1.0.N")
+                    help=f"with --display or --render, build gated native submission as package 0.1.0.N (current trial N={NATIVE_TRIAL_VERSION})")
 parser.add_argument("--paging-stop-probe", action="store_true",
                     help="capture one unsupported paging return on the stop screen in a native trial")
 parser.add_argument("--render-gpu-khz", type=int, choices=(460800, 729600), default=729600,
@@ -44,14 +45,14 @@ parser.add_argument("--nvdec-firmware", type=Path,
 parser.add_argument("--nvdec-sample", type=Path,
                     help="720p H.264 Annex B sample for NVDEC parser/command tests")
 args = parser.parse_args()
-if args.native_test_version is not None and (not args.display or not 1 <= args.native_test_version <= 65535):
-    parser.error("--native-test-version requires --display and a version from 1 to 65535")
+if args.native_test_version is not None and (not (args.display or args.render) or not 1 <= args.native_test_version <= 65535):
+    parser.error("--native-test-version requires --display or --render and a version from 1 to 65535")
 if args.paging_stop_probe and args.native_test_version is None:
     parser.error("--paging-stop-probe requires --native-test-version")
 if args.keep_fan and not args.probe:
     parser.error("--keep-fan requires --probe")
-if args.render_gpu_khz != 729600 and not args.display:
-    parser.error("the low-power render clock requires --display")
+if args.render_gpu_khz != 729600 and not (args.display or args.render):
+    parser.error("the low-power render clock requires --display or --render")
 build_miniport = args.render or args.display
 gr_names=("NETB_img.bin", "fecs.bin", "gpccs.bin")
 if (args.probe or build_miniport) and (not args.gr_firmware or
@@ -108,7 +109,7 @@ subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
 subprocess.run([str(power_test.resolve())], check=True)
 host_nt_shim = args.out / "host-nt-shim"
 host_nt_shim.mkdir(parents=True, exist_ok=True)
-for hdr in ("ntifs.h", "initguid.h", "wdmguid.h"):
+for hdr in ("ntifs.h", "wdm.h", "initguid.h", "wdmguid.h"):
     (host_nt_shim / hdr).write_text("/* host pthread shim */\n")
 platform_threads_test = args.out / "test-platform-threads"
 subprocess.run([args.cc, "-std=c11", "-O2", "-fshort-wchar", "-Wall", "-Wextra",
@@ -117,6 +118,13 @@ subprocess.run([args.cc, "-std=c11", "-O2", "-fshort-wchar", "-Wall", "-Wextra",
                 str(root / "tests/test_platform_threads.c"),
                 "-o", str(platform_threads_test)], check=True)
 subprocess.run([str(platform_threads_test.resolve())], check=True)
+dispatch_wait_test = args.out / "test-dispatch-wait-threads"
+subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pthread",
+                f"-I{host_nt_shim}", str(root / "tests/test_dispatch_wait_threads.c"),
+                "-o", str(dispatch_wait_test)], check=True)
+subprocess.run([str(dispatch_wait_test.resolve())], check=True)
+subprocess.run(["python3",str(root / "tests/test_fault_work_threads.py"),
+                "--cc",args.cc,"--out",str(args.out / "fault-work-threads")],check=True)
 clock = root / "platform/t214_clock.c"
 clock_test = args.out / "test-t214-clock"
 subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
@@ -127,6 +135,42 @@ subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                 str(root / "platform/t214_dc.c"), str(root / "tests/test_dc_portrait.c"),
                 "-o", str(dc_test)], check=True)
 subprocess.run([str(dc_test.resolve())], check=True)
+dsi_test=args.out / "test-aula-dsi"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+                str(root / "platform/aula_dsi.c"),str(root / "tests/test_aula_dsi.c"),
+                "-o",str(dsi_test)],check=True)
+subprocess.run([str(dsi_test.resolve())],check=True)
+dpaux_test=args.out / "test-dpaux"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+                str(root / "platform/t210_dpaux.c"),str(root / "tests/test_dpaux.c"),
+                "-o",str(dpaux_test)],check=True)
+subprocess.run([str(dpaux_test.resolve())],check=True)
+dp_link_test=args.out / "test-dp-link"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+                str(root / "platform/t210_dpaux.c"),str(root / "platform/t210_dp_link.c"),
+                str(root / "tests/test_dp_link.c"),"-o",str(dp_link_test)],check=True)
+subprocess.run([str(dp_link_test.resolve())],check=True)
+sor_test=args.out / "test-sor"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+                str(root / "platform/t210_dpaux.c"),str(root / "platform/t210_dp_link.c"),
+                str(root / "platform/t210_sor.c"),str(root / "tests/test_sor.c"),
+                "-o",str(sor_test)],check=True)
+subprocess.run([str(sor_test.resolve())],check=True)
+dock_clock_test=args.out / "test-dock-clock"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+                str(root / "platform/t210_dock_clock.c"),str(root / "tests/test_dock_clock.c"),
+                "-o",str(dock_clock_test)],check=True)
+subprocess.run([str(dock_clock_test.resolve())],check=True)
+dp_video_test=args.out / "test-dp-video"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+                str(root / "platform/t210_dp_video.c"),str(root / "tests/test_dp_video.c"),
+                "-o",str(dp_video_test)],check=True)
+subprocess.run([str(dp_video_test.resolve())],check=True)
+rotation_test = args.out / "test-dc-rotation"
+subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
+                str(root / "platform/t214_dc.c"), str(root / "tests/test_dc_rotation.c"),
+                "-o", str(rotation_test)], check=True)
+subprocess.run([str(rotation_test.resolve())], check=True)
 frontend_test = args.out / "test-t214-frontend"
 subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                 str(root / "platform/t214_frontend.c"), str(root / "tests/test_frontend.c"),
@@ -278,7 +322,8 @@ flags = ["--target=aarch64-pc-windows-msvc", "/nologo", "/c", "/kernel",
 objects = []
 for source in [*core, power, clock, *nvdec_core, root / "platform/t214_nvdec.c",
                root / "windows/nvdec_backend.c", root / "windows/nvdec_adapter.c",
-               root / "platform/t214_dc.c", root / "windows/resources.c",
+               root / "platform/t214_dc.c", root / "platform/aula_dsi.c", root / "platform/t210_dpaux.c", root / "platform/t210_dp_link.c", root / "platform/t210_sor.c", root / "platform/t210_dock_clock.c", root / "platform/t210_dp_video.c", root / "windows/resources.c",
+               root / "windows/panel_brightness.c", root / "windows/dock_request.c", root / "windows/dock.c", root / "windows/dock_modes.c",
                root / "windows/panel.c", root / "windows/panel_vidpn.c",
                root / "windows/panel_scanout.c",
                root / "windows/private_memory.c", root / "windows/nvdec_memory.c", root / "windows/paging.c",
@@ -311,7 +356,7 @@ if args.windows_tests:
     # The SDK header NuGet does not ship import libraries. Use the same LLVM
     # import-library construction as the existing performance tool.
     exports = args.out / "paging-kernel32.def"
-    exports.write_text("LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetStdHandle\nWriteFile\nGetProcessHeap\nHeapAlloc\nHeapFree\n")
+    exports.write_text("LIBRARY kernel32.dll\nEXPORTS\nExitProcess\nGetStdHandle\nWriteFile\nGetProcessHeap\nHeapAlloc\nHeapFree\nVirtualAlloc\nVirtualFree\n")
     sdk_lib = args.out / "paging-kernel32.lib"
     subprocess.run([args.dlltool, "-m", "arm64", "-d", str(exports), "-l", str(sdk_lib)], check=True)
     subprocess.run([args.link, "/nologo", "/machine:arm64", "/subsystem:console,10.0",
@@ -343,28 +388,45 @@ if args.windows_tests:
     subprocess.run([args.clang_cl, *flags, "/DRELOCATABLE_USER_SHARED_DATA",
                     "/clang:-funwind-tables", f"/Fo{platform_io_model}", "--",
                     str(root / "windows/platform_io.c")], check=True)
+    fault_lic_model = args.out / "fault_isr_lic_model.obj"
+    subprocess.run([args.clang_cl, *flags, f"/Fo{fault_lic_model}", "--",
+                    str(root / "tests/fault_isr_lic_model.c")], check=True)
     context_test = args.out / "test_context_windows.obj"
+    context_model = args.out / "context_model.obj"
     inactive_video = args.out / "nvdec_inactive_fixture.obj"
+    inactive_brightness = args.out / "brightness_inactive_fixture.obj"
+    inactive_dock = args.out / "dock_inactive_fixture.obj"
+    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",f"/Fo{inactive_dock}","--",
+                    str(root / "tests/dock_inactive_fixture.c")],check=True)
     subprocess.run([args.clang_cl, *flags, "/clang:-funwind-tables", f"/Fo{inactive_video}", "--",
                     str(root / "tests/nvdec_inactive_fixture.c")], check=True)
+    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",f"/Fo{inactive_brightness}","--",
+                    str(root / "tests/brightness_inactive_fixture.c")],check=True)
     subprocess.run([args.clang_cl, *flags, "/DRELOCATABLE_USER_SHARED_DATA",
                     "/clang:-funwind-tables", f"/Fo{context_test}", "--",
                     str(root / "tests/test_context_windows.c")], check=True)
+    subprocess.run([args.clang_cl, *flags,
+                    "/Dtg_gpu_prepare_indirect_submission=TestPrepareIndirect",
+                    "/clang:-funwind-tables", f"/Fo{context_model}", "--",
+                    str(root / "windows/context.c")], check=True)
     subprocess.run([args.link, "/nologo", "/machine:arm64", "/subsystem:console,10.0",
                     "/entry:start", "/include:_load_config_used", "/nodefaultlib", "/release", "/opt:ref", "/timestamp:0",
                     f"/out:{args.out / 'test-context.exe'}", str(context_test),
-                    str(inactive_video), str(platform_io_model), str(library), str(sdk_lib)], check=True)
+                    str(context_model), str(fault_lic_model),
+                    str(inactive_video), str(inactive_brightness), str(inactive_dock), str(platform_io_model), str(library), str(sdk_lib)], check=True)
     timings_test = args.out / "test_panel_timings_windows.obj"
     subprocess.run([args.clang_cl, *flags, "/clang:-funwind-tables", f"/Fo{timings_test}", "--",
                     str(root / "tests/test_panel_timings_windows.c")], check=True)
     subprocess.run([args.link, "/nologo", "/machine:arm64", "/subsystem:console,10.0",
                     "/entry:start", "/include:_load_config_used", "/nodefaultlib", "/release", "/opt:ref", "/timestamp:0",
                     f"/out:{args.out / 'test-panel-timings.exe'}", str(timings_test),
-                    str(args.out / "panel_vidpn.obj"), str(sdk_lib)], check=True)
+                    str(args.out / "panel_vidpn.obj"), str(args.out / "dock_modes.obj"),
+                    str(args.out / "t210_dp_video.obj"), str(sdk_lib)], check=True)
     # Keep real WDK layouts/backend code, substituting only shared clock data
     # so synchronous latch waits can execute in a user-mode ARM64 fixture.
     scanout_models = []
     for source in [root / "tests/test_panel_scanout_windows.c",
+                   root / "tests/brightness_inactive_fixture.c",
                    root / "windows/panel.c", root / "windows/panel_scanout.c",
                    root / "windows/fault_isr.c"]:
         obj = args.out / (source.stem + "_model.obj")
@@ -374,7 +436,18 @@ if args.windows_tests:
     subprocess.run([args.link, "/nologo", "/machine:arm64", "/subsystem:console,10.0",
                     "/entry:start", "/include:_load_config_used", "/nodefaultlib", "/release", "/opt:ref", "/timestamp:0",
                     f"/out:{args.out / 'test-panel-scanout.exe'}", *map(str, scanout_models),
-                    str(args.out / "t214_dc.obj"), str(sdk_lib)], check=True)
+                    str(args.out / "t214_dc.obj"), str(inactive_dock), str(args.out / "dock_modes.obj"),
+                    str(args.out / "t210_dp_video.obj"), str(sdk_lib)], check=True)
+    brightness_models=[]
+    for source in [root / "tests/test_brightness_windows.c",root / "windows/panel_brightness.c"]:
+        obj=args.out / (source.stem + "_model.obj")
+        subprocess.run([args.clang_cl,*flags,"/DRELOCATABLE_USER_SHARED_DATA",
+                        "/clang:-funwind-tables",f"/Fo{obj}","--",str(source)],check=True)
+        brightness_models.append(obj)
+    subprocess.run([args.link,"/nologo","/machine:arm64","/subsystem:console,10.0",
+                    "/entry:start","/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
+                    f"/out:{args.out / 'test-brightness.exe'}",*map(str,brightness_models),
+                    str(args.out / "aula_dsi.obj"),str(sdk_lib)],check=True)
     hardware_test=args.out / "test_hardware_windows.obj"
     subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",f"/Fo{hardware_test}","--",
                     str(root / "tests/test_hardware_windows.c")],check=True)
@@ -387,6 +460,7 @@ if args.windows_tests:
     img2_renames = [f"/D{sym}=Img2_{sym}" for sym in (
         "TgGpuSetPlatformDriverObject", "TgGpuOpenPlatform", "TgGpuClosePlatform",
         "TgGpuPlatformRequest", "TgGpuPlatformTryRequest", "TgGpuPlatformTryVoteRequest",
+        "TgGpuPlatformEventRetire", "TgGpuPlatformTryEventRequest", "TgGpuPlatformEventBind", "TgGpuPlatformEventArm", "TgGpuPlatformEventTake", "TgGpuPlatformEventCancel",
         "TgGpuReferencePlatformBridge", "TgGpuPlatformPreflight", "TgGpuPlatformAbandonRail",
         "TgGpuPlatformRefreshIsolation", "TgGpuHandOffUnresolvedRail",
         "TgGpuRetryUnresolvedRailRelease", "TgGpuQueryUnresolvedRail", "TgGpuPlatformIo")]
@@ -430,7 +504,9 @@ if args.windows_tests:
                     "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
                     f"/out:{args.out / 'test-diagnostic.exe'}",str(diagnostic_test),str(sdk_lib)],check=True)
     native_start_test=args.out / "test_native_start_windows.obj"
-    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",f"/Fo{native_start_test}","--",
+    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",
+                    f"/DTG_GPU_NATIVE_TEST_VERSION={args.native_test_version or NATIVE_TRIAL_VERSION}",
+                    f"/Fo{native_start_test}","--",
                     str(root / "tests/test_native_start_windows.c")],check=True)
     subprocess.run([args.link,"/nologo","/machine:arm64","/subsystem:console,10.0","/entry:start",
                     "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
@@ -446,12 +522,58 @@ if args.windows_tests:
                     "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
                     f"/out:{args.out / 'test-startup-diagnostic.exe'}",str(startup_diagnostic_test),
                     str(startup_diagnostic_model),str(sdk_lib)],check=True)
+    dock_request_objects=[]
+    for name,source in [("dock_request_model",root / "windows/dock_request.c"),
+                        ("test_dock_request_windows",root / "tests/test_dock_request_windows.c")]:
+        obj=args.out / (name+".obj")
+        subprocess.run([args.clang_cl,*flags,"/DRELOCATABLE_USER_SHARED_DATA","/clang:-funwind-tables",
+                        f"/Fo{obj}","--",str(source)],check=True)
+        dock_request_objects.append(obj)
+    subprocess.run([args.link,"/nologo","/machine:arm64","/subsystem:console,10.0","/entry:start",
+                    "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
+                    f"/out:{args.out / 'test-dock-request.exe'}",*map(str,dock_request_objects),str(sdk_lib)],check=True)
+    dock_resource_test=args.out / "test_dock_resources_windows.obj"
+    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",f"/Fo{dock_resource_test}","--",
+                    str(root / "tests/test_dock_resources_windows.c")],check=True)
+    subprocess.run([args.link,"/nologo","/machine:arm64","/subsystem:console,10.0","/entry:start",
+                    "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
+                    f"/out:{args.out / 'test-dock-resources.exe'}",str(dock_resource_test),
+                    str(args.out / "resources.obj"),str(args.out / "t214_dc.obj"),str(sdk_lib)],check=True)
+    # Coordinator model substitutes hardware boundaries. Keep the production
+    # EDID/TU/mode parser; give the unused register entry points private names
+    # so the model's explicit hardware substitutes cannot shadow that parser.
+    dock_video_modes=args.out / "dock_video_modes_model.obj"
+    dock_video_entries=("start","stop","queue","restore","latched","vblank","ack_vblank")
+    subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",
+                    *[f"/Dtg_dp_video_{n}=tg_unused_video_{n}" for n in dock_video_entries],
+                    f"/Fo{dock_video_modes}","--",str(root / "platform/t210_dp_video.c")],check=True)
+    dock_test=args.out / "test_dock_windows.obj"
+    subprocess.run([args.clang_cl,*flags,"/DRELOCATABLE_USER_SHARED_DATA","/clang:-funwind-tables",
+                    f"/Fo{dock_test}","--",str(root / "tests/test_dock_windows.c")],check=True)
+    subprocess.run([args.link,"/nologo","/machine:arm64","/subsystem:console,10.0","/entry:start",
+                    "/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
+                    f"/out:{args.out / 'test-dock.exe'}",str(dock_test),str(dock_video_modes),
+                    str(args.out / "dock_modes.obj"),str(sdk_lib)],check=True)
 
 def copy_firmware(dest):
     for filename in gr_names:
         shutil.copyfile(args.gr_firmware / filename, dest / filename)
     for filename in acr_names:
         shutil.copyfile(args.acr_firmware / filename, dest / filename)
+
+def native_version_resource(filename):
+    if args.native_test_version is None:
+        return []
+    compiler = Path(shutil.which(args.clang_cl))
+    rc = shutil.which("llvm-rc") or compiler.with_name("llvm-rc" + compiler.suffix)
+    resource = args.out / (filename + ".res")
+    defines = ["/D", f"TG_GPU_NATIVE_TEST_VERSION={args.native_test_version}",
+               "/D", f'TG_VERSION_STRING="0.1.0.{args.native_test_version}"']
+    if filename.endswith(".dll"):
+        defines += ["/D", "TG_GPU_UMD_RESOURCE"]
+    subprocess.run([str(rc), *defines, "/FO", str(resource.resolve()),
+                    "native_test_version.rc"], cwd=root / "windows", check=True)
+    return [str(resource)]
 
 if build_miniport:
     dest = args.out / "kit/tegragpurender"
@@ -475,7 +597,8 @@ if build_miniport:
                     "/entry:GsDriverEntry", "/include:_load_config_used", "/nodefaultlib", "/release",
                     "/opt:ref", "/tsaware:no", "/section:.text,ERP", "/section:.rdata,RP",
                     "/section:.data,RWP", "/section:.pdata,RP", "/section:INIT,ERD", "/timestamp:0",
-                    f"/out:{dest / 'tegragpurender.sys'}", str(obj), *map(str,test_objects), str(library),
+                    f"/out:{dest / 'tegragpurender.sys'}", str(obj), *map(str,test_objects),
+                    *native_version_resource('tegragpurender.sys'), str(library),
                     *[str(km_lib / name) for name in ("displib.lib", "ntoskrnl.lib", "hal.lib",
                                                     "bufferoverflowfastfailk.lib", "libcntpr.lib")]], check=True)
     umd = args.out / "no_d3d.obj"
@@ -489,7 +612,8 @@ if build_miniport:
                     f"/Fo{umd}", "--", str(root / "windows/no_d3d.c")], check=True)
     subprocess.run([args.link, "/nologo", "/dll", "/noentry", "/machine:arm64", "/nodefaultlib",
                     "/release", "/opt:ref", "/timestamp:0", f"/out:{dest / 'tegragpuno3d.dll'}",
-                    f"/implib:{args.out / 'tegragpuno3d.lib'}", str(umd)], check=True)
+                    f"/implib:{args.out / 'tegragpuno3d.lib'}", str(umd),
+                    *native_version_resource('tegragpuno3d.dll')], check=True)
     inf = root / "windows/tegragpurender.inf"
     if args.display:
         display_inf = inf.read_text().replace("; Opt-in MCDM miniport", "; Opt-in WDDM display miniport")
@@ -515,6 +639,15 @@ if build_miniport:
             display_inf = display_inf.replace('Disk="T214 render driver"',
                                               'Disk="T214 render driver - ACR f948c259ca1c"')
         (dest / inf.name).write_text(display_inf)
+    elif args.native_test_version is not None:
+        render_inf = inf.read_text()
+        version = f"{datetime.datetime.now(datetime.timezone.utc):%m/%d/%Y},0.1.0.{args.native_test_version}"
+        render_inf = re.sub(r"^DriverVer=.*$", f"DriverVer={version}", render_inf, flags=re.MULTILINE)
+        build_id = hashlib.sha256((dest / "tegragpurender.sys").read_bytes()).hexdigest()[:12]
+        render_inf = re.sub(r"^Device=.*$",
+            f'Device="Tegra X1 (GM20B) Render .{args.native_test_version} {build_id}"',
+            render_inf, flags=re.MULTILINE)
+        (dest / inf.name).write_text(render_inf)
     else:
         shutil.copyfile(inf, dest / inf.name)
     copy_firmware(dest)

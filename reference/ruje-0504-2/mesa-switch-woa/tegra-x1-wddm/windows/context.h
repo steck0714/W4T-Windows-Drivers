@@ -56,10 +56,24 @@ struct _TG_GPU_CONTEXT {
     UINT PagingEvidenceGeneration; /* first observed CE sub-operation per epoch */
 };
 struct _TG_GPU_CONTEXT_ENGINE {
-    DXGKRNL_INTERFACE Dxgk;
-    TG_GPU_TABLE_SEGMENT *Tables;
+    /* Resident from owner construction through removal, including stopped starts. */
     KSPIN_LOCK Lock;
     LIST_ENTRY Processes, Devices, Contexts;
+    BOOLEAN Stopping;
+    TG_GPU_DEBUG_CACHE DebugCache;
+    DXGKRNL_INTERFACE Dxgk;
+    /* Preallocated at AddDevice. Independent system work never waits behind
+     * GPU execution; rundown drains it before queue reset or adapter removal. */
+    PIO_WORKITEM FaultWorkItem;
+    EX_RUNDOWN_REF FaultWorkRundown;
+    volatile LONG FaultWorkQueued;
+    BOOLEAN FaultWorkClosed;
+    /* First software failure; high half NTSTATUS, low half recovery source.
+     * The resident work item consumes it at PASSIVE, and stop drains/clears it. */
+    volatile LONG64 DeferredRecovery;
+    /* Per-start state begins here. */
+    TG_GPU_TABLE_SEGMENT *Tables;
+    BOOLEAN DockScanout; /* complete optional real-board resource bundle */
     TG_GPU_CONTEXT_WORK *Active;
     TG_GPU_CONTEXT_WORK *Notification;
     PVOID QueueOwner;
@@ -82,8 +96,8 @@ struct _TG_GPU_CONTEXT_ENGINE {
     UINT Creating;
     UINT AllocationCount,ResourceCount;
     UINT64 AllocationBytes;
-    BOOLEAN Stopping;
     LUID AdapterLuid;
+    ULONG GpuChipset; /* established by hardware startup, not a board-name guess */
     BOOLEAN AdapterIdentityReady, PagingOnly;
     struct tg_nvdec_resource_info NvdecInfo; /* copied start snapshot; no borrowed MMIO */
     struct tg_nvdec_client_info NvdecClients;
@@ -91,6 +105,8 @@ struct _TG_GPU_CONTEXT_ENGINE {
     BOOLEAN RecoveryPending,RecoverySending,RecoveryNotified,Resetting,ShutdownFinal;
     ULONG RecoverySendToken,RecoveryActiveToken;
     /* Resident nonpaged diagnostic breadcrumbs (lock-free, safe at any IRQL). */
+    volatile LONG DiagRestartSite, DiagRestartStatus, DiagRestartCleanup;
+    volatile LONG DiagRestartPmcIntr, DiagRestartPmcSampled;
     volatile LONG DiagWorkerStage;
     volatile LONG DiagLastPagingKind;
     volatile LONG DiagCommitSeq;
@@ -100,7 +116,6 @@ struct _TG_GPU_CONTEXT_ENGINE {
     volatile LONG DiagMmioEnterCount;
     volatile LONG DiagMmioDoneCount;
     TG_GPU_FAULT_ISR FaultIsr;
-    TG_GPU_DEBUG_CACHE DebugCache;
 };
 /* The single physical execution slot is serialized; the number of software
  * contexts is limited only by allocation failures, not a fixed slot array.
@@ -130,8 +145,8 @@ struct _TG_GPU_CONTEXT_WORK {
  * operation/session retains the actual device until its last DMA is retired. */
 NTSTATUS TgGpuReferenceVideoDevice(TG_GPU_CONTEXT_ENGINE *, HANDLE, TG_GPU_DEVICE **);
 void TgGpuDereferenceVideoDevice(TG_GPU_DEVICE *);
-/* Owner storage is zeroed once before first use (nonpaged zeroed pool in the
- * adapter/diagnostic callers). The resident cache then lives until owner free. */
+/* Call once on zeroed owner storage before publishing the adapter handle. */
+VOID TgGpuInitializeContextLifetime(TG_GPU_CONTEXT_ENGINE *);
 NTSTATUS TgGpuInitializeContextEngine(TG_GPU_CONTEXT_ENGINE *, const DXGKRNL_INTERFACE *,
                                      TG_GPU_TABLE_SEGMENT *);
 /* Install the trusted cold backend's immutable golden copy once. Submission
@@ -157,6 +172,20 @@ DXGKDDI_GETROOTPAGETABLESIZE TgGpuDdiGetRootPageTableSize;
 DXGKDDI_SETROOTPAGETABLE TgGpuDdiSetRootPageTable;
 DXGKDDI_QUERYCURRENTFENCE TgGpuDdiQueryCurrentFence;
 DXGKDDI_DPC_ROUTINE TgGpuDdiDpcRoutine;
+/* Worker owns adapter/queue lifetime; stale epochs cannot request recovery. */
+_IRQL_requires_(PASSIVE_LEVEL)
+BOOLEAN TgGpuServiceDeferredFault(TG_GPU_CONTEXT_ENGINE *);
+_IRQL_requires_(PASSIVE_LEVEL)
+NTSTATUS TgGpuCreateFaultWork(TG_GPU_CONTEXT_ENGINE *,PDEVICE_OBJECT);
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID TgGpuStartFaultWork(TG_GPU_CONTEXT_ENGINE *);
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID TgGpuStopFaultWork(TG_GPU_CONTEXT_ENGINE *);
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID TgGpuDestroyFaultWork(TG_GPU_CONTEXT_ENGINE *);
+_IRQL_requires_max_(DISPATCH_LEVEL)
+NTSTATUS TgGpuDeferEngineRecovery(TG_GPU_CONTEXT_ENGINE *,NTSTATUS,
+    enum tg_gpu_recovery_source);
 
 /* Submission worker helpers, not SubmitCommandVirtual DDIs. In particular,
  * STATUS_DEVICE_BUSY must stay inside the software queue: the actual DDI may

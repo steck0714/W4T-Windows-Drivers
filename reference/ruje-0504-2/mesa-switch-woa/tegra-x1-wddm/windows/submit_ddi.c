@@ -5,18 +5,12 @@
 #include "present.h"
 
 static NTSTATUS finish_submit(TG_GPU_CONTEXT_ENGINE *e,
-    const DXGKARG_SUBMITCOMMANDVIRTUAL *a,TG_GPU_WORK_QUEUE *q,NTSTATUS result)
+    TG_GPU_WORK_QUEUE *q,NTSTATUS result)
 {
     KIRQL irql;
-    KeAcquireSpinLock(&e->Lock,&irql);
-    /* A malformed DMA/private payload still carries a scheduler fence. Its
-     * ordered rejection marker must retire after the preceding packets, and
-     * an intervening adapter reset must account for that same fence too. */
-    e->LastSubmittedFence=a->SubmissionFenceId;
-    e->SubmittedFenceValid=TRUE;
-    KeReleaseSpinLock(&e->Lock,irql);
-    /* Publish the scheduler fence before releasing the submission gate;
-     * a newer caller must not be overwritten by this older return path. */
+    /* The fence was recorded at entry, before any wait/recovery callback.
+     * An older call returning after a newer timed-out call must not overwrite
+     * the scheduler's latest received fence. No completion is published here. */
     if(q)(VOID)KeReleaseMutex(&q->DispatchGate,FALSE);
     KeAcquireSpinLock(&e->Lock,&irql);--e->Creating;KeReleaseSpinLock(&e->Lock,irql);
     return result;
@@ -30,20 +24,27 @@ NTSTATUS APIENTRY TgGpuDdiSubmitCommandVirtual(HANDLE adapter,const DXGKARG_SUBM
     PAGED_CODE();
     if(!e || !a || !e->Dxgk.DeviceHandle || a->NodeOrdinal || a->EngineOrdinal)
         return STATUS_INVALID_PARAMETER;
-    KeAcquireSpinLock(&e->Lock,&irql);++e->Creating;q=e->QueueOwner;KeReleaseSpinLock(&e->Lock,irql);
+    TG_GPU_SUBMISSION_TIMING storage,*timing=TgGpuBeginTiming(&storage,TgGpuTimingAdmission);
+    if(timing){timing->Fence=a->SubmissionFenceId;timing->Bytes=a->DmaBufferSize;timing->Flags=a->Flags.Value;}
+    KeAcquireSpinLock(&e->Lock,&irql);++e->Creating;q=e->QueueOwner;
+    e->LastSubmittedFence=a->SubmissionFenceId;e->SubmittedFenceValid=TRUE;
+    KeReleaseSpinLock(&e->Lock,irql);
     if(q) {
-        status=KeWaitForSingleObject(&q->DispatchGate,Executive,KernelMode,FALSE,NULL);
+        status=TgGpuWaitForGate(&q->DispatchGate,&q->Stop);
         if(status!=STATUS_SUCCESS) {
             TgGpuTraceExecutionState(e,TgGpuExecutionSubmitFailure,status,0,a);
             (VOID)TgGpuRequestEngineRecoveryAt(e,NT_SUCCESS(status)?STATUS_DEVICE_BUSY:status,
                 TgGpuRecoverySubmitGate,a);
-            return finish_submit(e,a,NULL,STATUS_SUCCESS);
+            TgGpuEndTiming(timing,status);
+            return finish_submit(e,NULL,STATUS_SUCCESS);
         }
     }
     /* Reserve before inspecting the submission. Allocation failure is an
      * internal admission failure, not a malformed-packet diagnosis. Accept
      * into recovery without touching commands or reporting completion. */
+    TgGpuMarkTiming(timing,1);
     reserved=ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(*reserved),TG_GPU_QUEUE_TAG);
+    TgGpuMarkTiming(timing,2);
     h=e->HardwareOwner;
     if(!reserved)status=STATUS_NO_MEMORY;
     else if(e->Resetting || e->RecoveryPending || !q || q->Engine!=e ||
@@ -63,9 +64,11 @@ NTSTATUS APIENTRY TgGpuDdiSubmitCommandVirtual(HANDLE adapter,const DXGKARG_SUBM
                     status=TgGpuCaptureCommandSnapshot(a,&va,&snapshot);
             }
         }
+        TgGpuMarkTiming(timing,3);
         if(status==STATUS_SUCCESS || status==STATUS_INVALID_PARAMETER)
             status=TgGpuQueueSubmitOrReject(q,a,reserved,snapshot,&used);
     }
+    TgGpuMarkTiming(timing,4);
     /* Only a successful application admission owns the captured bytes. An
      * ordered rejection marker can own Reserved without owning Snapshot. */
     if(snapshot && status!=STATUS_SUCCESS)TgGpuFreeCommandSnapshot(snapshot);
@@ -77,7 +80,8 @@ NTSTATUS APIENTRY TgGpuDdiSubmitCommandVirtual(HANDLE adapter,const DXGKARG_SUBM
     } else if(status!=STATUS_SUCCESS)(VOID)TgGpuRequestEngineRecoveryAt(e,status,TgGpuRecoverySubmit,a);
     /* Busy, OOM, lost root and transport failures must never escape this DDI:
      * Microsoft permits only SUCCESS or malformed INVALID_PARAMETER here. */
-    return finish_submit(e,a,q,status==STATUS_INVALID_PARAMETER && used?
+    TgGpuEndTiming(timing,status);
+    return finish_submit(e,q,status==STATUS_INVALID_PARAMETER && used?
         STATUS_INVALID_PARAMETER:STATUS_SUCCESS);
 }
 NTSTATUS APIENTRY TgGpuDdiPreemptCommand(HANDLE adapter,const DXGKARG_PREEMPTCOMMAND *a)
@@ -92,12 +96,13 @@ NTSTATUS APIENTRY TgGpuDdiPreemptCommand(HANDLE adapter,const DXGKARG_PREEMPTCOM
     status=e->Stopping?STATUS_DEVICE_NOT_READY:STATUS_SUCCESS;KeReleaseSpinLock(&e->Lock,irql);
     if(!a || a->NodeOrdinal || a->EngineOrdinal || a->Flags.Value)status=STATUS_INVALID_PARAMETER;
     if(NT_SUCCESS(status)) {
-        entry=ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(*entry),TG_GPU_QUEUE_TAG);
+        entry=TgGpuReservePreempt(q);
         status=entry?TgGpuQueuePreempt(q,a,entry):STATUS_NO_MEMORY;
-        if(entry && !NT_SUCCESS(status))ExFreePoolWithTag(entry,TG_GPU_QUEUE_TAG);
+        if(entry && !NT_SUCCESS(status))TgGpuReturnUnusedPreempt(q,entry);
     }
-    TgGpuTraceExecutionState(e,TgGpuExecutionPreempt,status,a?a->PreemptionFenceId:0,NULL);
-    if(!NT_SUCCESS(status))(VOID)TgGpuRequestEngineRecoveryAt(e,status,TgGpuRecoveryPreempt,NULL);
+    /* The worker snapshots successful markers at dequeue. A failure only
+     * latches its scalar cause here; tracing and WDDM recovery run at PASSIVE. */
+    if(!NT_SUCCESS(status))(VOID)TgGpuDeferEngineRecovery(e,status,TgGpuRecoveryPreempt);
     KeAcquireSpinLock(&e->Lock,&irql);--e->Creating;KeReleaseSpinLock(&e->Lock,irql);
     return STATUS_SUCCESS;
 }
@@ -138,7 +143,7 @@ static NTSTATUS APIENTRY submit_legacy(HANDLE adapter, const DXGKARG_SUBMITCOMMA
         e->LastSubmittedFence=args->SubmissionFenceId;e->SubmittedFenceValid=TRUE;
         KeReleaseSpinLock(&e->Lock,irql);
     }
-    (VOID)TgGpuRequestEngineRecoveryAt(e,STATUS_NOT_SUPPORTED,TgGpuRecoveryLegacySubmit,NULL);
+    (VOID)TgGpuDeferEngineRecovery(e,STATUS_NOT_SUPPORTED,TgGpuRecoveryLegacySubmit);
     return STATUS_SUCCESS;
 }
 

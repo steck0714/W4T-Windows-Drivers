@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include "context.h"
+#include "dxgk_interface.h"
 #include "work_queue.h"
 #include "allocation.h"
 #include "query.h"
@@ -92,27 +93,40 @@ static VOID context_snapshot_locked(TG_GPU_CONTEXT_ENGINE *e,TG_GPU_CONTEXT *c,
     }
 }
 
+VOID TgGpuInitializeContextLifetime(TG_GPU_CONTEXT_ENGINE *e)
+{
+    KeInitializeSpinLock(&e->Lock);
+    InitializeListHead(&e->Processes);
+    InitializeListHead(&e->Devices);
+    InitializeListHead(&e->Contexts);
+    e->Stopping=TRUE;
+}
+
 NTSTATUS TgGpuInitializeContextEngine(TG_GPU_CONTEXT_ENGINE *e,
     const DXGKRNL_INTERFACE *dxgk, TG_GPU_TABLE_SEGMENT *tables)
 {
-    if (!e || !dxgk || !tables || !tables->Memory.Handle || !tables->SegmentId ||
-        dxgk->Version<DXGKDDI_INTERFACE_VERSION_WDDM2_4 ||
-        !dxgk->DxgkCbAllocateContiguousMemory || !dxgk->DxgkCbFreeContiguousMemory ||
-        !dxgk->DxgkCbSynchronizeExecution || !dxgk->DxgkCbNotifyInterrupt ||
-        !dxgk->DxgkCbQueueDpc || !dxgk->DxgkCbNotifyDpc ||
-        !dxgk->DxgkCbReserveGpuVirtualAddressRange)
+    KIRQL irql;
+    NTSTATUS status;
+    ULONG bytes=TgGpuDxgkInterfaceBytes(dxgk);
+    if (!e || !bytes || !tables || !tables->Memory.Handle || !tables->SegmentId)
         return STATUS_INVALID_PARAMETER;
+    KeAcquireSpinLock(&e->Lock,&irql);
+    if(!e->Stopping || e->Commands.Handle || e->Graphics.Memory.Handle) {
+        KeReleaseSpinLock(&e->Lock,irql);
+        return STATUS_INVALID_DEVICE_STATE;
+    }
     TgGpuResetDebugCache(&e->DebugCache);
-    /* CollectDbgInfo can span reinitialization. Clear the engine around its
-     * resident cache, preserving the invalidated sequence and atomic words. */
-    SIZE_T cache_offset=FIELD_OFFSET(TG_GPU_CONTEXT_ENGINE,DebugCache);
-    SIZE_T cache_end=cache_offset+sizeof(e->DebugCache);
-    RtlZeroMemory(e,cache_offset);
-    RtlZeroMemory((UCHAR *)e+cache_end,sizeof(*e)-cache_end);
-    e->Dxgk=*dxgk; e->Tables=tables;
-    KeInitializeSpinLock(&e->Lock);
-    InitializeListHead(&e->Processes); InitializeListHead(&e->Devices); InitializeListHead(&e->Contexts);
-    return TgGpuAllocatePrivateMemory(dxgk,TG_GPU_COMMAND_BYTES,0x80000000,0xffffffff,&e->Commands);
+    RtlZeroMemory(&e->Tables,sizeof(*e)-FIELD_OFFSET(TG_GPU_CONTEXT_ENGINE,Tables));
+    TgGpuCopyDxgkInterface(&e->Dxgk,dxgk,bytes);
+    e->Tables=tables;
+    KeReleaseSpinLock(&e->Lock,irql);
+    status=TgGpuAllocatePrivateMemory(&e->Dxgk,TG_GPU_COMMAND_BYTES,0x80000000,0xffffffff,&e->Commands);
+    if(NT_SUCCESS(status)) {
+        KeAcquireSpinLock(&e->Lock,&irql);
+        e->Stopping=FALSE;
+        KeReleaseSpinLock(&e->Lock,irql);
+    }
+    return status;
 }
 NTSTATUS TgGpuInitializeGraphicsTemplate(TG_GPU_CONTEXT_ENGINE *e,
     const struct tg_gpu_gr_work *work,const struct tg_gpu_gr_context_status *golden)
@@ -337,26 +351,120 @@ NTSTATUS APIENTRY TgGpuDdiQueryCurrentFence(HANDLE adapter, DXGKARG_QUERYCURRENT
     }
     return STATUS_SUCCESS;
 }
+static VOID queue_fault_work(TG_GPU_CONTEXT_ENGINE *e);
+static VOID fault_work(PDEVICE_OBJECT device,PVOID context)
+{
+    TG_GPU_CONTEXT_ENGINE *e=context;
+    UNREFERENCED_PARAMETER(device);
+    (VOID)TgGpuServiceDeferredFault(e);
+    InterlockedExchange(&e->FaultWorkQueued,0);
+    /* A DPC may have coalesced while this callback was active. The item has
+     * already been dequeued; requeue a fresh pending fault without a loop. */
+    queue_fault_work(e);
+    /* Final engine access: stop/remove cannot return before this reference. */
+    ExReleaseRundownProtection(&e->FaultWorkRundown);
+}
+static VOID queue_fault_work(TG_GPU_CONTEXT_ENGINE *e)
+{
+    if((!InterlockedCompareExchange(&e->FaultIsr.DpcPending,0,0) &&
+        !InterlockedCompareExchange64(&e->DeferredRecovery,0,0)) || !e->FaultWorkItem ||
+       !ExAcquireRundownProtection(&e->FaultWorkRundown))return;
+    if(InterlockedCompareExchange(&e->FaultWorkQueued,1,0)==0)
+        IoQueueWorkItem(e->FaultWorkItem,fault_work,DelayedWorkQueue,e);
+    else ExReleaseRundownProtection(&e->FaultWorkRundown);
+}
+NTSTATUS TgGpuDeferEngineRecovery(TG_GPU_CONTEXT_ENGINE *e,NTSTATUS reason,
+    enum tg_gpu_recovery_source source)
+{
+    if(!e || NT_SUCCESS(reason))return STATUS_INVALID_PARAMETER;
+    const BOOLEAN automatic=e->FaultWorkItem!=NULL;
+    if(automatic && !ExAcquireRundownProtection(&e->FaultWorkRundown))
+        return STATUS_DEVICE_NOT_READY;
+    const LONG64 request=(LONG64)(((ULONGLONG)(ULONG)reason<<32)|(ULONG)source);
+    (VOID)InterlockedCompareExchange64(&e->DeferredRecovery,request,0);
+    if(automatic) {
+        queue_fault_work(e);
+        ExReleaseRundownProtection(&e->FaultWorkRundown);
+    }
+    /* The explicit diagnostic backend has no physical PDO/work item. Its
+     * PASSIVE caller drains this same record before continuing the fixture. */
+    return STATUS_PENDING;
+}
+NTSTATUS TgGpuCreateFaultWork(TG_GPU_CONTEXT_ENGINE *e,PDEVICE_OBJECT device)
+{
+    PAGED_CODE();
+    if(!e || !device || e->FaultWorkItem)return STATUS_INVALID_PARAMETER;
+    e->FaultWorkItem=IoAllocateWorkItem(device);
+    if(!e->FaultWorkItem)return STATUS_INSUFFICIENT_RESOURCES;
+    ExInitializeRundownProtection(&e->FaultWorkRundown);
+    e->FaultWorkQueued=0;e->FaultWorkClosed=FALSE;
+    return STATUS_SUCCESS;
+}
+VOID TgGpuStartFaultWork(TG_GPU_CONTEXT_ENGINE *e)
+{
+    PAGED_CODE();
+    if(!e || !e->FaultWorkItem)return;
+    if(e->FaultWorkClosed) {
+        ExReInitializeRundownProtection(&e->FaultWorkRundown);
+        e->FaultWorkClosed=FALSE;
+    }
+    queue_fault_work(e);
+}
+VOID TgGpuStopFaultWork(TG_GPU_CONTEXT_ENGINE *e)
+{
+    PAGED_CODE();
+    if(!e)return;
+    if(!e->FaultWorkItem) {
+        (VOID)InterlockedExchange64(&e->DeferredRecovery,0);
+        return;
+    }
+    if(e->FaultWorkClosed)return;
+    /* Caller has closed admission / invalidated the old fault epoch and holds
+     * no object spin lock or dispatch mutex. Storage stays owned until joined. */
+    ExWaitForRundownProtectionRelease(&e->FaultWorkRundown);
+    (VOID)InterlockedExchange64(&e->DeferredRecovery,0);
+    e->FaultWorkClosed=TRUE;
+}
+VOID TgGpuDestroyFaultWork(TG_GPU_CONTEXT_ENGINE *e)
+{
+    PAGED_CODE();
+    if(!e || !e->FaultWorkItem)return;
+    TgGpuStopFaultWork(e);
+    IoFreeWorkItem(e->FaultWorkItem);e->FaultWorkItem=NULL;
+}
 VOID TgGpuDdiDpcRoutine(PVOID adapter)
 {
     TG_GPU_CONTEXT_ENGINE *e=adapter;
-    TG_GPU_FAULT_ISR_EVENT fault={0};
+    /* WDDM requires this callback at DISPATCH_LEVEL. Fault bookkeeping and
+     * recovery run on an independent work item, without a DPC-side object lock. */
     e->Dxgk.DxgkCbNotifyDpc(e->Dxgk.DeviceHandle);
+    queue_fault_work(e);
+}
+BOOLEAN TgGpuServiceDeferredFault(TG_GPU_CONTEXT_ENGINE *e)
+{
+    TG_GPU_FAULT_ISR_EVENT fault={0};
+    BOOLEAN serviced=FALSE;
+    PAGED_CODE();
+    const ULONGLONG request=(ULONGLONG)InterlockedExchange64(&e->DeferredRecovery,0);
+    if(request) {
+        NTSTATUS status=TgGpuRequestEngineRecoveryAt(e,(NTSTATUS)(ULONG)(request>>32),
+            (enum tg_gpu_recovery_source)(ULONG)request,NULL);
+        serviced=status!=STATUS_DEVICE_NOT_READY;
+    }
     if(TgGpuConsumeFaultDpc(&e->FaultIsr,&fault)) {
         KIRQL irql;
-        TG_GPU_WORK_QUEUE *q;
         const LONG fault_epoch=(LONG)fault.Epoch;
         KeAcquireSpinLock(&e->Lock,&irql);
         fault.AdapterLuid=e->AdapterLuid;
-        q=e->QueueOwner;
         KeReleaseSpinLock(&e->Lock,irql);
         TgGpuTraceFaultIsr(&fault);
         if(TgGpuFaultEpochMatches(&e->FaultIsr,fault_epoch)) {
-            if(q)(VOID)KeSetEvent(&q->Wake,IO_NO_INCREMENT,FALSE);
-            (VOID)TgGpuRequestEngineRecoveryForEpoch(e,STATUS_DEVICE_DATA_ERROR,
+            NTSTATUS status=TgGpuRequestEngineRecoveryForEpoch(e,STATUS_DEVICE_DATA_ERROR,
                 TgGpuRecoveryIsr,NULL,fault_epoch);
+            return serviced || status!=STATUS_DEVICE_NOT_READY;
         }
     }
+    return serviced;
 }
 
 static NTSTATUS command_context(TG_GPU_CONTEXT_ENGINE *e,HANDLE handle,TG_GPU_CONTEXT **out)
@@ -603,12 +711,18 @@ NTSTATUS TgGpuPrepareContextWork(TG_GPU_CONTEXT_ENGINE *e,TG_GPU_CONTEXT_WORK *w
         status=TgGpuInstallInternalRoot(e->Tables,&w->Root,&c->Device->Process->Internal);
     }
     if(NT_SUCCESS(status))status=TgGpuMapContextGraphics(&c->Device->Process->Internal,&c->Instance);
+    KeReleaseSpinLock(&e->Lock,irql);
+    /* This clears 16 KiB of uncached control memory. HardwareBusy and the
+     * retained context reference keep this exclusive execution slot alive;
+     * do not make a DPC or another CPU spin across the clear and RAMFC setup.
+     * Shared process PTE publication above remains under Engine.Lock. */
     uint32_t gp_put=0;
     if (NT_SUCCESS(status) && !tg_gpu_prepare_indirect_submission(e->Commands.CpuAddress,e->Commands.Bytes,
         (UINT64)e->Commands.SystemPhysicalAddress.QuadPart,w->InternalVa,
         c->Instance.CpuAddress,c->Instance.Bytes,(UINT64)c->Instance.SystemPhysicalAddress.QuadPart,
         w->DmaAddress,w->DmaBytes,w->IndirectAddress,w->IndirectBytes,
         w->IndirectSuffixOffset,w->Expected,&gp_put)) status=STATUS_INVALID_PARAMETER;
+    KeAcquireSpinLock(&e->Lock,&irql);
     if (NT_SUCCESS(status)) { w->GpPut=gp_put;TgGpuDataSyncBarrier();w->Prepared=TRUE; }
     w->HardwareBusy=FALSE;
     if(trace && build && c->Flags.SystemContext) {

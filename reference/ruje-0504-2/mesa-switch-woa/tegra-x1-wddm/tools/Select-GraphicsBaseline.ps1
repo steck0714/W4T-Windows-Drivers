@@ -46,8 +46,19 @@ foreach($comparison in $comparisons){
     if($LASTEXITCODE){throw 'Missing historical baseline for comparison'}
     $priorSelection=($priorLines -join "`n")|ConvertFrom-Json -ErrorAction Stop
     Assert-SwitchAcceptedBaseline $priorSelection
-    if($priorSelection.qualification_sha256 -ne $comparison.previous_qualification_sha256){throw 'Historical comparison used a different selected baseline'}
     $priorPath=$priorSelection.qualification
+    if ($comparison.PSObject.Properties['legacy_predecessor_sha256']) {
+        $priorPath=$comparison.legacy_predecessor_file
+        if ($priorPath -notmatch '^tegra-x1-wddm/docs/[a-z0-9_./-]+\.json$' -or $priorPath.Split('/') -contains '..') { throw 'Invalid reconstructed predecessor path' }
+        $priorSelection=Resolve-SwitchLegacyPredecessor $priorSelection $comparison.legacy_predecessor_sha256 (Join-Path $root $priorPath)
+        $reference=Read-SwitchPolicyJson (Join-Path $root $priorPath)
+        if ($reference.historical_anchor.before_commit -cne $before) { throw 'Legacy reference used a different historical snapshot' }
+        $anchorLines=@(& git -C $root show ($before+':'+$reference.historical_anchor.file))
+        if ($LASTEXITCODE) { throw 'Historical legacy reference anchor is unavailable' }
+        $anchor=($anchorLines -join "`n")|ConvertFrom-Json -ErrorAction Stop
+        if ($anchor.exact_full_report.sha256 -cne $reference.historical_anchor.sha256) { throw 'Legacy reference was not anchored by the prior published snapshot' }
+    }
+    if($priorSelection.qualification_sha256 -ne $comparison.previous_qualification_sha256){throw 'Historical comparison used a different selected baseline'}
     if($priorPath -notmatch '^tegra-x1-wddm/docs/[a-z0-9_./-]+\.json$' -or $priorPath.Split('/') -contains '..'){throw 'Invalid historical qualification path'}
     $previousReport=Read-SwitchEvidence (Join-Path $root $priorPath)
     if($previousReport.Sha256 -ne $comparison.previous_qualification_sha256){throw 'Historical qualification bytes changed'}
@@ -65,10 +76,12 @@ foreach($comparison in $comparisons){
 }
 foreach($fault in $ledger.faults){
     foreach($reference in $fault.evidence){
-        $parts=$reference -split '#',2
+        $referencePath=if($reference -is [string]){$reference}else{$reference.file}
+        $parts=$referencePath -split '#',2
         if($parts[0] -notmatch '^tegra-x1-wddm/docs/[a-z0-9_./-]+$' -or $parts[0].Split('/') -contains '..'){throw "Invalid fault evidence reference: $reference"}
         $file=Join-Path $root $parts[0]
         if(![IO.File]::Exists($file)){throw "Missing fault evidence: $reference"}
+        if($reference -isnot [string] -and (Get-FileHash -LiteralPath $file).Hash -ne $reference.sha256){throw "Mismatched structured fault evidence: $referencePath"}
         if($parts.Count -eq 2 -and !(Read-SwitchPolicyJson $file).PSObject.Properties[$parts[1]]){throw "Missing fault evidence section: $reference"}
     }
     if ($fault.PSObject.Properties['verified_fix']) {
@@ -133,6 +146,17 @@ if ([string]::IsNullOrWhiteSpace($Qualification) -or $Qualification -notmatch '^
     throw 'Specify a repository-relative hardware qualification in tegra-x1-wddm/docs'
 }
 $e=Read-SwitchEvidence (Join-Path $root $Qualification)
+if ($publishing -and $e.Sha256 -ceq '9423e4f998cf3b3c6e0fbff87fcd61e348ce29199c5242455afdb18797b3fda6') {
+    $folder=Split-Path (Join-Path $root $Qualification)
+    $publication=Read-SwitchEvidence (Join-Path $folder 'publication.json')
+    if ($publication.Sha256 -cne '95911c2ef93a1c3474e21acbf560f6d52594fee2a9f28daa5efdc65559abc41e' -or
+        $publication.Data.source_commit -cne $e.Data.source_commit -or $publication.Data.one_time_boot -ne $e.Data.trial.boot_record -or
+        $publication.Data.permanent_boot -le $e.Data.trial.boot_record -or $publication.Data.gpu_code -ne 0 -or
+        !$publication.Data.permanent -or $publication.Data.one_time -or $null -ne $publication.Data.token) { throw 'Q35 permanent desktop publication receipt differs' }
+    foreach ($entry in $publication.Data.files.PSObject.Properties) {
+        if ((Get-FileHash -LiteralPath (Join-Path $folder $entry.Name)).Hash -ine $entry.Value) { throw "Q35 permanent boot evidence changed: $($entry.Name)" }
+    }
+}
 $activeComparison=@($comparisons|Where-Object evidence_sha256 -eq $e.Sha256)
 if($activeComparison.Count){
     $before=$activeComparison[0].before_commit
@@ -166,9 +190,14 @@ if($publishing){
     $priorBaseline=($lines -join "`n")|ConvertFrom-Json -ErrorAction Stop
     Assert-SwitchAcceptedBaseline $priorBaseline
 }
-if($priorBaseline.source_commit -ne $e.Data.base_commit){throw 'Candidate evidence was collected relative to a different accepted source'}
 if($priorBaseline.qualification -notmatch '^tegra-x1-wddm/docs/[a-z0-9_./-]+\.json$' -or $priorBaseline.qualification.Split('/') -contains '..'){throw 'Invalid prior qualification path'}
-Assert-SwitchPromotion $ledger $e.Data $e.Sha256 $profile $directory $priorBaseline (Join-Path $root $priorBaseline.qualification)
+$previousQualification=Join-Path $root $priorBaseline.qualification
+if ($e.Data.PSObject.Properties['legacy_predecessor_sha256']) {
+    $previousQualification=Join-Path (Split-Path (Join-Path $root $Qualification)) 'previous-qualification.json'
+    $priorBaseline=Resolve-SwitchLegacyPredecessor $priorBaseline $e.Data.legacy_predecessor_sha256 $previousQualification
+}
+if($priorBaseline.source_commit -ne $e.Data.base_commit){throw 'Candidate evidence was collected relative to a different accepted source'}
+Assert-SwitchPromotion $ledger $e.Data $e.Sha256 $profile $directory $priorBaseline $previousQualification (Join-Path $root $Qualification)
 Assert-SwitchChangedComponentLoads $priorBaseline.components $profile $e.Data
 Assert-SwitchCaseFiles $e.Data (Join-Path $root $Qualification)
 & git -C $root merge-base --is-ancestor $e.Data.base_commit $e.Data.source_commit
@@ -199,6 +228,12 @@ if ($Action -eq 'Publish') {
              'tegra-x1-wddm/tools/Select-GraphicsBaseline.ps1','tegra-x1-wddm/tools/tgd3d-default/Baseline-Promotion.ps1')
     $prefix=$Qualification.Substring(0,$Qualification.LastIndexOf('/')+1)
     $paths+=@(@($e.Data.cases)+@($e.Data.system_log.restarts)|ForEach-Object {$prefix+$_.evidence_file})
+    if($e.Data.trial.arm64x_implementation){
+        $paths+=@($prefix+$e.Data.trial.arm64x_implementation.evidence_file)
+    }
+    if($e.Data.acceptance.mode -ceq 'owner-manual'){
+        $paths+=@($prefix+$e.Data.acceptance.evidence_file)
+    }
     if($e.Data.PSObject.Properties['baseline_cases']){
         $paths+=@($e.Data.baseline_cases | ForEach-Object {$prefix+$_.evidence_file})
     }
@@ -221,5 +256,5 @@ if ($Action -eq 'Publish') {
     & git -C $root push origin ("$head"+':refs/heads/tgd3d-vulkan')
     if ($LASTEXITCODE) { throw 'Baseline publication failed' }
 }
-[pscustomobject]@{action=$Action;source_commit=$e.Data.source_commit;qualification_sha256=$e.Sha256;ledger_sha256=$policyBytes.Sha256}
+[pscustomobject]@{action=$Action;source_commit=$e.Data.source_commit;qualification_sha256=$e.Sha256;ledger_sha256=$policyBytes.Sha256;acceptance_mode=if($e.Data.acceptance.mode -ceq 'owner-manual'){'owner-manual'}else{'automatic'}}
 }finally{if($selectionLock){$selectionLock.Dispose()}}

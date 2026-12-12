@@ -191,6 +191,11 @@ static NTSTATUS start_device(PVOID context,DXGK_START_INFO *start,
     map_post_display(a);
     *sources=*children=1;
     a->Panel.ChildReported=TRUE;
+    record_status(L"AulaBrightnessStatus",TgGpuBrightnessStart(a));
+    NTSTATUS dock_status=TgGpuDockStart(a);
+    record_status(L"DockStatus",dock_status);
+    if(dock_status==STATUS_SUCCESS)*children=2;
+    else a->Dock.Reported=FALSE;
 #endif
     if(status==STATUS_SUCCESS)TgNvdecAdapterInitialize(a);
     if (NT_SUCCESS(status)) {
@@ -207,6 +212,13 @@ static NTSTATUS start_device(PVOID context,DXGK_START_INFO *start,
 static NTSTATUS set_power(PVOID context,ULONG uid,DEVICE_POWER_STATE state,POWER_ACTION action)
 {
     PAGED_CODE();
+#ifdef TG_GPU_PANEL_WDDM
+    TG_GPU_ADAPTER *a=context;
+    if(a&&TgGpuDockTarget(a,uid))
+        return TgGpuDockSetTarget(a,uid,a->Dock.DesiredMode,state==PowerDeviceD0);
+    if(a && a->Resources.AulaBrightness && a->Panel.ChildReported && uid==a->Panel.Boot.TargetId)
+        return TgGpuPanelSetTargetActive(a,state==PowerDeviceD0);
+#endif
     return TgGpuSetAdapterPowerState(context,uid,state,action);
 }
 
@@ -214,7 +226,10 @@ static BOOLEAN interrupt(PVOID context,ULONG message)
 {
     TG_GPU_ADAPTER *a=context;
     if(!a || message)return FALSE;
-    return TgGpuServiceFaultIsr(&a->Engine.FaultIsr,&a->Engine.Dxgk);
+    (VOID)InterlockedIncrement(&a->Engine.FaultIsr.InterruptEnterCount);
+    const BOOLEAN handled=TgGpuServiceFaultIsr(&a->Engine.FaultIsr,&a->Engine.Dxgk);
+    (VOID)InterlockedIncrement(&a->Engine.FaultIsr.InterruptExitCount);
+    return handled;
 }
 
 static NTSTATUS query_children(PVOID context,PDXGK_CHILD_DESCRIPTOR children,ULONG bytes)
@@ -266,24 +281,12 @@ static NTSTATUS dispatch_io(PVOID context,ULONG source,PVIDEO_REQUEST_PACKET req
 
 static NTSTATUS query_interface(PVOID context,PQUERY_INTERFACE request)
 {
-    UNREFERENCED_PARAMETER(context);
-    UNREFERENCED_PARAMETER(request);
-    return STATUS_NOT_SUPPORTED;
+    return TgGpuBrightnessQuery(context,request);
 }
 
 static NTSTATUS APIENTRY standard_allocation(HANDLE adapter,DXGKARG_GETSTANDARDALLOCATIONDRIVERDATA *args)
 {
     return TgGpuDdiGetStandardAllocationDriverData(adapter,args);
-}
-
-static NTSTATUS APIENTRY calibrate_clock(HANDLE adapter,UINT32 node,UINT32 engine,
-    DXGKARG_CALIBRATEGPUCLOCK *args)
-{
-    UNREFERENCED_PARAMETER(adapter);
-    UNREFERENCED_PARAMETER(node);
-    UNREFERENCED_PARAMETER(engine);
-    UNREFERENCED_PARAMETER(args);
-    return STATUS_NOT_SUPPORTED;
 }
 
 static NTSTATUS APIENTRY format_history(HANDLE context,DXGKARG_FORMATHISTORYBUFFER *args)
@@ -315,6 +318,13 @@ static VOID unload(VOID)
     TgGpuTraceShutdown();
 }
 
+#ifdef TG_GPU_TEST_ALLOW_NEWER_DDI_HEADER
+/* Standalone 3.2-header size probe. Shipping miniports use the 2.6 view. */
+C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM3_2);
+#else
+C_ASSERT(DXGKDDI_INTERFACE_VERSION == DXGKDDI_INTERFACE_VERSION_WDDM2_6);
+#endif
+
 DRIVER_INITIALIZE DriverEntry;
 NTSTATUS DriverEntry(PDRIVER_OBJECT object,PUNICODE_STRING path)
 {
@@ -322,7 +332,8 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT object,PUNICODE_STRING path)
     record_status(L"InitializeStatus",STATUS_PENDING);
     record_status(L"TraceStatus",TgGpuTraceInitialize());
     DRIVER_INITIALIZATION_DATA d={0};
-    d.Version=DXGKDDI_INTERFACE_VERSION;
+    d.Version = DXGKDDI_INTERFACE_VERSION_WDDM2_6;
+    TgGpuReadSchedulingPolicy();
     TgGpuRegisterAdapterDdis(&d);
 #ifdef TG_GPU_PAGING_DIAGNOSTICS
     d.DxgkDdiBuildPagingBuffer=diagnostic_paging_buffer;
@@ -340,7 +351,6 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT object,PUNICODE_STRING path)
     d.DxgkDdiQueryInterface=query_interface;
     d.DxgkDdiUnload=unload;
     d.DxgkDdiGetStandardAllocationDriverData=standard_allocation;
-    d.DxgkDdiCalibrateGpuClock=calibrate_clock;
     d.DxgkDdiFormatHistoryBuffer=format_history;
     d.DxgkDdiSetStablePowerState=set_stable_power;
     d.DxgkDdiSetVirtualMachineData=set_vm_data;

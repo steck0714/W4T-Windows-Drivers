@@ -27,7 +27,8 @@ C_ASSERT(sizeof(TG_GPU_RECOVERY_EVENT)==72);
  * Addresses are opaque identities; the trace never reads command memory. */
 enum tg_gpu_execution_source {
     TgGpuExecutionPreempt=1, TgGpuExecutionWorkerFailure,
-    TgGpuExecutionSubmitFailure, TgGpuExecutionResetBegin, TgGpuExecutionResetEnd
+    TgGpuExecutionSubmitFailure, TgGpuExecutionResetBegin, TgGpuExecutionResetEnd,
+    TgGpuExecutionPreemptDequeued
 };
 enum tg_gpu_execution_stage {
     TgGpuExecutionIdle, TgGpuExecutionSoftware, TgGpuExecutionPaging,
@@ -130,6 +131,35 @@ VOID TgGpuTracePagingRejection(const TG_GPU_PAGING_REJECTION_EVENT *record);
  * GPU_PHYSICAL level-1 request carrying a nonzero leaf kind. */
 VOID TgGpuTracePagingDirectory(const TG_GPU_PAGING_REJECTION_EVENT *record);
 
+/* Event 13/v1, verbose keyword 2. One stack-owned record per measured
+ * admission, immutable capture or worker pass. Slots contain absolute QPC
+ * ticks and are zero for stages not reached. No object addresses are exported.
+ * Begin and End are common to all three kinds. Admission slots 1..4 mark
+ * gate acquisition, entry allocation, capture end and publication end.
+ * Capture slots 1..2 mark allocation end and copy end. Worker slots 1..10
+ * mark gate acquisition, dequeue, prepare begin, stage begin, submit begin,
+ * submit end, first observe end, retire end, CPU observe end and notify begin.
+ */
+enum tg_gpu_timing_kind { TgGpuTimingAdmission=1, TgGpuTimingCapture, TgGpuTimingWorker };
+enum tg_gpu_timing_worker_flags {
+    TgGpuTimingPaging=1, TgGpuTimingSoftware=2, TgGpuTimingPreempt=4,
+    TgGpuTimingAttempted=8, TgGpuTimingRetired=16, TgGpuTimingQmd=32, TgGpuTimingIndirect=64
+};
+typedef struct _TG_GPU_SUBMISSION_TIMING {
+    ULONG Kind,Fence,ContextId,Flags,Bytes,Polls;
+    NTSTATUS Status;
+    ULONG Reserved;
+    ULONGLONG Ticks[12];
+} TG_GPU_SUBMISSION_TIMING;
+C_ASSERT(sizeof(TG_GPU_SUBMISSION_TIMING)==128);
+TG_GPU_SUBMISSION_TIMING *TgGpuBeginTiming(TG_GPU_SUBMISSION_TIMING *,enum tg_gpu_timing_kind);
+ULONGLONG TgGpuTimingClock(VOID);
+VOID TgGpuEndTiming(TG_GPU_SUBMISSION_TIMING *,NTSTATUS);
+static __inline VOID TgGpuMarkTiming(TG_GPU_SUBMISSION_TIMING *sample,ULONG slot)
+{
+    if(sample)sample->Ticks[slot]=TgGpuTimingClock();
+}
+
 /* Event 3/version 1: immutable owned command bytes before destructive reset.
  * One 144-byte header plus at most 1024 command bytes per event. */
 #define TG_GPU_TRACE_COMMAND_CHUNK_BYTES 1024u
@@ -148,7 +178,7 @@ C_ASSERT(sizeof(TG_GPU_RESET_PACKET_EVENT)==144);
  * Flags is Commit flags, SetTimings flags, scaling for Update, or visibility. */
 enum tg_gpu_display_operation {
     TgGpuDisplayCommit=1, TgGpuDisplaySetTimings, TgGpuDisplayUpdatePath,
-    TgGpuDisplayVisibility
+    TgGpuDisplayVisibility, TgGpuDisplayVblankRearmed
 };
 typedef struct _TG_GPU_DISPLAY_EVENT {
     ULONG Version,Operation;
@@ -158,6 +188,14 @@ typedef struct _TG_GPU_DISPLAY_EVENT {
     ULONG SourceVisible,TargetActive,Flags;
 } TG_GPU_DISPLAY_EVENT;
 C_ASSERT(sizeof(TG_GPU_DISPLAY_EVENT)==52);
+
+/* Event 14/version 1 records the miniport's adapter capability reply. */
+typedef struct _TG_GPU_DISPLAY_CAPS_EVENT {
+    LUID AdapterLuid;
+    ULONG DisplayEntry, WddmVersion, OutputBytes;
+    ULONG DirectFlip, MultiPlaneOverlay, MaxOverlayPlanes;
+} TG_GPU_DISPLAY_CAPS_EVENT;
+C_ASSERT(sizeof(TG_GPU_DISPLAY_CAPS_EVENT)==32);
 
 /* Versioned payload returned to Windows for WDDM 2.6 startup diagnostics.
  * A missing adapter leaves Stage and StartStatus unavailable. */
@@ -231,6 +269,8 @@ _IRQL_requires_(PASSIVE_LEVEL)
 VOID TgGpuTraceResetPacket(const TG_GPU_RESET_PACKET_EVENT *,const VOID *Commands);
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID TgGpuTraceDisplay(const TG_GPU_DISPLAY_EVENT *);
+_IRQL_requires_(PASSIVE_LEVEL)
+VOID TgGpuTraceDisplayCaps(const TG_GPU_DISPLAY_CAPS_EVENT *);
 _IRQL_requires_(PASSIVE_LEVEL)
 VOID TgGpuTraceStartupDiagnostic(const TG_GPU_STARTUP_DIAGNOSTIC_EVENT *);
 #endif

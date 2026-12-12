@@ -21,15 +21,27 @@ function Get-SwitchPolicyFile($Snapshot,[string]$Name) {
 
 function Get-SwitchInstalledProfile([string]$Directory,[string[]]$Names,[switch]$AllowMissing) {
     $result=[ordered]@{}
+    $privateX86=@('private-x86/TegraGpuD3DVk.dll','private-x86/libvulkan_nouveau.dll')
     foreach ($name in $Names) {
-        if ($name -cne 'nv_acr_ucode_prod.bin' -and $name -notmatch '^[a-z0-9_-]+\.(dll|sys)$') { throw "Invalid component name: $name" }
+        if ($name -cne 'nv_acr_ucode_prod.bin' -and $name -cnotin $privateX86 -and $name -notmatch '^[a-z0-9_-]+\.(dll|sys)$') { throw "Invalid component name: $name" }
         $file=if ($name -eq 'tegragpurender.sys') { Join-Path $env:windir 'System32/drivers/tegragpurender.sys' }
               elseif ($name -ceq 'nv_acr_ucode_prod.bin') { Join-Path $env:windir 'System32/drivers/TegraGpu/nv_acr_ucode_prod.bin' }
+              elseif ($name -cin $privateX86) { Join-Path (Join-Path $Directory 'private-x86') $name.Substring(12) }
               else { Join-Path (Join-Path $Directory 'app') $name }
         if ($AllowMissing -and ![IO.File]::Exists($file)) { continue }
         $result[$name]=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
     }
     return [pscustomobject]$result
+}
+
+function Assert-SwitchPrivateX86Registration([string]$Directory,$Profile,[string[]]$Slots,[bool]$WowPresent,[string[]]$WowSlots,[string]$WowKind) {
+    if (!$Profile.PSObject.Properties['private-x86/TegraGpuD3DVk.dll']) { return }
+    $native=Join-Path (Join-Path $Directory 'app') 'TegraGpuD3DVk.dll'
+    $x86=Join-Path (Join-Path $Directory 'private-x86') 'TegraGpuD3DVk.dll'
+    if (@($Slots).Count -ne 4 -or $Slots[0] -ine $native -or $Slots[1] -ine $native -or $Slots[2] -ine $native -or
+        !$WowPresent -or $WowKind -cne 'MultiString' -or @($WowSlots).Count -ne 1 -or $WowSlots[0] -ine $x86) {
+        throw 'Native D3D9 or private x86 registration differs from the tracked profile'
+    }
 }
 
 function Write-SwitchPolicyText([string]$Path,[string]$Text) {
@@ -91,7 +103,11 @@ function Get-SwitchReactivationEvidence($Selected,$Qualification,$Bookmark,$Even
         throw 'Later activation needs one controlled restart without an abnormal shutdown'
     }
     $boot=$boots[0].RecordId
-    return [pscustomobject]@{trial=[pscustomobject]@{boot_record=$boot};system_log=[pscustomobject]@{
+    $trial=[pscustomobject]@{boot_record=$boot}
+    if ($proved.trial.arm64x_implementation) {
+        $trial | Add-Member -NotePropertyName arm64x_implementation -NotePropertyValue $proved.trial.arm64x_implementation
+    }
+    return [pscustomobject]@{trial=$trial;system_log=[pscustomobject]@{
         first_record=$Bookmark.first_record;last_record=$LastRecord;boot_records=@($boot);abnormal_events=@();
         restarts=@([pscustomobject]@{kind='controlled';boot_record=$boot;system_records=@($shutdown[0].RecordId,$boot)})}}
 }
@@ -103,16 +119,18 @@ function Assert-SwitchLiveTrial([string]$PolicyRoot,[string]$Directory,$Profile,
     if ((Test-Path "$svc\AllowNativeBoot") -or (Get-ItemProperty "$svc\AllowDesktopStart" -ErrorAction Stop).PolicyMode -ne 'Trial') { throw 'Expected the one-time policy' }
     $permit=[IO.File]::ReadAllBytes($Token)
     if ($permit.Length -ne 4096 -or [BitConverter]::ToUInt32($permit,0) -ne 0) { throw 'One-time permission was not consumed' }
-    Add-Type -AssemblyName System.Windows.Forms
-    if ([Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus -ne 'Online') { throw 'The qualification requires external power' }
     $gpu=(Get-PnpDeviceProperty -InstanceId 'ACPI\SWOA0F01\0' -KeyName DEVPKEY_Device_ProblemCode -ErrorAction Stop).Data
     if ($gpu -ne 0) { throw 'The candidate desktop is not Code 0' }
     $dwm=@(Get-Process dwm -ErrorAction Stop|Where-Object SessionId -gt 0)
     if ($dwm.Count -ne 1) { throw 'A unique interactive desktop is required' }
     $modules=@(Get-Process -Id $dwm[0].Id -Module -ErrorAction Stop)
-    foreach ($name in @('TegraGpuD3DVk.dll','libvulkan_nouveau.dll','tg_d3d_arm64.dll','tg_nvk_arm64.dll')) {
+    foreach ($name in (Get-SwitchDesktopComponents $Evidence.trial | Where-Object { $_ -like '*.dll' })) {
         $path=Join-Path (Join-Path $Directory 'app') $name
         if (@($modules|Where-Object FileName -ieq $path).Count -ne 1 -or (Get-FileHash -LiteralPath $path).Hash -ne $Profile.PSObject.Properties[$name].Value) { throw "DWM did not load the qualified component: $name" }
+    }
+    if ($Evidence.trial.arm64x_implementation -and
+        @($modules|Where-Object ModuleName -in @('tg_d3d_arm64.dll','tg_d3d_x64.dll')).Count) {
+        throw 'DWM still loads a split UMD alongside the qualified ARM64X implementation'
     }
     $oldest=Get-WinEvent -LogName System -Oldest -MaxEvents 1 -ErrorAction Stop
     $newest=Get-WinEvent -LogName System -MaxEvents 1 -ErrorAction Stop

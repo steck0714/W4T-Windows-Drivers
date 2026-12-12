@@ -113,6 +113,11 @@ def check_tree(commit, actions, trusted):
         if shallow.is_file():
             shutil.copyfile(shallow, metadata / "shallow")
         git("config", "core.autocrlf", "false", cwd=view, env=clean)
+        # Historical evidence hashes bind Git blob bytes, including Markdown
+        # receipts. A tracked `text` attribute can still select native CRLF
+        # on Windows even with autocrlf disabled. This disposable verification
+        # checkout must not transform any retained evidence bytes.
+        (metadata / "info/attributes").write_text("tegra-x1-wddm/docs/** -text\n")
         git("sparse-checkout", "set", "--no-cone", "/tegra-x1-wddm/docs/", cwd=view, env=clean)
         git("checkout", "--quiet", "--detach", commit, cwd=view, env=clean)
         verifier = Path(temporary) / "verifier"
@@ -156,21 +161,52 @@ def retained_reports(commit):
     if selected.get("qualification_sha256"):
         data = json.loads(blob(commit, qualification))
         reports = data["cases"] + data.get("baseline_cases", []) + data["system_log"]["restarts"]
+        arm64x = data.get("trial", {}).get("arm64x_implementation")
+        if arm64x:
+            reports.append(arm64x)
+        acceptance = data.get("acceptance") or {}
+        if acceptance.get("mode") == "owner-manual":
+            reports.append(acceptance)
         if data.get("change_kind") == "verified-fix":
             reports += (data.get("verified_fix") or {}).get("evidence") or []
         paths.update(str(PurePosixPath(qualification).parent / row["evidence_file"]) for row in reports)
+        if data.get("legacy_predecessor_sha256"):
+            previous = str(PurePosixPath(qualification).parent / "previous-qualification.json")
+            record = json.loads(blob(commit, previous))
+            paths.add(previous)
+            paths.update(str(PurePosixPath(previous).parent / row["evidence_file"]) for row in record["cases"])
+            paths.update(str(PurePosixPath(previous).parent / name) for name in record["provenance"])
     for comparison in ledger.get("baseline_comparisons", []):
         earlier = comparison["before_commit"]
         previous = json.loads(blob(earlier, BASELINE))["qualification"]
-        record = json.loads(blob(earlier, previous))
+        if comparison.get("legacy_predecessor_sha256"):
+            # Reconciliation adds the actual owner-selected predecessor; it does
+            # not discard the formerly registered qualification or its reports.
+            registered = json.loads(blob(earlier, previous))
+            paths.add(previous)
+            reports = registered["cases"] + registered.get("baseline_cases", []) + registered["system_log"]["restarts"]
+            arm64x = registered.get("trial", {}).get("arm64x_implementation")
+            if arm64x:
+                reports.append(arm64x)
+            reports += (registered.get("verified_fix") or {}).get("evidence") or []
+            paths.update(str(PurePosixPath(previous).parent / row["evidence_file"]) for row in reports)
+            previous = comparison["legacy_predecessor_file"]
+        record = json.loads(blob(commit if comparison.get("legacy_predecessor_sha256") else earlier, previous))
         paths.add(previous)
+        arm64x = record.get("trial", {}).get("arm64x_implementation")
+        if arm64x:
+            paths.add(str(PurePosixPath(previous).parent / arm64x["evidence_file"]))
+        if comparison.get("legacy_predecessor_sha256"):
+            paths.update(str(PurePosixPath(previous).parent / row["evidence_file"]) for row in record["cases"])
+            paths.update(str(PurePosixPath(previous).parent / name) for name in record["provenance"])
         controls = [row for row in record["cases"]
                     if row["evidence_sha256"].lower() == comparison["previous_control_sha256"].lower()]
         if len(controls) != 1:
             raise RuntimeError("The earlier baseline must identify one working comparison control.")
         paths.add(str(PurePosixPath(previous).parent / controls[0]["evidence_file"]))
     for fault in ledger["faults"]:
-        paths.update(ref.split("#", 1)[0] for ref in fault["evidence"])
+        paths.update(ref.split("#", 1)[0] if isinstance(ref, str) else ref["file"]
+                     for ref in fault["evidence"])
         repair = fault.get("verified_fix")
         if repair:
             paths.update(repair[field] for field in ("causal_evidence_file", "code_review_file", "build_file"))

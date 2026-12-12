@@ -4,16 +4,22 @@
  * GPU MMIO; the explicit hardware hookup delegates GPU ownership to hardware.c.
  */
 #include "adapter.h"
+#include "dxgk_interface.h"
 #include "allocation.h"
 #include "query.h"
 #include "submit_ddi.h"
 #define TAG 0x44674754u
 
+/* Symbol for offline kernel dumps. Add/Remove own the pointer's lifetime. */
+TG_GPU_ADAPTER *volatile g_TgGpuAdapterForDump;
+
 static BOOLEAN mapped(const TG_GPU_ADAPTER *a)
 {
-    if(a->Resources.LicMapping || a->Resources.DisplayRegisters)return TRUE;
+    if(a->Resources.LicMapping || a->Resources.DisplayRegisters || a->Resources.SpeedoRevisionMapping ||
+       a->Resources.DsiRegisters || a->Resources.BoardIdentity)return TRUE;
     for(UINT i=0;i<TgGpuApertureCount;++i)if(a->Resources.Mapping[i])return TRUE;
     for(UINT i=0;i<TgNvdecApertureCount;++i)if(a->Resources.NvdecMapping[i])return TRUE;
+    for(UINT i=0;i<TgDockApertureCount;++i)if(a->Resources.DockMapping[i])return TRUE;
     return FALSE;
 }
 NTSTATUS APIENTRY TgGpuDdiAddDevice(PDEVICE_OBJECT physical,PVOID *out)
@@ -25,7 +31,14 @@ NTSTATUS APIENTRY TgGpuDdiAddDevice(PDEVICE_OBJECT physical,PVOID *out)
     a=ExAllocatePool2(POOL_FLAG_NON_PAGED,sizeof(*a),TAG);
     if(!a)return STATUS_NO_MEMORY;
     a->PhysicalDevice=physical;
+    TgGpuInitializeContextLifetime(&a->Engine);
+    NTSTATUS status=TgGpuCreateFaultWork(&a->Engine,physical);
+    if(!NT_SUCCESS(status)){ExFreePoolWithTag(a,TAG);return status;}
+    TgGpuDockInitialize(a);
+    KeInitializeMutex(&a->Brightness.Gate,0);
+    a->Brightness.Stopping=TRUE;
     TgGpuRecordStartup(a,TgGpuStartupAdded,STATUS_SUCCESS);
+    InterlockedExchangePointer((PVOID volatile *)&g_TgGpuAdapterForDump,a);
     *out=a;
     return STATUS_SUCCESS;
 }
@@ -34,6 +47,10 @@ NTSTATUS APIENTRY TgGpuDdiStopDevice(PVOID context)
     TG_GPU_ADAPTER *a=context;NTSTATUS status;
     PAGED_CODE();
     if(!a)return STATUS_INVALID_PARAMETER;
+    status=TgGpuDockStop(a);
+    if(status!=STATUS_SUCCESS)return status;
+    status=TgGpuBrightnessStop(a);
+    if(!NT_SUCCESS(status))return status;
     if(a->State==TgGpuAdapterAdded)return STATUS_SUCCESS;
     a->State=TgGpuAdapterStopping;
     status=TgGpuDisarmFaultIsr(&a->Engine.FaultIsr,&a->Engine.Dxgk,
@@ -45,14 +62,20 @@ NTSTATUS APIENTRY TgGpuDdiStopDevice(PVOID context)
         a->Engine.Stopping=TRUE;a->Engine.AdapterIdentityReady=FALSE;
         KeReleaseSpinLock(&a->Engine.Lock,irql);
     }
+    TgGpuStopFaultWork(&a->Engine);
+    if(a->QueueReady)TgGpuPauseWorkQueue(&a->Queue);
     status=TgNvdecAdapterStop(a);
     if(status!=STATUS_SUCCESS)return status;
     status=TgGpuStopWorker(&a->Worker);
     if(!NT_SUCCESS(status))return status;
     if(a->QueueReady) {
+        /* Like TDR, drain the PASSIVE dispatch gate before a queue reset
+         * can isolate the rail. Calibration holds it only across three PRI reads. */
+        status=TgGpuWaitForGate(&a->Queue.DispatchGate,NULL);
+        if(status!=STATUS_SUCCESS)return status;
         status=TgGpuResetWorkQueue(&a->Queue,&a->Hardware.Io,&a->Hardware.Power,&a->Hardware.Clock);
-        if(!NT_SUCCESS(status))return status;
-        status=TgGpuStopWorkQueue(&a->Queue);
+        if(NT_SUCCESS(status)) status=TgGpuStopWorkQueue(&a->Queue);
+        (VOID)KeReleaseMutex(&a->Queue.DispatchGate,FALSE);
         if(!NT_SUCCESS(status))return status;
         a->QueueReady=FALSE;
     }
@@ -77,6 +100,8 @@ NTSTATUS APIENTRY TgGpuDdiStopDevice(PVOID context)
     status=TgGpuReleaseResources(&a->Engine.Dxgk,&a->Resources);
     if(!NT_SUCCESS(status))return status;
     a->Panel.ChildReported=FALSE;
+    a->Dock.Reported=FALSE;a->Dock.Notified=FALSE;
+    InterlockedExchange(&a->Dock.NotifyReady,FALSE);
     a->State=TgGpuAdapterAdded;
     return STATUS_SUCCESS;
 }
@@ -85,29 +110,27 @@ NTSTATUS APIENTRY TgGpuDdiStartDevice(PVOID context,DXGK_START_INFO *start,
 {
     TG_GPU_ADAPTER *a=context;NTSTATUS status,cleanup;
     PAGED_CODE();
-    if(!a || !start || !dxgk || !sources || !children || !dxgk->DeviceHandle ||
-       dxgk->Version<DXGKDDI_INTERFACE_VERSION_WDDM2_4 || dxgk->Size<sizeof(*dxgk) ||
+    ULONG bytes=TgGpuDxgkInterfaceBytes(dxgk);
+    if(!a || !start || !sources || !children || !bytes ||
        !dxgk->DxgkCbGetDeviceInformation || !dxgk->DxgkCbMapMemory || !dxgk->DxgkCbUnmapMemory ||
-       !dxgk->DxgkCbAllocateContiguousMemory || !dxgk->DxgkCbFreeContiguousMemory ||
-       !dxgk->DxgkCbSynchronizeExecution || !dxgk->DxgkCbNotifyInterrupt ||
-       !dxgk->DxgkCbQueueDpc || !dxgk->DxgkCbNotifyDpc ||
-       !dxgk->DxgkCbReserveGpuVirtualAddressRange ||
        !dxgk->DxgkCbAcquireHandleData || !dxgk->DxgkCbReleaseHandleData)
         return STATUS_INVALID_PARAMETER;
     if(a->State!=TgGpuAdapterAdded || a->EngineReady || a->QueueReady || a->Hardware.Engine ||
-       a->Worker.Thread || a->Platform.Bridge || a->Platform.Resources ||
+       a->Worker.Thread || a->Dock.Thread || a->Platform.Bridge || a->Platform.Resources ||
        a->Tables.Memory.Handle || mapped(a))return STATUS_INVALID_DEVICE_STATE;
     *sources=*children=0; /* Render only; retain the existing POST display. */
-    a->State=TgGpuAdapterStarting;a->Engine.Dxgk=*dxgk;
-    status=TgGpuAcquireResources(dxgk,&a->Resources);
+    a->State=TgGpuAdapterStarting;
+    TgGpuCopyDxgkInterface(&a->Engine.Dxgk,dxgk,bytes);
+    status=TgGpuAcquireResources(&a->Engine.Dxgk,&a->Resources);
     if(!NT_SUCCESS(status))goto fail;
     if(!a->Resources.LicMapping) {status=STATUS_DEVICE_CONFIGURATION_ERROR;goto fail;}
-    status=TgGpuCreateTableSegment(dxgk,TG_GPU_EXPLICIT_TABLE_SEGMENT,
+    status=TgGpuCreateTableSegment(&a->Engine.Dxgk,TG_GPU_EXPLICIT_TABLE_SEGMENT,
                                    TG_GPU_ADAPTER_TABLE_BYTES,&a->Tables);
     if(!NT_SUCCESS(status))goto fail;
     status=TgGpuInitializeContextEngine(&a->Engine,dxgk,&a->Tables);
     if(!NT_SUCCESS(status))goto fail;
     a->EngineReady=TRUE;
+    a->Engine.DockScanout=a->Resources.DockAvailable;
     a->Engine.NvdecInfo=a->Resources.NvdecInfo;
     a->Engine.NvdecClients=a->Resources.NvdecClients;
     status=TgGpuInitializeWorkQueue(&a->Queue,&a->Engine);
@@ -129,12 +152,15 @@ NTSTATUS APIENTRY TgGpuDdiRemoveDevice(PVOID context)
     PAGED_CODE();
     if(!a)return STATUS_INVALID_PARAMETER;
     if(a->State!=TgGpuAdapterAdded || a->EngineReady || a->QueueReady ||
-       a->Worker.Thread || a->Platform.Bridge || a->Platform.Resources ||
-       a->Hardware.Engine || a->Tables.Memory.Handle || mapped(a))return STATUS_DEVICE_BUSY;
+       a->Worker.Thread || a->Dock.Thread || a->Platform.Bridge || a->Platform.Resources ||
+       a->Hardware.Engine || a->Tables.Memory.Handle || mapped(a) || a->Brightness.References)
+        return STATUS_DEVICE_BUSY;
     /* Hand off any unresolved PMIC rail claim using only real hardware-verified
      * clamp/reset isolation proof captured prior to resource unmap (A05 / T7). */
     TgGpuHandOffUnresolvedRail(&a->Platform,a->Platform.PreservedGpuIsolated);
     (VOID)TgGpuRetryUnresolvedRailRelease();
+    InterlockedCompareExchangePointer((PVOID volatile *)&g_TgGpuAdapterForDump,NULL,a);
+    TgGpuDestroyFaultWork(&a->Engine);
     ExFreePoolWithTag(a,TAG);return STATUS_SUCCESS;
 }
 NTSTATUS TgGpuStartAdapterHardware(TG_GPU_ADAPTER *a,const struct tg_gpu_power_io *io,
