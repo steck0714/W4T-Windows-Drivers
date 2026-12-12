@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""Copy tools/gpuprobe/GpuProbeApp into NintendoSwitchPkg/Application and list it under `!ifdef SWITCH_GPU_PROBE` in the DSC.
-usage: gpu_probe.py <NintendoSwitchPkg>   (the app is a stand-alone .efi in Build/.../AARCH64/, not put in the firmware volume)"""
+"""Copy the read-only probe apps (tools/gpuprobe/*) into NintendoSwitchPkg/Application and list them under
+`!ifdef SWITCH_GPU_PROBE` in the DSC.  usage: gpu_probe.py <NintendoSwitchPkg>
+(stand-alone .efi files in Build/.../AARCH64/, not put in the firmware volume)"""
 import shutil, sys
 from pathlib import Path
-pkg = Path(sys.argv[1]); src = Path(__file__).parent / "gpuprobe/GpuProbeApp"
-dst = pkg / "Application/GpuProbeApp"
-if not dst.exists():
-    shutil.copytree(src, dst)
+pkg = Path(sys.argv[1]); apps = ("GpuProbeApp", "XusbProbeApp")
+for app in apps:
+    dst = pkg / "Application" / app
+    if not dst.exists():
+        shutil.copytree(Path(__file__).parent / "gpuprobe" / app, dst)
 dsc = pkg / "NintendoSwitch.dsc"; t = dsc.read_text()
-inf = "  NintendoSwitchPkg/Application/GpuProbeApp/GpuProbeApp.inf"
-if inf not in t:
-    a = "  NintendoSwitchPkg/Drivers/SidebandButtonDxe/SidebandButtonDxe.inf"
-    if t.count(a) != 1: sys.exit(f"gpu_probe: DSC anchor found {t.count(a)} times")
-    dsc.write_text(t.replace(a, a + "\n!ifdef SWITCH_GPU_PROBE\n" + inf + "\n!endif", 1))
-print("gpu probe added")
+lines = "".join(f"  NintendoSwitchPkg/Application/{a}/{a}.inf\n" for a in apps)
+if lines.splitlines()[0] not in t:
+    anchor = "  NintendoSwitchPkg/Drivers/SidebandButtonDxe/SidebandButtonDxe.inf"
+    if t.count(anchor) != 1: sys.exit(f"gpu_probe: DSC anchor found {t.count(anchor)} times")
+    dsc.write_text(t.replace(anchor, anchor + "\n!ifdef SWITCH_GPU_PROBE\n" + lines + "!endif", 1))
+print("probe apps added")

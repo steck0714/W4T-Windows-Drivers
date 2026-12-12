@@ -1,0 +1,28 @@
+# Block-level overlay that lets Windows Boot Manager run from \switchroot\winx\windows (see WinxRemapDxe.c).
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = WinxRemapDxe
+  FILE_GUID                      = 9b6c3f2e-7a14-4d0e-b1a5-2f8c4e6d9a31
+  MODULE_TYPE                    = UEFI_DRIVER
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = WinxRemapEntry
+
+[Sources]
+  WinxRemapDxe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DevicePathLib
+  MemoryAllocationLib
+  UefiBootServicesTableLib
+  UefiDriverEntryPoint
+  UefiLib
+
+[Protocols]
+  gEfiBlockIoProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiLoadedImageProtocolGuid

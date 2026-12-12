@@ -11,7 +11,7 @@
 #                    wifi 0.5.8 records). Nothing of steck's is dropped; a merge conflict stops the build.
 #   --hayato-extras: also build hayato41200/Windows-for-Switch SwitchMenuApp (boot menu app). Copied only if absent.
 #   --hayato-touch : use hayato41200 SwitchTouchDxe INSTEAD of TouchPanelDxe in the FV (never both: same FTM4, same FIFO).
-#   --gpu-probe  : also build GpuProbe.efi (read-only PMC/CAR/PMIC dump for the W4T GPU/NVDEC bring-up; copied to out/).
+#   --gpu-probe  : also build GpuProbe.efi and XusbProbe.efi (read-only PMC/CAR/PMIC dumps for the GPU and XUSB bring-up; copied to out/).
 #   --sd-fast      : SdMmcDxe 50 MHz high-speed with 25 MHz read recovery and verified high-speed re-entry + 256 KiB requests / Auto CMD12 (patches 0016/0022/0023/0024; untested on hardware).
 #   --erista-dock  : Erista + genuine dock display. Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
@@ -135,6 +135,7 @@ if [ $HAYATO_EXTRAS = 1 ] || [ $HAYATO_TOUCH = 1 ]; then
   python3 -I "$HERE/tools/hayato_extras.py" ref_hayato NintendoSwitchPkg "${H[@]}"
 fi
 
+python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 if [ $GPU_PROBE = 1 ]; then python3 -I "$HERE/tools/gpu_probe.py" NintendoSwitchPkg; fi
 
 echo "== migrate DSC/FDF to $EDK2_TAG =="
@@ -166,6 +167,8 @@ make -C BaseTools -j"$(nproc)" >/dev/null
 build -a AARCH64 -p NintendoSwitchPkg/NintendoSwitch.dsc -t GCC -b RELEASE "${ARGS[@]}" -n "$(nproc)" | tee "$OUT/build.log" | tail -3
 FV=$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/FV
 [ $GPU_PROBE = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/GpuProbeApp.efi" "$OUT/GpuProbe.efi"
+[ $GPU_PROBE = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/XusbProbeApp.efi" "$OUT/XusbProbe.efi"
+cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/WinxRemapDxe.efi" "$OUT/WinxRemapDxe.efi"
 [ $WOA = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/XhciDxeTegra.efi" "$OUT/XhciDxeTegra.efi"
 cd "$WORK"
 

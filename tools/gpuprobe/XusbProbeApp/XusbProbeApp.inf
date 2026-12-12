@@ -1,0 +1,32 @@
+# XusbProbeApp: read-only Tegra210 XUSB state for the XhciDxeTegra bring-up; writes \XusbProbe.txt.
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = XusbProbeApp
+  FILE_GUID                      = 3d8a51c4-9e27-4b60-a1f9-5c62d70b4e18
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = XusbProbeMain
+
+[Sources]
+  XusbProbe.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+  ArmPkg/ArmPkg.dec
+  NintendoSwitchPkg/NintendoSwitch.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  I2cLib
+  IoLib
+  MemoryAllocationLib
+  PrintLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+
+[Protocols]
+  gEfiLoadedImageProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
