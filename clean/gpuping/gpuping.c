@@ -205,9 +205,10 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
     SAY("rail CONTROL2", ctrl2);
     SAY("GPIO6", gpio);
     SAY("AME_GPIO", ame);
-    /* Only continue if the rail is off, both voltage slots are 0.95..1.00 V, and its enable pin is a plain GPIO
-     * not driving high. We never change the voltage codes. */
-    if (id != 0x12 || (vout & 0x80) || !rail_code_ok(vout) || !rail_code_ok(dvs) ||
+    /* Only continue if the rail is off, VOUT is 0.95..1.00 V, and its enable pin is a plain GPIO not driving high.
+     * The second voltage slot (DVS) is not checked: it is set to the VOUT value before power-on, as the existing
+     * driver and hekate do (seen on one console: 1.0 V in one session, 1.1 V in another), and restored after. */
+    if (id != 0x12 || (vout & 0x80) || !rail_code_ok(vout) ||
         (ame & (1u << 6)) || (!(gpio & 0x02) && (gpio & 0x08)))
         return GP_PMIC_MISMATCH;
     if (mode == GP_DRY) return GP_CHECKS_PASSED;
@@ -220,9 +221,10 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
     SAY("step 1: rail CONTROL1/2", ((uint32_t)RAIL_CTRL1_RUN << 8) | RAIL_CTRL2_RUN);
     stage = 1;
     if (i2c_set(io, RAIL, RAIL_CTRL1, RAIL_CTRL1_RUN) || i2c_set(io, RAIL, RAIL_CTRL2, RAIL_CTRL2_RUN)) goto undo;
-    SAY("step 2: rail enable bit", vout | 0x80u);
+    SAY("step 2: both voltage slots, enable bit", vout | 0x80u);
     stage = 2;
-    if (i2c_set(io, RAIL, RAIL_VOUT, (uint8_t)(vout | 0x80))) goto undo;
+    if (i2c_set(io, RAIL, RAIL_DVS, (uint8_t)(vout | 0x80)) || i2c_set(io, RAIL, RAIL_VOUT, (uint8_t)(vout | 0x80)))
+        goto undo;
     SAY("step 3: GPIO6 high", GPIO_OUT_HIGH);
     stage = 3;
     if (i2c_set(io, PMIC, PMIC_GPIO6, GPIO_OUT_HIGH)) goto undo;
@@ -283,7 +285,10 @@ undo:
         bad |= check(io, PLLP_OUT5, PLLP_OUT5_MASK, pllp0 & PLLP_OUT5_MASK);
     }
     if (stage >= 3) bad |= i2c_set(io, PMIC, PMIC_GPIO6, gpio);    /* rail off before touching its settings */
-    if (stage >= 2) bad |= i2c_set(io, RAIL, RAIL_VOUT, vout);
+    if (stage >= 2) {
+        bad |= i2c_set(io, RAIL, RAIL_VOUT, vout);
+        bad |= i2c_set(io, RAIL, RAIL_DVS, dvs);
+    }
     if (stage >= 1) {
         bad |= i2c_set(io, RAIL, RAIL_CTRL1, ctrl1);
         bad |= i2c_set(io, RAIL, RAIL_CTRL2, ctrl2);

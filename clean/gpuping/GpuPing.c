@@ -116,8 +116,8 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
   Mode = HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_DUMP ? "GpuPing 0.4 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.4 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.4 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.4 (go)\r\n" : "GpuPing 0.4 (dry run; add 'go', 'info', 'falcon' or 'dump')\r\n");
+  Emit(Mode == GP_DUMP ? "GpuPing 0.5 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.5 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.5 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.5 (go)\r\n" : "GpuPing 0.5 (dry run; add 'go', 'info', 'falcon' or 'dump')\r\n");
   R = gp_run(&Io, Mode, &Boot0);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);

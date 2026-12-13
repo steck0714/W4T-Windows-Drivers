@@ -17,7 +17,7 @@ typedef struct {
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xbf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 1, 0, 5, 0 };
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 1, 0, 5, 0 };
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -104,11 +104,12 @@ static int iwr(void *c, uint8_t d, uint8_t r, uint8_t v)
     model *m = c;
     if (dropped(m)) return 0;
     if (d == 0x1c && r == 0) { assert((v & 0x7f) == 0x3f); m->vout = v; }   /* voltage code never changes */
+    else if (d == 0x1c && r == 1) m->dvs = v;
     else if (d == 0x1c && r == 2) m->ctrl1 = v;
     else if (d == 0x1c && r == 3) m->ctrl2 = v;
     else if (d == 0x3c && r == 0x3c) {
         /* the enable pin may only go high once the regulator is configured */
-        if ((v & 0x08) && !(v & 0x02) && (m->ctrl1 != 0xb0 || m->ctrl2 != 0xc1)) m->forbidden++;
+        if ((v & 0x08) && !(v & 0x02) && (m->ctrl1 != 0xb0 || m->ctrl2 != 0xc1 || (m->dvs & 0x7f) != 0x3f)) m->forbidden++;
         m->gpio = v;
     }
     else assert(!"unexpected i2c write");
@@ -125,7 +126,7 @@ static gp_result run(model *m, int go, uint32_t *b)
 static int same_state(const model *m)
 {
     return m->clk_x == initial.clk_x && m->rst_x == initial.rst_x && m->pllp == initial.pllp &&
-           m->clamp == initial.clamp && m->vout == initial.vout && m->gpio == initial.gpio && m->ctrl1 == initial.ctrl1 && m->ctrl2 == initial.ctrl2;
+           m->clamp == initial.clamp && m->vout == initial.vout && m->gpio == initial.gpio && m->ctrl1 == initial.ctrl1 && m->ctrl2 == initial.ctrl2 && m->dvs == initial.dvs;
 }
 
 int main(void)
@@ -150,7 +151,6 @@ int main(void)
     REFUSE(vout, 0x50, GP_PMIC_MISMATCH);
     REFUSE(gpio, 0x09, GP_PMIC_MISMATCH);
     REFUSE(ame, 0x5c, GP_PMIC_MISMATCH);
-    REFUSE(dvs, 0xd0, GP_PMIC_MISMATCH);
 
     /* drop each write in turn: either the fault is seen, and the GPU is never touched in a bad state */
     for (i = 1; i <= total; i++) {
