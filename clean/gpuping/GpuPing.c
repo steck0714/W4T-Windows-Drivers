@@ -1,6 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only
  * UEFI front end of gpuping.c.  Shell:  GpuPing.efi      (checks only, changes nothing)
- *                                       GpuPing.efi go   (power the GPU, read BOOT_0, power it off again)
+ *                                       GpuPing.efi go     (power the GPU, read BOOT_0, power it off again)
+ *                                       GpuPing.efi info   (go + list the GPU's engines, read only)
+ *                                       GpuPing.efi falcon (info + run our own program on the PMU Falcon)
  * Log: \GpuPing.txt on the volume the app was started from, flushed line by line. */
 #include <Uefi.h>
 #include <Library/UefiLib.h>
@@ -82,13 +84,15 @@ static void Log(void *C, const char *Msg, uint32_t V)
   Emit(Line);
 }
 
-static BOOLEAN WantsGo(EFI_LOADED_IMAGE_PROTOCOL *Li)
+static BOOLEAN HasArg(EFI_LOADED_IMAGE_PROTOCOL *Li, CONST CHAR16 *Arg)
 {
   CONST CHAR16 *S = Li->LoadOptions;
-  UINTN I, N = Li->LoadOptionsSize / sizeof(CHAR16);
+  UINTN I, K, N = Li->LoadOptionsSize / sizeof(CHAR16), Len = StrLen(Arg);
   if (!S) return FALSE;
-  for (I = 1; I + 2 <= N; I++)
-    if (S[I - 1] == L' ' && S[I] == L'g' && S[I + 1] == L'o' && (I + 2 == N || S[I + 2] == 0 || S[I + 2] == L' ')) return TRUE;
+  for (I = 1; I + Len <= N; I++) {
+    for (K = 0; K < Len && S[I + K] == Arg[K]; K++) {}
+    if (S[I - 1] == L' ' && K == Len && (I + Len == N || S[I + Len] == 0 || S[I + Len] == L' ')) return TRUE;
+  }
   return FALSE;
 }
 
@@ -100,6 +104,7 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
   gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log };
   uint32_t Boot0;
   gp_result R;
+  int Mode;
   CHAR8 Line[160];
   EFI_STATUS S = gBS->HandleProtocol(Image, &gEfiLoadedImageProtocolGuid, (VOID **)&Li);
 
@@ -109,8 +114,10 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
-  Emit(WantsGo(Li) ? "GpuPing 0.2 (go)\r\n" : "GpuPing 0.2 (dry run; add 'go' to power the GPU)\r\n");
-  R = gp_run(&Io, WantsGo(Li), &Boot0);
+  Mode = HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
+  Emit(Mode == GP_FALCON ? "GpuPing 0.3 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.3 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.3 (go)\r\n" : "GpuPing 0.3 (dry run; add 'go', 'info' or 'falcon')\r\n");
+  R = gp_run(&Io, Mode, &Boot0);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);
   if (mLog) mLog->Close(mLog);

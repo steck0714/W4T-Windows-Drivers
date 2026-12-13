@@ -24,9 +24,15 @@ typedef enum {
     GP_PMIC_MISMATCH,     /* regulator does not look like what was measured on the console */
     GP_WRITE_FAILED,      /* a write did not read back */
     GP_NO_ANSWER,         /* BOOT_0 read back as all ones / zero */
-    GP_RESTORE_FAILED     /* power state could not be put back: power the console off */
+    GP_RESTORE_FAILED,    /* power state could not be put back: power the console off */
+    GP_FALCON_NO_RUN      /* power and BOOT_0 worked, but our program did not produce its answer */
 } gp_result;
 
-gp_result gp_run(const gp_io *io, int go, uint32_t *boot0);
+enum { GP_DRY = 0,       /* checks only */
+       GP_GO = 1,        /* power on, read BOOT_0, power off */
+       GP_INFO = 2,      /* GP_GO plus read-only inventory of the GPU */
+       GP_FALCON = 3 };  /* GP_INFO plus run our own program on the PMU Falcon */
+
+gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0);
 const char *gp_result_name(gp_result r);
 #endif

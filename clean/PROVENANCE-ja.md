@@ -25,3 +25,15 @@ hekate / Switchroot nvgpu に基づくと記載）に合わせたので、`gpupi
 | GPU の BOOT_0（BAR0 + 0） | GM20B は 0x12B で始まる | envytools の PMC.ID という AI の知識（**実機未確認**） |
 
 照合は「既存コードと一致する」ことの確認で、この `GpuPing` 自体は実機で動かしていません。
+
+## GpuPing 0.3 の追加分（info / falcon）
+| 事実 | 根拠 |
+|---|---|
+| PMU Falcon の位置 0x10a000、CODE / DATA ポート、CAPS2 の版番号、UC_CTRL | envytools `rnndb/falcon.xml`、`docs/hw/falcon`（解析による文書） |
+| PMC_ENABLE 0x200 の bit13 = PMU | envytools `rnndb/bus/pmc.xml` |
+| エンジン一覧 0x22700 | nouveau `subdev/top/gk104.c`（Red Hat、MIT） |
+| プログラムの読み込みと開始の手順 | nouveau `falcon/gm200.c`（Red Hat、MIT）、`falcon/v1.c` を読んで確認。コードは写していない |
+| テストプログラム | `gpuping/falcon_ping.asm`（自作）。envyas で組み立て、envydis で逆アセンブルして確認 |
+
+NVIDIA のファームウェアは使いません。PRI リングの初期化（nouveau では NVIDIA 著作のファイルにある）は入れていないので、
+PMU のレジスタが `0xbadf....` と読める場合は、それが原因の可能性があります。

@@ -12,10 +12,12 @@ typedef struct {
     int writes, fail_at, forbidden;   /* fail_at: the Nth write is silently dropped */
     uint8_t dvs, ctrl1, ctrl2;
     int gated_release;   /* reset was released while the gate clock was stopped */
+    uint32_t pmc_en, imem[64], dmem[2];
+    int iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xbf, 0x02, 0x9d, 0 };
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xbf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 1, 0, 5, 0 };
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -33,6 +35,23 @@ static uint32_t rd(void *c, uint32_t a)
         if (!powered(m) || m->clamp || (m->rst_x & (1u << 24)) || !(m->clk_x & (1u << 24))) m->forbidden++;
         return m->boot0;
     }
+    if (a >= 0x57000000 && a < 0x58000000) {
+        if (!powered(m) || (m->rst_x & (1u << 24))) m->forbidden++;
+        a -= 0x57000000;
+        if (a == 0x200) return m->pmc_en;
+        if (a >= 0x22700 && a < 0x22800) return a == 0x22700 ? 0x80000001u : 0;
+        if (a >= 0x10a000) {
+            if (!(m->pmc_en & (1u << 13))) return 0xbadf1000u;
+            switch (a - 0x10a000) {
+            case 0x100: return m->stopped ? 0x10 : 0;
+            case 0x108: return 0x00000180;
+            case 0x10c: return 0;
+            case 0x12c: return (uint32_t)m->falcon_ver;
+            case 0x240: return 0;
+            case 0x1c4: return m->dmem[m->dport++ & 1];
+            }
+        }
+    }
     assert(!"unexpected read");
     return 0;
 }
@@ -48,6 +67,19 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x60006294: if (!(m->clk_x & v)) m->gated_release = 1; m->rst_x &= ~v; break;
     case 0x6000667c: m->pllp = v; break;
     case 0x7000e6d4: m->clamp = v; break;
+    case 0x57000200: m->pmc_en = v; break;
+    case 0x5710a180: assert(v == (1u << 24)); m->iport = 0; break;
+    case 0x5710a184: assert(m->iport < 64); m->imem[m->iport++] = v; break;
+    case 0x5710a188: assert(v == 0); break;
+    case 0x5710a1c0: m->dport = 0; break;
+    case 0x5710a1c4: m->dmem[m->dport++ & 1] = v; break;
+    case 0x5710a10c: case 0x5710a104: break;
+    case 0x5710a100:
+        assert(v == 2 && m->iport == 64 && m->imem[0] == 0x12980001u && m->imem[4] == 0x02f80112u);
+        m->started = 1;
+        /* stand-in for the CPU: this is NOT an emulation of the Falcon */
+        if (!m->secure_block) m->dmem[1] = m->dmem[0] + 0x57344321u;
+        break;
     default: assert(!"unexpected write");
     }
 }
@@ -130,6 +162,17 @@ int main(void)
     }
     m = initial; m.boot0 = 0xffffffffu;
     assert(run(&m, 1, &b) == GP_NO_ANSWER && same_state(&m)); n++;
-    printf("gpuping host test: %d cases PASS (%d hardware writes on the success path)\n", n, total);
+    m = initial;
+    assert(run(&m, GP_INFO, &b) == GP_OK && same_state(&m) && m.pmc_en == initial.pmc_en && !m.started); n++;
+    m = initial;
+    assert(run(&m, GP_FALCON, &b) == GP_OK && m.started && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
+    total = m.writes;
+    m = initial; m.secure_block = 1;
+    assert(run(&m, GP_FALCON, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
+    m = initial; m.falcon_ver = 4;
+    assert(run(&m, GP_FALCON, &b) == GP_FALCON_NO_RUN && !m.started && same_state(&m)); n++;
+    m = initial; m.boot0 = 0x13000000u;
+    assert(run(&m, GP_FALCON, &b) == GP_OK && !m.started && same_state(&m)); n++;
+    printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

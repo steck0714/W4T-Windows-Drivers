@@ -32,6 +32,31 @@
 #define PMIC_AME        0x40
 #define GPIO_OUT_HIGH   0x09          /* push-pull, output, drive 1 */
 
+/* GPU registers (offsets from BOOT_0). Sources: envytools rnndb/docs and nouveau (see ../PROVENANCE-ja.md). */
+#define BAR0            GPU_BOOT_0
+#define PMC_ENABLE      (BAR0 + 0x000200u)
+#define PMC_ENABLE_PMU  (1u << 13)
+#define PTOP_INFO       (BAR0 + 0x022700u)    /* 64 words describing the engines */
+#define PMU             (BAR0 + 0x10a000u)    /* the Falcon we try to use */
+#define FLCN_UC_CTRL    (PMU + 0x100)         /* bit1 start, bit4 stopped, bit6 start via +0x130 */
+#define FLCN_ENTRY      (PMU + 0x104)
+#define FLCN_CAPS       (PMU + 0x108)
+#define FLCN_DMACTL     (PMU + 0x10c)         /* bits 2:1 = memory scrubbing */
+#define FLCN_CAPS2      (PMU + 0x12c)         /* bits 3:0 = Falcon version */
+#define FLCN_UC_CTRL_A  (PMU + 0x130)
+#define FLCN_IMEMC      (PMU + 0x180)
+#define FLCN_IMEMD      (PMU + 0x184)
+#define FLCN_IMEMT      (PMU + 0x188)
+#define FLCN_DMEMC      (PMU + 0x1c0)
+#define FLCN_DMEMD      (PMU + 0x1c4)
+#define FLCN_SCTL       (PMU + 0x240)         /* security status, logged only */
+#define PING_IN         0x11112222u
+#define PING_ADD        0x57344321u
+
+/* falcon_ping.asm, fuc5 encoding */
+static const uint8_t ping_code[] = { 0x01, 0x00, 0x98, 0x12, 0x00, 0x43, 0x21, 0x43, 0xf1, 0x33, 0x34, 0x57,
+                                     0xbc, 0x23, 0x20, 0xb5, 0x12, 0x01, 0xf8, 0x02 };
+
 #define SAY(s, v) io->log(io->ctx, (s), (v))
 #define RD(a)     io->read32(io->ctx, (a))
 #define WR(a, v)  io->write32(io->ctx, (a), (v))
@@ -57,7 +82,69 @@ static int check(const gp_io *io, uint32_t addr, uint32_t mask, uint32_t want)
     return (RD(addr) & mask) == want ? 0 : -1;
 }
 
-gp_result gp_run(const gp_io *io, int go, uint32_t *boot0)
+/* Read only. Unpowered or unreachable units normally answer 0xbadfxxxx; that is logged, not treated as an error. */
+static void inventory(const gp_io *io)
+{
+    uint32_t i, v;
+    SAY("inventory: reading GPU registers", BAR0);
+    SAY("PMC_ENABLE", RD(PMC_ENABLE));
+    for (i = 0; i < 64; i++) {
+        v = RD(PTOP_INFO + i * 4);
+        if (v) { SAY("PTOP index", i); SAY("PTOP value", v); }
+    }
+}
+
+/* Returns 0 if our program ran and left the right answer. Restores PMC_ENABLE; the caller then cuts power. */
+static int falcon_ping(const gp_io *io)
+{
+    uint32_t enable0 = RD(PMC_ENABLE), v, i, k, in, out;
+    int ok = -1;
+
+    SAY("falcon: enable PMU", enable0 | PMC_ENABLE_PMU);
+    WR(PMC_ENABLE, enable0 | PMC_ENABLE_PMU);
+    v = RD(PMC_ENABLE);
+    if (!(v & PMC_ENABLE_PMU)) { SAY("falcon: PMU did not enable", v); goto out; }
+    for (i = 0; i < 1000 && (RD(FLCN_DMACTL) & 6u); i++) US(10);
+    SAY("falcon: reading PMU registers", PMU);
+    SAY("falcon DMACTL", RD(FLCN_DMACTL));
+    SAY("falcon CAPS", RD(FLCN_CAPS));
+    SAY("falcon CAPS2", v = RD(FLCN_CAPS2));
+    SAY("falcon SCTL", RD(FLCN_SCTL));
+    SAY("falcon UC_CTRL", RD(FLCN_UC_CTRL));
+    if ((v >> 16) == 0xbadfu || (v & 0xfu) != 5u || i == 1000) { SAY("falcon: not a ready v5, not loading", v); goto out; }
+
+    SAY("falcon: load our program, bytes", (uint32_t)sizeof(ping_code));
+    WR(FLCN_IMEMC, 1u << 24);                /* address 0, auto increment */
+    WR(FLCN_IMEMT, 0);                       /* virtual page 0 */
+    for (i = 0; i < 64; i++) {               /* a whole 256 byte page */
+        v = 0;
+        for (k = 0; k < 4; k++)
+            if (i * 4 + k < sizeof(ping_code)) v |= (uint32_t)ping_code[i * 4 + k] << (8 * k);
+        WR(FLCN_IMEMD, v);
+    }
+    WR(FLCN_DMEMC, 1u << 24);
+    WR(FLCN_DMEMD, PING_IN);
+    WR(FLCN_DMEMD, 0);
+    WR(FLCN_DMACTL, 0);
+    WR(FLCN_ENTRY, 0);
+    SAY("falcon: start", 0);
+    if (RD(FLCN_UC_CTRL) & (1u << 6)) WR(FLCN_UC_CTRL_A, 2u);
+    else WR(FLCN_UC_CTRL, 2u);
+    for (i = 0; i < 1000 && !(RD(FLCN_UC_CTRL) & (1u << 4)); i++) US(10);
+    SAY("falcon UC_CTRL after", RD(FLCN_UC_CTRL));
+    WR(FLCN_DMEMC, 1u << 25);
+    in = RD(FLCN_DMEMD);
+    out = RD(FLCN_DMEMD);
+    SAY("falcon D[0]", in);
+    SAY("falcon D[4]", out);
+    if (in == PING_IN && out == PING_IN + PING_ADD) { ok = 0; SAY("falcon: OUR PROGRAM RAN", out); }
+out:
+    WR(PMC_ENABLE, enable0);
+    SAY("falcon: PMC_ENABLE restored", RD(PMC_ENABLE));
+    return ok;
+}
+
+gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
 {
     uint8_t id, vout, dvs, ctrl1, ctrl2, gpio, ame;
     uint32_t clk0, pllp0, v;
@@ -87,7 +174,7 @@ gp_result gp_run(const gp_io *io, int go, uint32_t *boot0)
     if (id != 0x12 || (vout & 0x80) || !rail_code_ok(vout) || !rail_code_ok(dvs) ||
         (ame & (1u << 6)) || (!(gpio & 0x02) && (gpio & 0x08)))
         return GP_PMIC_MISMATCH;
-    if (!go) return GP_CHECKS_PASSED;
+    if (mode == GP_DRY) return GP_CHECKS_PASSED;
 
     clk0 = RD(CLK_ENB_X);
     pllp0 = RD(PLLP_OUT5);
@@ -134,6 +221,13 @@ gp_result gp_run(const gp_io *io, int go, uint32_t *boot0)
     *boot0 = RD(GPU_BOOT_0);
     SAY("BOOT_0", *boot0);
     r = (*boot0 == 0 || *boot0 == 0xffffffffu) ? GP_NO_ANSWER : GP_OK;
+    if (r == GP_OK && mode >= GP_INFO) {
+        if ((*boot0 >> 20) != 0x12bu) SAY("not a GM20B id, skipping the rest", *boot0);
+        else {
+            inventory(io);
+            if (mode == GP_FALCON && falcon_ping(io)) r = GP_FALCON_NO_RUN;
+        }
+    }
 
 undo:
     /* Clamp first, then reset, clocks, and the rail. Keep going after a failure: everything must be tried. */
@@ -163,6 +257,7 @@ undo:
 const char *gp_result_name(gp_result r)
 {
     static const char *const n[] = { "OK", "CHECKS_PASSED (dry run)", "WRONG_SOC", "GPU_NOT_IDLE", "I2C5_CLOCK_OFF",
-                                     "PMIC_MISMATCH", "WRITE_FAILED", "NO_ANSWER", "RESTORE_FAILED (power off now)" };
+                                     "PMIC_MISMATCH", "WRITE_FAILED", "NO_ANSWER", "RESTORE_FAILED (power off now)",
+                                     "FALCON_DID_NOT_RUN" };
     return (unsigned)r < sizeof(n) / sizeof(n[0]) ? n[r] : "?";
 }
