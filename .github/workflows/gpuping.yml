@@ -1,0 +1,49 @@
+name: build-gpuping
+
+# GpuPing.efi だけをビルドする: ホストテスト -> AArch64 ビルド -> QEMU で対象外機種を拒否することを確認。
+# 実機での確認は含まない。
+
+on:
+  push:
+    branches: [winx-test]
+    paths: ['clean/gpuping/**', '.github/workflows/gpuping.yml']
+  pull_request:
+    paths: ['clean/gpuping/**', '.github/workflows/gpuping.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gpuping:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git python3 build-essential uuid-dev gcc-aarch64-linux-gnu \
+            qemu-system-arm qemu-efi-aarch64 efi-shell-aa64 mtools
+
+      - name: Fetch EDK2 (edk2-stable202611) and build BaseTools
+        run: |
+          git clone -q --depth 1 --branch edk2-stable202611 https://github.com/tianocore/edk2 "$RUNNER_TEMP/edk2"
+          git -C "$RUNNER_TEMP/edk2" submodule update --init --depth 1 -q \
+            BaseTools/Source/C/BrotliCompress/brotli MdePkg/Library/BaseFdtLib/libfdt \
+            MdePkg/Library/MipiSysTLib/mipisyst MdePkg/Library/ArmTransferListLib/libtl
+          make -C "$RUNNER_TEMP/edk2/BaseTools" -j"$(nproc)"
+
+      - name: Host test, build, QEMU smoke test
+        run: |
+          bash clean/gpuping/build.sh "$RUNNER_TEMP/edk2" out
+          (cd out && sha256sum GpuPing.efi > GpuPing.efi.sha256)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gpuping
+          path: |
+            out/GpuPing.efi
+            out/GpuPing.efi.sha256
+          if-no-files-found: error
