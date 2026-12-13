@@ -67,7 +67,7 @@ jobs:
           $fake = "$env:RUNNER_TEMP\fake"
           New-Item -ItemType Directory "$fake\Windows\System32\config","$fake\Windows\System32\drivers" -Force | Out-Null
           reg save HKLM\SYSTEM "$fake\Windows\System32\config\SYSTEM" /y
-          Copy-Item tools\winxremapflt\Install-WinxRemapFlt.ps1 out\
+          Copy-Item tools\winxremapflt\Install-WinxRemapFlt.ps1,tools\winxremapflt\Install-To-E.cmd,tools\winxremapflt\Uninstall-From-E.cmd out\
           .\out\Install-WinxRemapFlt.ps1 -Windows $fake
           if (-not (Test-Path "$fake\Windows\System32\drivers\WinxRemapFlt.sys")) { throw 'sys not copied' }
           reg load HKLM\Check "$fake\Windows\System32\config\SYSTEM"
@@ -84,4 +84,6 @@ jobs:
           path: |
             out/WinxRemapFlt.sys
             out/Install-WinxRemapFlt.ps1
+            out/Install-To-E.cmd
+            out/Uninstall-From-E.cmd
             out/SwitchWOA-Test.cer
