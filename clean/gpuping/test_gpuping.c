@@ -18,7 +18,7 @@ typedef struct {
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 1, 0, 5, 0 };
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 1, 0, 5, 0 };   /* ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
