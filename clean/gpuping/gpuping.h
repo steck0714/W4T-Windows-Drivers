@@ -31,7 +31,8 @@ typedef enum {
 enum { GP_DRY = 0,       /* checks only */
        GP_GO = 1,        /* power on, read BOOT_0, power off */
        GP_INFO = 2,      /* GP_GO plus read-only inventory of the GPU */
-       GP_FALCON = 3 };  /* GP_INFO plus run our own program on the PMU Falcon */
+       GP_FALCON = 3,    /* GP_INFO plus run our own program on the PMU Falcon */
+       GP_DUMP = 4 };    /* GP_FALCON plus log the hardware registers of the Falcons (no code memory) */
 
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0);
 const char *gp_result_name(gp_result r);

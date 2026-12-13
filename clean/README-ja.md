@@ -23,6 +23,8 @@ EHCI では USB 3 の速度は出ません（USB 2.0 まで）。
 5. `GpuPing.efi info` … 上に加えて、GPU 内のエンジン一覧を読む（読み取りのみ）。
 6. `GpuPing.efi falcon` … 上に加えて、自作の小さなプログラムを GPU の PMU Falcon で実行する。
    `OUR PROGRAM RAN` が出れば、ベンダーのファームなしで Falcon にコードを実行させられたことになる（3D が使えるという意味ではない）。
+7. `GpuPing.efi dump` … falcon に加えて、PMC と PMU / FECS / GPCCS Falcon のレジスタを記録する。
+   プログラムメモリは読み出さない。数十秒かかることがある。
    実行のたびにログは上書きされるので、次を実行する前に `\GpuPing.txt` を別名で控える。
 - 途中で固まったら、ログの最後の行が固まった場所。本体の電源を切る（長押し）。
 - `RESTORE_FAILED` が出た場合も電源を切る。

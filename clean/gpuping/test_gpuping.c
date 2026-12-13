@@ -50,7 +50,10 @@ static uint32_t rd(void *c, uint32_t a)
             case 0x240: return 0;
             case 0x1c4: return m->dmem[m->dport++ & 1];
             }
+            if (a < 0x10b000) return 0;
         }
+        if (a < 0x400) return 0;
+        if ((a >= 0x409000 && a < 0x409400) || (a >= 0x41a000 && a < 0x41a400)) return 0xbadf1100u;
     }
     assert(!"unexpected read");
     return 0;
@@ -173,6 +176,10 @@ int main(void)
     assert(run(&m, GP_FALCON, &b) == GP_FALCON_NO_RUN && !m.started && same_state(&m)); n++;
     m = initial; m.boot0 = 0x13000000u;
     assert(run(&m, GP_FALCON, &b) == GP_OK && !m.started && same_state(&m)); n++;
+    m = initial;
+    assert(run(&m, GP_DUMP, &b) == GP_OK && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
+    m = initial; m.secure_block = 1;
+    assert(run(&m, GP_DUMP, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

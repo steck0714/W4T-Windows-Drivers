@@ -144,6 +144,42 @@ out:
     return ok;
 }
 
+/* Log every register in [base, base+len) that is neither zero nor a 0xbadf error. Registers only: the code and data
+ * ports (+0x180..+0x1ff) and the FIFO data register are skipped, so no program memory is ever read out. */
+static void dump_block(const gp_io *io, const char *name, uint32_t base, uint32_t len)
+{
+    static const char hex[] = "0123456789abcdef";
+    char line[] = "reg 00000000";
+    uint32_t off, v, a, i, errors = 0;
+
+    for (off = 0; off < len; off += 4) {
+        if ((off & 0xff) == 0) SAY(name, base + off);       /* printed first: a hang is within this 256 bytes */
+        if (off == 0x64 || (off >= 0x180 && off < 0x200)) continue;
+        a = base + off;
+        v = RD(a);
+        if ((v >> 16) == 0xbadfu) { if (!errors++) SAY("first error value", v); continue; }
+        if (!v) continue;
+        for (i = 0; i < 8; i++) line[4 + i] = hex[(a >> (28 - 4 * i)) & 0xf];
+        SAY(line, v);
+    }
+    SAY("error reads in block", errors);
+}
+
+static void dump(const gp_io *io)
+{
+    uint32_t enable0 = RD(PMC_ENABLE);
+
+    dump_block(io, "dump PMC", BAR0, 0x400);
+    WR(PMC_ENABLE, enable0 | PMC_ENABLE_PMU);
+    US(100);
+    dump_block(io, "dump PMU falcon", PMU, 0x1000);
+    WR(PMC_ENABLE, enable0);
+    SAY("dump: PMC_ENABLE restored", RD(PMC_ENABLE));
+    /* Graphics Falcons are not enabled here; last, so that a hang loses nothing above. */
+    dump_block(io, "dump FECS falcon", BAR0 + 0x409000u, 0x400);
+    dump_block(io, "dump GPCCS falcon", BAR0 + 0x41a000u, 0x400);
+}
+
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
 {
     uint8_t id, vout, dvs, ctrl1, ctrl2, gpio, ame;
@@ -225,7 +261,8 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         if ((*boot0 >> 20) != 0x12bu) SAY("not a GM20B id, skipping the rest", *boot0);
         else {
             inventory(io);
-            if (mode == GP_FALCON && falcon_ping(io)) r = GP_FALCON_NO_RUN;
+            if (mode >= GP_FALCON && falcon_ping(io)) r = GP_FALCON_NO_RUN;
+            if (mode == GP_DUMP) dump(io);
         }
     }
 
