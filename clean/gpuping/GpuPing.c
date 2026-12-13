@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent
+/* SPDX-License-Identifier: GPL-2.0-only
  * UEFI front end of gpuping.c.  Shell:  GpuPing.efi      (checks only, changes nothing)
  *                                       GpuPing.efi go   (power the GPU, read BOOT_0, power it off again)
  * Log: \GpuPing.txt on the volume the app was started from, flushed line by line. */
@@ -22,6 +22,8 @@
 #define CNFG_SEND       (1u << 9)
 #define CNFG_NEW_FSM    (1u << 11)
 #define CNFG_DEBOUNCE   (2u << 12)
+#define LOAD_MSTR       (1u << 0)
+#define LOAD_ALL        ((1u << 5) | (1u << 2) | LOAD_MSTR)   /* as hekate bdk/soc/i2c.c writes it */
 
 static EFI_FILE_PROTOCOL *mLog;
 
@@ -31,8 +33,8 @@ static int Xfer(UINT32 Addr, UINT32 Cnfg)
   UINT32 I;
   MmioWrite32(I2C5 + I2C_ADDR0, Addr);
   MmioWrite32(I2C5 + I2C_CNFG, Cnfg);
-  MmioWrite32(I2C5 + I2C_LOAD, 1);
-  for (I = 0; I < 10000 && (MmioRead32(I2C5 + I2C_LOAD) & 1); I++) gBS->Stall(1);
+  MmioWrite32(I2C5 + I2C_LOAD, LOAD_ALL);
+  for (I = 0; I < 10000 && (MmioRead32(I2C5 + I2C_LOAD) & LOAD_MSTR); I++) gBS->Stall(1);
   if (I == 10000) return -1;
   MmioWrite32(I2C5 + I2C_CNFG, Cnfg | CNFG_SEND);
   gBS->Stall(20);
@@ -107,7 +109,7 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
-  Emit(WantsGo(Li) ? "GpuPing 0.1 (go)\r\n" : "GpuPing 0.1 (dry run; add 'go' to power the GPU)\r\n");
+  Emit(WantsGo(Li) ? "GpuPing 0.2 (go)\r\n" : "GpuPing 0.2 (dry run; add 'go' to power the GPU)\r\n");
   R = gp_run(&Io, WantsGo(Li), &Boot0);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);

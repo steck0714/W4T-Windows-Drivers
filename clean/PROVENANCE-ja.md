@@ -1,18 +1,27 @@
 # 由来の記録（clean/）
 
-**厳密なクリーンルームではありません。** このコードは AI（Claude）が書きました。AI は公開コード（Linux、U-Boot など）を含むデータで
-学習しており、同じ作業の中でこのリポジトリの既存ドライバ（nouveau / hekate / U-Boot 由来を含む）も読んでいます。
-コードの写しは入れていませんが、厳密さが必要な場合は、下の表だけを仕様にして、既存コードを読んでいない人が書き直してください。
+## 方針（2026-12-13 に緩和）
+- **再配布に問題のないコードは、NVIDIA 著作でも使ってよい**（GPL / MIT / BSD などのソース）。そのライセンスの条件は守る。
+- 再配布できないもの、条件がこのプロジェクト（Windows 向け）と合わないものは入れない。
+- NVIDIA のファームウェア（XUSB / GM20B の blob）は入れない。`LICENCE.nvidia` の 2.1.2 は、OSI 承認ライセンスで
+  配布される OS で使う場合に限って再配布を認めているため（確認したのは NetBSD に収録された写し
+  https://nxr.netbsd.org/xref/src/external/nvidia-firmware/tegra/dist/LICENCE.nvidia?a=true 。
+  linux-firmware 側の記載は直接確認していない。法的な助言ではない）。
+
+## gpuping/ の由来とライセンス
+電源投入の順序を、このリポジトリの `test` ブランチにある `TegraGpu/platform/t210_power.c`（GPL-2.0-only。
+hekate / Switchroot nvgpu に基づくと記載）に合わせたので、`gpuping/` の C ソースは **GPL-2.0-only** にしています。
+コードは AI（Claude）が書きました。
 
 | 事実 | 値 | 根拠 |
 |---|---|---|
-| HIDREV の位置と T210 の値 | 0x70000804, 0x2110 系 | 実機の GpuProbe / XusbProbe ログ |
+| HIDREV の位置と T210 の値 | 0x70000804, 0x2110 系 | 実機ログ、`t210_power.c` |
 | 起動時の GPU の状態 | CAR X bit24 がリセット中、PMC 0x7000E6D4 = 1 | GpuProbe 1.1 ログ（2026-12-12） |
-| GPU レール | I2C5 0x1C, ID1=0x12, VOUT=0x3F（停止、1.0 V） | 同上 |
-| レールの EN ピン | MAX77620 GPIO6（0x3C の reg 0x3C）= 0x02 | 同上（ピンの割り当て自体は公開の基板情報という知識） |
-| CAR の SET/CLR レジスタ、PLLP_OUT5、I2C コントローラの通常モード | gpuping.c / GpuPing.c 参照 | AI の知識（**実機未確認**） |
-| PLLP_OUT5 の 204 MHz 設定値 0x02070000 | | AI の知識（**実機未確認**） |
-| GPU の BOOT_0（BAR0 + 0） | GM20B は 0x12B で始まる | envytools（MIT、解析による文書）の PMC.ID という知識 |
+| GPU レール | I2C5 0x1C, ID1=0x12, VOUT=0x3F（停止、1.0 V）、DVS=0xBF | 同上 |
+| レールの EN ピン | MAX77620 GPIO6（0x3C の reg 0x3C）、有効化は 0x09 | 実機ログ、`t210_power.c` |
+| レール使用中の CONTROL1/2 | 0xB0 / 0xC1 | `t210_power.c`、hekate `max7762x` |
+| CAR のレジスタ、PLLP_OUT5=0x02070000、クランプ、リセット解除の順序 | | `t210_power.c` と照合 |
+| I2C コントローラの通常モード、CONFIG_LOAD | | hekate `bdk/soc/i2c.c` と照合 |
+| GPU の BOOT_0（BAR0 + 0） | GM20B は 0x12B で始まる | envytools の PMC.ID という AI の知識（**実機未確認**） |
 
-禁止: NVIDIA 著作のソースの取り込み、ファームウェアの blob、L4T / Switchroot からのファイル。
-追加するときは、この表に根拠を書くこと。
+照合は「既存コードと一致する」ことの確認で、この `GpuPing` 自体は実機で動かしていません。

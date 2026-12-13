@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: BSD-2-Clause-Patent
+/* SPDX-License-Identifier: GPL-2.0-only
  * GpuPing core: wake the Tegra210 GPU, read NV_PMC BOOT_0, put everything back. No firmware blobs.
  * No OS or UEFI dependency: the caller supplies register, I2C, delay and log functions. See ../PROVENANCE-ja.md. */
 #ifndef GPUPING_H
