@@ -127,6 +127,43 @@ static enum tg_gpu_frontend_result finish(const struct tg_gpu_power_io *io,
     return finish_checked(io, s, result, NULL);
 }
 
+/* PRI (register) ring bring-up for the GPC/FBP/LTC stations.
+ *
+ * Same register sequence as Linux nouveau gk20a_privring_init_privring_ring()
+ * and nvgpu gk20a_reset_priv_ring(). Measured on an Erista console with
+ * GpuPing 0.7 (clean/gpuping/RESULTS-ja.md, 2026-12-13): with only the FECS
+ * engine enabled and no ring start, every GPCCS register reads 0xBADF3000
+ * (FALCON_DID_NOT_RUN); after this sequence both FECS and GPCCS run code.
+ * The old start wrote just 0x12004c/0x122204, which leaves the GPC stations
+ * unreachable and with the default short station timeout.
+ *
+ * Runs while GPCPLL is still bypassed (tg_gpu_clock_start comes later), so
+ * the bypass divider in gpc2clk_out is cleared here, not by the clock code.
+ * A dead bus (all ones) is left alone; finish() reports it as a PRI fault.
+ */
+static void start_priv_ring(const struct tg_gpu_power_io *io)
+{
+    uint32_t out = get(io, 0x137250), enable = get(io, 0x200);
+    if (out != UINT32_MAX) put(io, 0x137250, out & ~0x3fu);
+    if (enable != UINT32_MAX) {
+        put(io, 0x200, enable & ~0x20u);   /* PMC_ENABLE bit 5: PRIV_RING */
+        io->delay_us(io->context, 20);
+        put(io, 0x200, enable | 0x20u);
+    }
+    put(io, 0x12004c, 4);                  /* enumerate and start the ring */
+    put(io, 0x122204, 2);                  /* SYS decode config */
+    (void)get(io, 0x122204);
+    /* Longer station timeouts: SYS, GPC and FBP master config. */
+    put(io, 0x122354, 0x800);
+    put(io, 0x128328, 0x800);
+    put(io, 0x124320, 0x800);
+    io->delay_us(io->context, 20);
+    io->delay_us(io->context, 20);
+    io->delay_us(io->context, 20);
+    io->delay_us(io->context, 20);
+    io->delay_us(io->context, 20);         /* 100 us in 20 us steps */
+}
+
 enum tg_gpu_frontend_result tg_gpu_frontend_start(const struct tg_gpu_power_io *io,
     const struct tg_gpu_power *power, struct tg_gpu_frontend_status *s)
 {
@@ -136,8 +173,7 @@ enum tg_gpu_frontend_result tg_gpu_frontend_start(const struct tg_gpu_power_io *
     /* Poll local fault sources; never enable the CPU IRQ lines in this probe. */
     put(io, 0x140, 0); put(io, 0x144, 0);
     put(io, 0x1100, 0xe); put(io, 0x1140, 0xe);
-    put(io, 0x12004c, 4); put(io, 0x122204, 2);
-    io->delay_us(io->context, 10);
+    start_priv_ring(io);
     return finish(io, s, TG_GPU_FE_OK);
 }
 

@@ -11,7 +11,7 @@ static uint32_t fault_on;
 static unsigned l2_flushes, l2_invalidations;
 static uint32_t fail_l2;
 static uint32_t ignore_write;
-static unsigned ce_delays, pri_timeout_reads;
+static unsigned ce_delays, pri_timeout_reads, pmc_writes, ring_cmds;
 static uint32_t read32(void *ctx, uint32_t address)
 {
     uint32_t reg = address - 0x57000000;
@@ -38,6 +38,12 @@ static void write32(void *ctx, uint32_t address, uint32_t value)
     if (reg == 0x106f28) assert((regs[0x200/4]&0x200000) && ce_delays==1 && value==0x7fe);
     if (reg >= 0x400000)
         assert((regs[0x200 / 4] & 0x18001000) == 0x18001000);
+    if (reg == 0x200) ++pmc_writes;
+    if (reg == 0x137250) assert(!(value & 0x3f) && !pmc_writes && !ring_cmds);
+    /* GpuPing 0.7 (Erista): the ring starts only after PRIV_RING (PMC bit 5) was cycled. */
+    if (reg == 0x12004c) { assert(value == 4 && pmc_writes == 2 && (regs[0x200 / 4] & 0x20)); ++ring_cmds; }
+    if (reg == 0x122204) assert(value == 2 && ring_cmds == 1);
+    if (reg == 0x122354 || reg == 0x128328 || reg == 0x124320) assert(value == 0x800 && ring_cmds == 1);
     if (reg == 0x140 || reg == 0x144) { assert(value == 0); ++irq_masked; }
     if (reg == 0x1140) assert(irq_masked == 2 && value == 0xe);
     if (reg == 0x1100) { regs[reg / 4] &= ~value; return; }
@@ -67,7 +73,7 @@ static void reset(void)
     fault_on = UINT32_MAX;
     ignore_write = UINT32_MAX;
     fail_l2 = l2_flushes = l2_invalidations = 0;
-    ce_delays = pri_timeout_reads = 0;
+    ce_delays = pri_timeout_reads = pmc_writes = ring_cmds = 0;
     regs[0x22454 / 4] = regs[0x12006c / 4] = 1;
     regs[0x21434 / 4] = 1;
     regs[0x140518 / 4] = 0xa0;
@@ -82,7 +88,11 @@ int main(void)
     reset();
     assert(tg_gpu_frontend_start(&io, &power, &s) == TG_GPU_FE_ARGUMENT && !writes);
     power.owned = power.ready = true;
+    regs[0x200 / 4] = 0xc0012020; regs[0x137250 / 4] = 0x8110003f;  /* values read by GpuPing on hardware */
     assert(tg_gpu_frontend_start(&io, &power, &s) == TG_GPU_FE_OK);
+    assert(regs[0x137250 / 4] == 0x81100000 && regs[0x200 / 4] == 0xc0012020);
+    assert(pmc_writes == 2 && ring_cmds == 1 && regs[0x122204 / 4] == 2);
+    assert(regs[0x122354 / 4] == 0x800 && regs[0x128328 / 4] == 0x800 && regs[0x124320 / 4] == 0x800);
     assert(tg_gpu_frontend_fifo(&io, &power, &s) == TG_GPU_FE_OK);
     assert(regs[0x2a04 / 4] == 0xbfffffff && regs[0x4012c / 4] == UINT32_MAX);
     assert(tg_gpu_frontend_memory(&io, &power, &s) == TG_GPU_FE_OK);
