@@ -1,0 +1,32 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent
+ * GpuPing core: wake the Tegra210 GPU, read NV_PMC BOOT_0, put everything back. No firmware blobs.
+ * No OS or UEFI dependency: the caller supplies register, I2C, delay and log functions. See ../PROVENANCE-ja.md. */
+#ifndef GPUPING_H
+#define GPUPING_H
+#include <stdint.h>
+
+typedef struct gp_io {
+    void *ctx;
+    uint32_t (*read32)(void *ctx, uint32_t addr);
+    void (*write32)(void *ctx, uint32_t addr, uint32_t value);
+    int (*i2c_read)(void *ctx, uint8_t dev, uint8_t reg, uint8_t *value);   /* 0 = ok */
+    int (*i2c_write)(void *ctx, uint8_t dev, uint8_t reg, uint8_t value);   /* 0 = ok */
+    void (*delay_us)(void *ctx, uint32_t us);
+    void (*log)(void *ctx, const char *msg, uint32_t value);   /* called BEFORE each risky step */
+} gp_io;
+
+typedef enum {
+    GP_OK = 0,
+    GP_CHECKS_PASSED,     /* dry run: nothing was changed */
+    GP_WRONG_SOC,
+    GP_NOT_IDLE,          /* GPU is not in reset + clamped: somebody else owns it */
+    GP_CLOCK_OFF,         /* I2C5 controller clock is off */
+    GP_PMIC_MISMATCH,     /* regulator does not look like what was measured on the console */
+    GP_WRITE_FAILED,      /* a write did not read back */
+    GP_NO_ANSWER,         /* BOOT_0 read back as all ones / zero */
+    GP_RESTORE_FAILED     /* power state could not be put back: power the console off */
+} gp_result;
+
+gp_result gp_run(const gp_io *io, int go, uint32_t *boot0);
+const char *gp_result_name(gp_result r);
+#endif

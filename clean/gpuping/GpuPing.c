@@ -1,0 +1,117 @@
+/* SPDX-License-Identifier: BSD-2-Clause-Patent
+ * UEFI front end of gpuping.c.  Shell:  GpuPing.efi      (checks only, changes nothing)
+ *                                       GpuPing.efi go   (power the GPU, read BOOT_0, power it off again)
+ * Log: \GpuPing.txt on the volume the app was started from, flushed line by line. */
+#include <Uefi.h>
+#include <Library/UefiLib.h>
+#include <Library/UefiBootServicesTableLib.h>
+#include <Library/IoLib.h>
+#include <Library/PrintLib.h>
+#include <Library/BaseLib.h>
+#include <Protocol/LoadedImage.h>
+#include <Protocol/SimpleFileSystem.h>
+#include "gpuping.h"
+
+#define I2C5            0x7000d000u
+#define I2C_CNFG        0x00
+#define I2C_ADDR0       0x04
+#define I2C_DATA1       0x0c
+#define I2C_STATUS      0x1c
+#define I2C_LOAD        0x8c
+#define CNFG_READ       (1u << 6)
+#define CNFG_SEND       (1u << 9)
+#define CNFG_NEW_FSM    (1u << 11)
+#define CNFG_DEBOUNCE   (2u << 12)
+
+static EFI_FILE_PROTOCOL *mLog;
+
+/* One transfer of 1 or 2 bytes, normal (non packet) mode. */
+static int Xfer(UINT32 Addr, UINT32 Cnfg)
+{
+  UINT32 I;
+  MmioWrite32(I2C5 + I2C_ADDR0, Addr);
+  MmioWrite32(I2C5 + I2C_CNFG, Cnfg);
+  MmioWrite32(I2C5 + I2C_LOAD, 1);
+  for (I = 0; I < 10000 && (MmioRead32(I2C5 + I2C_LOAD) & 1); I++) gBS->Stall(1);
+  if (I == 10000) return -1;
+  MmioWrite32(I2C5 + I2C_CNFG, Cnfg | CNFG_SEND);
+  gBS->Stall(20);
+  for (I = 0; I < 10000 && (MmioRead32(I2C5 + I2C_STATUS) & 0x100); I++) gBS->Stall(1);
+  return (I == 10000 || (MmioRead32(I2C5 + I2C_STATUS) & 0xf)) ? -1 : 0;
+}
+
+static int I2cRead(void *C, uint8_t Dev, uint8_t Reg, uint8_t *Value)
+{
+  EFI_TPL Old = gBS->RaiseTPL(TPL_NOTIFY);   /* keep the firmware's fan / PMIC timers off the bus */
+  int R;
+  MmioWrite32(I2C5 + I2C_DATA1, Reg);
+  R = Xfer((UINT32)Dev << 1, CNFG_NEW_FSM | CNFG_DEBOUNCE);
+  if (R == 0) R = Xfer(((UINT32)Dev << 1) | 1, CNFG_NEW_FSM | CNFG_DEBOUNCE | CNFG_READ);
+  if (R == 0) *Value = (uint8_t)MmioRead32(I2C5 + I2C_DATA1);
+  gBS->RestoreTPL(Old);
+  return R;
+}
+
+static int I2cWrite(void *C, uint8_t Dev, uint8_t Reg, uint8_t Value)
+{
+  EFI_TPL Old = gBS->RaiseTPL(TPL_NOTIFY);
+  int R;
+  MmioWrite32(I2C5 + I2C_DATA1, (UINT32)Reg | ((UINT32)Value << 8));
+  R = Xfer((UINT32)Dev << 1, CNFG_NEW_FSM | CNFG_DEBOUNCE | (1u << 1));   /* length 2 */
+  gBS->RestoreTPL(Old);
+  return R;
+}
+
+static uint32_t Rd32(void *C, uint32_t A) { return MmioRead32(A); }
+static void Wr32(void *C, uint32_t A, uint32_t V) { MmioWrite32(A, V); MemoryFence(); }
+static void Delay(void *C, uint32_t Us) { gBS->Stall(Us); }
+
+static void Emit(CONST CHAR8 *Line)
+{
+  UINTN N = AsciiStrLen(Line);
+  Print(L"%a", Line);
+  if (mLog) { mLog->Write(mLog, &N, (VOID *)Line); mLog->Flush(mLog); }
+}
+
+static void Log(void *C, const char *Msg, uint32_t V)
+{
+  CHAR8 Line[160];
+  AsciiSPrint(Line, sizeof(Line), "%a : 0x%08x\r\n", Msg, V);
+  Emit(Line);
+}
+
+static BOOLEAN WantsGo(EFI_LOADED_IMAGE_PROTOCOL *Li)
+{
+  CONST CHAR16 *S = Li->LoadOptions;
+  UINTN I, N = Li->LoadOptionsSize / sizeof(CHAR16);
+  if (!S) return FALSE;
+  for (I = 1; I + 2 <= N; I++)
+    if (S[I - 1] == L' ' && S[I] == L'g' && S[I + 1] == L'o' && (I + 2 == N || S[I + 2] == 0 || S[I + 2] == L' ')) return TRUE;
+  return FALSE;
+}
+
+EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
+{
+  EFI_LOADED_IMAGE_PROTOCOL *Li;
+  EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
+  EFI_FILE_PROTOCOL *Root = NULL;
+  gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log };
+  uint32_t Boot0;
+  gp_result R;
+  CHAR8 Line[160];
+  EFI_STATUS S = gBS->HandleProtocol(Image, &gEfiLoadedImageProtocolGuid, (VOID **)&Li);
+
+  if (EFI_ERROR(S)) return S;
+  if (!EFI_ERROR(gBS->HandleProtocol(Li->DeviceHandle, &gEfiSimpleFileSystemProtocolGuid, (VOID **)&Fs)) &&
+      !EFI_ERROR(Fs->OpenVolume(Fs, &Root))) {
+    if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
+    if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
+  }
+  Emit(WantsGo(Li) ? "GpuPing 0.1 (go)\r\n" : "GpuPing 0.1 (dry run; add 'go' to power the GPU)\r\n");
+  R = gp_run(&Io, WantsGo(Li), &Boot0);
+  AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
+  Emit(Line);
+  if (mLog) mLog->Close(mLog);
+  if (Root) Root->Close(Root);
+  return (R == GP_OK || R == GP_CHECKS_PASSED) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
+}
