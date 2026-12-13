@@ -9,8 +9,9 @@
 | USB（EHCI, 0x7D000000） | 可（実機の USB キーボードで動作実績あり） | 既定の bl33（EhciDxeTegra）。Windows は標準 EHCI ドライバ（ACPI `PNP0D20`、実機未確認） |
 | USB（XUSB / xHCI） | **不可**（内蔵マイコンがファームを実行して初めて xHCI になる） | 使わない（`--woa` を付けない） |
 | 画面（ディスプレイコントローラ） | 可（UEFI の GOP で表示中） | そのまま |
-| GPU の電源投入と応答確認 | 可能と見込む（実機未確認） | `gpuping/` |
-| GPU の 3D / 計算 | **不可**（署名付きファームが必要で、同梱して配れない） | 対象外 |
+| GPU の電源投入と応答確認 | 可（Erista 1 台で確認。`gpuping/RESULTS-ja.md`） | `gpuping/` |
+| GPU の Falcon（PMU / FECS / GPCCS）で自作コード | 可（同上。GPCCS はリング初期化後） | `gpuping/` |
+| GPU の 3D / 計算 | **未確定**（署名付きファームは同梱して配れない。自作コードでどこまで触れるかは未確認） | 対象外 |
 
 XhciDxe（EDK2、BSD-2-Clause-Patent）自体はきれいですが、相手のコントローラがファーム無しでは応答しないため、XUSB は叩けません。
 EHCI では USB 3 の速度は出ません（USB 2.0 まで）。
@@ -32,7 +33,7 @@ EHCI では USB 3 の速度は出ません（USB 2.0 まで）。
 - `RESTORE_FAILED` が出た場合も電源を切る。
 - **電源レールを操作するコードです。** 模擬ハードでしか試していないので、実行は自己責任で、充電器をつないで行ってください。
 
-ビルド: `./build.sh` のあと `clean/gpuping/build.sh`（ホストテスト → AArch64 ビルド → QEMU で対象外機種の拒否を確認）。
+ビルド: Actions の `build-gpuping`（Artifacts の `gpuping`）、または `./build.sh` のあと `clean/gpuping/build.sh`（ホストテスト → AArch64 ビルド → QEMU で対象外機種の拒否を確認）。
 
 ## ライセンス上の注意（今の配布物について）
 - `bl33.bin` には NVIDIA 著作（GPL-2.0 / 2.0+）のコードがすでに含まれます。一覧は `LICENSE-AUDIT-ja.md`。

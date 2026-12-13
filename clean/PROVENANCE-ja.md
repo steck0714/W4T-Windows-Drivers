@@ -22,9 +22,9 @@ hekate / Switchroot nvgpu に基づくと記載）に合わせたので、`gpupi
 | レール使用中の CONTROL1/2 | 0xB0 / 0xC1 | `t210_power.c`、hekate `max7762x` |
 | CAR のレジスタ、PLLP_OUT5=0x02070000、クランプ、リセット解除の順序 | | `t210_power.c` と照合 |
 | I2C コントローラの通常モード、CONFIG_LOAD | | hekate `bdk/soc/i2c.c` と照合 |
-| GPU の BOOT_0（BAR0 + 0） | GM20B は 0x12B で始まる | envytools の PMC.ID という AI の知識（**実機未確認**） |
+| GPU の BOOT_0（BAR0 + 0） | GM20B は 0x12B で始まる | envytools の PMC.ID という AI の知識（実機で `0x12B000A1` を確認、`gpuping/RESULTS-ja.md`） |
 
-照合は「既存コードと一致する」ことの確認で、この `GpuPing` 自体は実機で動かしていません。
+照合は「既存コードと一致する」ことの確認です。`GpuPing` 0.7 の実機結果は `gpuping/RESULTS-ja.md`（Erista 1 台）。
 
 ## 使用している第三者のコード
 | ファイル | 由来 | ライセンス |
