@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Build every driver and the control center, then make the files for one
   GitHub release:
