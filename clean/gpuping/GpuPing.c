@@ -4,6 +4,7 @@
  *                                       GpuPing.efi info   (go + list the GPU's engines, read only)
  *                                       GpuPing.efi falcon (info + run our own program on the PMU Falcon)
  *                                       GpuPing.efi dump   (falcon + log the Falcon registers)
+ *                                       GpuPing.efi fecs   (info + run our program on the graphics Falcons)
  * Log: \GpuPing.txt on the volume the app was started from, flushed line by line. */
 #include <Uefi.h>
 #include <Library/UefiLib.h>
@@ -115,9 +116,9 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
-  Mode = HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_DUMP ? "GpuPing 0.5 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.5 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.5 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.5 (go)\r\n" : "GpuPing 0.5 (dry run; add 'go', 'info', 'falcon' or 'dump')\r\n");
+  Mode = HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
+  Emit(Mode == GP_FECS ? "GpuPing 0.6 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.6 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.6 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.6 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.6 (go)\r\n" : "GpuPing 0.6 (dry run; add 'go', 'info', 'falcon', 'dump' or 'fecs')\r\n");
   R = gp_run(&Io, Mode, &Boot0);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);

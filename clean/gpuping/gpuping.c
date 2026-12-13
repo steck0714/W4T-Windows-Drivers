@@ -36,20 +36,23 @@
 #define BAR0            GPU_BOOT_0
 #define PMC_ENABLE      (BAR0 + 0x000200u)
 #define PMC_ENABLE_PMU  (1u << 13)
+#define PMC_ENABLE_GR   (1u << 12)
 #define PTOP_INFO       (BAR0 + 0x022700u)    /* 64 words describing the engines */
-#define PMU             (BAR0 + 0x10a000u)    /* the Falcon we try to use */
-#define FLCN_UC_CTRL    (PMU + 0x100)         /* bit1 start, bit4 stopped, bit6 start via +0x130 */
-#define FLCN_ENTRY      (PMU + 0x104)
-#define FLCN_CAPS       (PMU + 0x108)
-#define FLCN_DMACTL     (PMU + 0x10c)         /* bits 2:1 = memory scrubbing */
-#define FLCN_CAPS2      (PMU + 0x12c)         /* bits 3:0 = Falcon version */
-#define FLCN_UC_CTRL_A  (PMU + 0x130)
-#define FLCN_IMEMC      (PMU + 0x180)
-#define FLCN_IMEMD      (PMU + 0x184)
-#define FLCN_IMEMT      (PMU + 0x188)
-#define FLCN_DMEMC      (PMU + 0x1c0)
-#define FLCN_DMEMD      (PMU + 0x1c4)
-#define FLCN_SCTL       (PMU + 0x240)         /* security status, logged only */
+#define PMU             (BAR0 + 0x10a000u)    /* Falcon of the power management unit */
+#define FECS            (BAR0 + 0x409000u)    /* graphics front end Falcon */
+#define GPCCS           (BAR0 + 0x41a000u)    /* per-cluster graphics Falcon */
+#define FLCN_UC_CTRL    (base + 0x100)         /* bit1 start, bit4 stopped, bit6 start via +0x130 */
+#define FLCN_ENTRY      (base + 0x104)
+#define FLCN_CAPS       (base + 0x108)
+#define FLCN_DMACTL     (base + 0x10c)         /* bits 2:1 = memory scrubbing */
+#define FLCN_CAPS2      (base + 0x12c)         /* bits 3:0 = Falcon version */
+#define FLCN_UC_CTRL_A  (base + 0x130)
+#define FLCN_IMEMC      (base + 0x180)
+#define FLCN_IMEMD      (base + 0x184)
+#define FLCN_IMEMT      (base + 0x188)
+#define FLCN_DMEMC      (base + 0x1c0)
+#define FLCN_DMEMD      (base + 0x1c4)
+#define FLCN_SCTL       (base + 0x240)         /* security status, logged only */
 #define PING_IN         0x11112222u
 #define PING_ADD        0x57344321u
 
@@ -95,23 +98,27 @@ static void inventory(const gp_io *io)
 }
 
 /* Returns 0 if our program ran and left the right answer. Restores PMC_ENABLE; the caller then cuts power. */
-static int falcon_ping(const gp_io *io)
+static int falcon_ping(const gp_io *io, uint32_t base, uint32_t engine)
 {
     uint32_t enable0 = RD(PMC_ENABLE), v, i, k, in, out;
     int ok = -1;
 
-    SAY("falcon: enable PMU", enable0 | PMC_ENABLE_PMU);
-    WR(PMC_ENABLE, enable0 | PMC_ENABLE_PMU);
+    SAY("falcon: target", base);
+    SAY("falcon: enable engine", enable0 | engine);
+    WR(PMC_ENABLE, enable0 | engine);
     v = RD(PMC_ENABLE);
-    if (!(v & PMC_ENABLE_PMU)) { SAY("falcon: PMU did not enable", v); goto out; }
+    if (!(v & engine)) { SAY("falcon: engine did not enable", v); goto out; }
     for (i = 0; i < 1000 && (RD(FLCN_DMACTL) & 6u); i++) US(10);
-    SAY("falcon: reading PMU registers", PMU);
+    SAY("falcon: reading registers", base);
     SAY("falcon DMACTL", RD(FLCN_DMACTL));
     SAY("falcon CAPS", RD(FLCN_CAPS));
     SAY("falcon CAPS2", v = RD(FLCN_CAPS2));
     SAY("falcon SCTL", RD(FLCN_SCTL));
     SAY("falcon UC_CTRL", RD(FLCN_UC_CTRL));
-    if ((v >> 16) == 0xbadfu || (v & 0xfu) != 5u || i == 1000) { SAY("falcon: not a ready v5, not loading", v); goto out; }
+    if ((v >> 16) == 0xbadfu || (v & 0xfu) < 5u || (v & 0xfu) > 6u || i == 1000) {
+        SAY("falcon: not a ready v5/v6, not loading", v);
+        goto out;
+    }
 
     SAY("falcon: load our program, bytes", (uint32_t)sizeof(ping_code));
     WR(FLCN_IMEMC, 1u << 24);                /* address 0, auto increment */
@@ -263,7 +270,11 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         if ((*boot0 >> 20) != 0x12bu) SAY("not a GM20B id, skipping the rest", *boot0);
         else {
             inventory(io);
-            if (mode >= GP_FALCON && falcon_ping(io)) r = GP_FALCON_NO_RUN;
+            if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
+            if (mode == GP_FECS) {     /* try both, whatever the first one does */
+                if (falcon_ping(io, FECS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;
+                if (falcon_ping(io, GPCCS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;
+            }
             if (mode == GP_DUMP) dump(io);
         }
     }

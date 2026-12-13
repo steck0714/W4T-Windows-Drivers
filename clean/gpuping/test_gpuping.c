@@ -13,11 +13,11 @@ typedef struct {
     uint8_t dvs, ctrl1, ctrl2;
     int gated_release;   /* reset was released while the gate clock was stopped */
     uint32_t pmc_en, imem[64], dmem[2];
-    int iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
+    int gr_started, iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 1, 0, 5, 0 };
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 1, 0, 5, 0 };
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -40,8 +40,11 @@ static uint32_t rd(void *c, uint32_t a)
         a -= 0x57000000;
         if (a == 0x200) return m->pmc_en;
         if (a >= 0x22700 && a < 0x22800) return a == 0x22700 ? 0x80000001u : 0;
-        if (a >= 0x10a000) {
-            if (!(m->pmc_en & (1u << 13))) return 0xbadf1000u;
+        if ((a >= 0x409000 && a < 0x40a000) || (a >= 0x41a000 && a < 0x41b000)) {
+            if (!(m->pmc_en & (1u << 12))) return 0xbadf1100u;
+            a = 0x10a000 + (a & 0xfff);
+        } else if (a >= 0x10a000 && !(m->pmc_en & (1u << 13))) return 0xbadf1000u;
+        if (a >= 0x10a000 && a < 0x10b000) {
             switch (a - 0x10a000) {
             case 0x100: return m->stopped ? 0x10 : 0;
             case 0x108: return 0x00000180;
@@ -50,10 +53,9 @@ static uint32_t rd(void *c, uint32_t a)
             case 0x240: return 0;
             case 0x1c4: return m->dmem[m->dport++ & 1];
             }
-            if (a < 0x10b000) return 0;
+            return 0;
         }
         if (a < 0x400) return 0;
-        if ((a >= 0x409000 && a < 0x409400) || (a >= 0x41a000 && a < 0x41a400)) return 0xbadf1100u;
     }
     assert(!"unexpected read");
     return 0;
@@ -63,6 +65,11 @@ static void wr(void *c, uint32_t a, uint32_t v)
     model *m = c;
     if (a == 0x7000e6d4 && !(v & 1) && !powered(m)) m->forbidden++;   /* unclamp with the rail off */
     if (dropped(m)) return;
+    if ((a >= 0x57409000 && a < 0x5740a000) || (a >= 0x5741a000 && a < 0x5741b000)) {
+        assert(m->pmc_en & (1u << 12));
+        if ((a & 0xfff) == 0x100) m->gr_started++;
+        a = 0x5710a000 + (a & 0xfff);
+    }
     switch (a) {
     case 0x60006284: m->clk_x |= v; break;
     case 0x60006288: m->clk_x &= ~v; break;
@@ -180,6 +187,10 @@ int main(void)
     assert(run(&m, GP_DUMP, &b) == GP_OK && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
     m = initial; m.secure_block = 1;
     assert(run(&m, GP_DUMP, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
+    m = initial;
+    assert(run(&m, GP_FECS, &b) == GP_OK && m.gr_started == 2 && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
+    m = initial; m.secure_block = 1;
+    assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 2 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

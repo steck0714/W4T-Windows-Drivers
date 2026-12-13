@@ -37,3 +37,8 @@ hekate / Switchroot nvgpu に基づくと記載）に合わせたので、`gpupi
 
 NVIDIA のファームウェアは使いません。PRI リングの初期化（nouveau では NVIDIA 著作のファイルにある）は入れていないので、
 PMU のレジスタが `0xbadf....` と読める場合は、それが原因の可能性があります。
+
+## 実機の結果（2026-12-13、GpuPing 0.5）
+BOOT_0 = 0x12B000A1。PMU Falcon は版 5、コード 24KiB、データ 24KiB。自作の `falcon_ping.asm` が動作し、
+期待値 0x68456543 を返した。エンジン一覧は GR（0x400000）と CE2（0x106000）。
+
