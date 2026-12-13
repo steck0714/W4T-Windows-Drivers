@@ -15,6 +15,8 @@ GitHub Actions の `build-winxremapflt` の成果物を展開し、SD を PC に
 
     powershell -ExecutionPolicy Bypass -File .\Install-WinxRemapFlt.ps1 -Windows E:
 
+導入前に SD 上の BCD を調べ、`testsigning Yes` でなければ何もせず止まります(無視する場合は `-Force`)。
+
 起動しなくなった場合は、同じコマンドに `-Uninstall` を付けて外します。変更前の SYSTEM ハイブは
 `SYSTEM.before-winxremap` として残ります。テスト署名なので、BCD の `testsigning Yes` が必要です。
 

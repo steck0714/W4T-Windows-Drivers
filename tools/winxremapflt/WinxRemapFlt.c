@@ -66,6 +66,7 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI PreCreate(PFLT_CALLBACK_DATA Data, PCFLT
     PWCHAR target;
     ULONG restBytes, total;
     NTSTATUS status;
+    BOOLEAN targetDirectory;
 
     UNREFERENCED_PARAMETER(Context);
     if (FlagOn(Data->Iopb->OperationFlags, SL_OPEN_PAGING_FILE) ||
@@ -73,8 +74,16 @@ static FLT_PREOP_CALLBACK_STATUS FLTAPI PreCreate(PFLT_CALLBACK_DATA Data, PCFLT
         FlagOn(Obj->FileObject->Flags, FO_VOLUME_OPEN))
         return FLT_PREOP_SUCCESS_NO_CALLBACK;
 
-    if (!NT_SUCCESS(FltGetFileNameInformation(Data, FLT_FILE_NAME_OPENED | FLT_FILE_NAME_QUERY_DEFAULT, &name)))
-        return FLT_PREOP_SUCCESS_NO_CALLBACK;
+    /* SL_OPEN_TARGET_DIRECTORY is the open that precedes a rename or hard link.  With the flag set the name comes back
+     * without its last component, and replacing the file object's name with that would move the target elsewhere.  Ask
+     * for the full name with the flag cleared (kept out of the name cache), then put it back, as SimRep does. */
+    targetDirectory = BooleanFlagOn(Data->Iopb->OperationFlags, SL_OPEN_TARGET_DIRECTORY);
+    if (targetDirectory) ClearFlag(Data->Iopb->OperationFlags, SL_OPEN_TARGET_DIRECTORY);
+    status = FltGetFileNameInformation(Data, FLT_FILE_NAME_OPENED |
+                                       (targetDirectory ? FLT_FILE_NAME_QUERY_FILESYSTEM_ONLY : FLT_FILE_NAME_QUERY_DEFAULT),
+                                       &name);
+    if (targetDirectory) SetFlag(Data->Iopb->OperationFlags, SL_OPEN_TARGET_DIRECTORY);
+    if (!NT_SUCCESS(status)) return FLT_PREOP_SUCCESS_NO_CALLBACK;
     if (!NT_SUCCESS(FltParseFileNameInformation(name)) || name->Name.Length < name->Volume.Length)
         goto pass;
     restBytes = name->Name.Length - name->Volume.Length;

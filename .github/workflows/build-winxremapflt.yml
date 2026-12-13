@@ -78,6 +78,24 @@ jobs:
           if ($q -notmatch 'Start\s+REG_DWORD\s+0x0' -or $q -notmatch '135555\.5') { throw 'service key wrong' }
           .\out\Install-WinxRemapFlt.ps1 -Windows $fake -Uninstall
           if (Test-Path "$fake\Windows\System32\drivers\WinxRemapFlt.sys") { throw 'sys not removed' }
+          # removing what is not there must also succeed
+          .\out\Install-WinxRemapFlt.ps1 -Windows $fake -Uninstall
+          # a card whose BCD lacks testsigning is refused; with testsigning it is accepted
+          $vol = "$env:RUNNER_TEMP\card"
+          New-Item -ItemType Directory "$vol\EFI\Microsoft\Boot" -Force | Out-Null
+          bcdedit /createstore "$vol\EFI\Microsoft\Boot\BCD"
+          bcdedit /store "$vol\EFI\Microsoft\Boot\BCD" /create '{bootmgr}'
+          subst R: $vol
+          try {
+            $refused = $false
+            try { .\out\Install-WinxRemapFlt.ps1 -Windows $fake } catch { $refused = "$_" -match 'testsigning is not on' }
+            if (-not $refused) { throw 'installed without testsigning' }
+            $id = (bcdedit /store R:\EFI\Microsoft\Boot\BCD /create /application osloader /d t | Out-String) -replace '(?s).*(\{[0-9a-f-]+\}).*','$1'
+            bcdedit /store R:\EFI\Microsoft\Boot\BCD /set $id testsigning on
+            if ($LASTEXITCODE) { throw 'bcdedit set' }
+            .\out\Install-WinxRemapFlt.ps1 -Windows $fake
+            .\out\Install-WinxRemapFlt.ps1 -Windows $fake -Uninstall
+          } finally { subst R: /d }
       - uses: actions/upload-artifact@v4
         with:
           name: WinxRemapFlt
