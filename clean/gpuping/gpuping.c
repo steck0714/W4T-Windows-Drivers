@@ -60,6 +60,37 @@
 static const uint8_t ping_code[] = { 0x01, 0x00, 0x98, 0x12, 0x00, 0x43, 0x21, 0x43, 0xf1, 0x33, 0x34, 0x57,
                                      0xbc, 0x23, 0x20, 0xb5, 0x12, 0x01, 0xf8, 0x02 };
 
+/* falcon_mmio.asm, fuc5 encoding */
+static const uint8_t mmio_code[] = {
+    0x00, 0x00, 0x49, 0x00, 0x42, 0xcf, 0x98, 0x00, 0xb5, 0x08, 0x02, 0x98,
+    0x01, 0x00, 0x02, 0x10, 0x98, 0x23, 0x00, 0x98, 0x24, 0x01, 0x85, 0x00,
+    0xcc, 0x00, 0xf0, 0x53, 0x01, 0xf6, 0x54, 0x00, 0xf0, 0x39, 0x1f, 0x85,
+    0x00, 0xca, 0x00, 0xf0, 0x53, 0x01, 0xf6, 0x53, 0x00, 0x46, 0x00, 0x40,
+    0xcf, 0x57, 0x00, 0xc8, 0x78, 0x1f, 0xf4, 0x0b, 0x09, 0xb6, 0x62, 0x01,
+    0xf4, 0x1b, 0xf4, 0x46, 0x00, 0x01, 0xb6, 0x62, 0x01, 0xf4, 0x1b, 0xfd,
+    0x89, 0x00, 0xcb, 0x00, 0xf0, 0x93, 0x01, 0xcf, 0x98, 0x00, 0xb5, 0x28,
+    0x02, 0xb5, 0x27, 0x03, 0xb6, 0x20, 0x10, 0x98, 0x09, 0x01, 0xb6, 0x90,
+    0x01, 0xb5, 0x09, 0x01, 0xb6, 0x12, 0x01, 0xf4, 0x1b, 0xa9, 0xf8, 0x02
+};
+#define MMIO_WRITE      0x40000000u
+
+/* Register offsets from BOOT_0 that each Falcon is asked to reach; MMIO_WRITE marks a write of .value.
+ * The only writes go to CC_SCRATCH registers, which exist to hold scratch values. */
+typedef struct { uint32_t cmd, value; } mmio_op;
+static const mmio_op fecs_ops[] = {
+    { 0x000000, 0 },                                                    /* BOOT_0, outside graphics */
+    { 0x409604, 0 },                                                    /* cluster counts */
+    { 0x409800 | MMIO_WRITE, 0x57344321 }, { 0x409800, 0 },             /* FECS scratch */
+    { 0x400700, 0 },                                                    /* graphics status */
+    { 0x502608, 0 },                                                    /* cluster 0 core count */
+    { 0x502800 | MMIO_WRITE, 0x13572468 }, { 0x502800, 0 },             /* cluster 0 GPCCS scratch */
+};
+static const mmio_op gpccs_ops[] = {
+    { 0x000000, 0 },
+    { 0x41a800 | MMIO_WRITE, 0x24681357 }, { 0x41a800, 0 },             /* GPCCS scratch, address as nouveau uses it */
+    { 0x502800, 0 }, { 0x502608, 0 },
+};
+
 #define SAY(s, v) io->log(io->ctx, (s), (v))
 #define RD(a)     io->read32(io->ctx, (a))
 #define WR(a, v)  io->write32(io->ctx, (a), (v))
@@ -148,6 +179,72 @@ static int falcon_ping(const gp_io *io, uint32_t base, uint32_t engine)
 out:
     WR(PMC_ENABLE, enable0);
     SAY("falcon: PMC_ENABLE restored", RD(PMC_ENABLE));
+    return ok;
+}
+
+/* Run falcon_mmio.asm with the given list and log, for each register, what the Falcon got and what we read directly.
+ * Returns 0 if the program finished the whole list and its I[] self check matched. */
+static int falcon_mmio(const gp_io *io, uint32_t base, const mmio_op *ops, uint32_t n)
+{
+    uint32_t enable0 = RD(PMC_ENABLE), v, i, k, caps, done, self;
+    int ok = -1;
+
+    SAY("mmio: falcon", base);
+    WR(PMC_ENABLE, enable0 | PMC_ENABLE_GR);
+    for (i = 0; i < 1000 && (RD(FLCN_DMACTL) & 6u); i++) US(10);
+    v = RD(FLCN_CAPS2);
+    if ((v >> 16) == 0xbadfu || (v & 0xfu) < 5u || (v & 0xfu) > 6u || i == 1000) {
+        SAY("mmio: not a ready v5/v6, not loading", v);
+        goto out;
+    }
+    caps = RD(FLCN_CAPS);
+    for (k = 0; k < n; k++)
+        SAY("mmio: host read before", RD(BAR0 + (ops[k].cmd & ~MMIO_WRITE)));
+
+    WR(FLCN_IMEMC, 1u << 24);
+    WR(FLCN_IMEMT, 0);
+    for (i = 0; i < 64; i++) {
+        v = 0;
+        for (k = 0; k < 4; k++)
+            if (i * 4 + k < sizeof(mmio_code)) v |= (uint32_t)mmio_code[i * 4 + k] << (8 * k);
+        WR(FLCN_IMEMD, v);
+    }
+    WR(FLCN_DMEMC, 1u << 24);
+    WR(FLCN_DMEMD, n);
+    for (i = 0; i < 3; i++) WR(FLCN_DMEMD, 0);
+    for (k = 0; k < n; k++) {
+        WR(FLCN_DMEMD, ops[k].cmd);
+        WR(FLCN_DMEMD, ops[k].value);
+        WR(FLCN_DMEMD, 0);
+        WR(FLCN_DMEMD, 0);
+    }
+    WR(FLCN_DMACTL, 0);
+    WR(FLCN_ENTRY, 0);
+    SAY("mmio: start", n);
+    if (RD(FLCN_UC_CTRL) & (1u << 6)) WR(FLCN_UC_CTRL_A, 2u);
+    else WR(FLCN_UC_CTRL, 2u);
+    for (i = 0; i < 20000 && !(RD(FLCN_UC_CTRL) & (1u << 4)); i++) US(10);
+    SAY("mmio: UC_CTRL after", RD(FLCN_UC_CTRL));
+
+    WR(FLCN_DMEMC, 1u << 25);
+    (void)RD(FLCN_DMEMD);
+    done = RD(FLCN_DMEMD);
+    self = RD(FLCN_DMEMD);
+    (void)RD(FLCN_DMEMD);
+    SAY("mmio: entries finished", done);
+    SAY("mmio: CAPS read by the program", self);
+    SAY("mmio: CAPS read by the host", caps);
+    for (k = 0; k < n; k++) {
+        uint32_t cmd = RD(FLCN_DMEMD), val = RD(FLCN_DMEMD), got = RD(FLCN_DMEMD), ctrl = RD(FLCN_DMEMD);
+        SAY((cmd & MMIO_WRITE) ? "mmio WRITE register" : "mmio read register", cmd & ~MMIO_WRITE);
+        if (cmd & MMIO_WRITE) SAY("   value written", val);
+        else SAY("   falcon got", got);
+        SAY("   MMIO_CTRL after", ctrl);
+        SAY("   host now reads", RD(BAR0 + (cmd & ~MMIO_WRITE)));
+    }
+    if (done == n && self == caps) ok = 0;
+out:
+    WR(PMC_ENABLE, enable0);
     return ok;
 }
 
@@ -271,7 +368,11 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         else {
             inventory(io);
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
-            if (mode == GP_RING) gp_privring_init(io);
+            if (mode == GP_RING || mode == GP_MMIO) gp_privring_init(io);
+            if (mode == GP_MMIO) {
+                if (falcon_mmio(io, FECS, fecs_ops, sizeof(fecs_ops) / sizeof(fecs_ops[0]))) r = GP_FALCON_NO_RUN;
+                if (falcon_mmio(io, GPCCS, gpccs_ops, sizeof(gpccs_ops) / sizeof(gpccs_ops[0]))) r = GP_FALCON_NO_RUN;
+            }
             if (mode == GP_FECS || mode == GP_RING) {     /* try both, whatever the first one does */
                 if (falcon_ping(io, FECS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;
                 if (falcon_ping(io, GPCCS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;

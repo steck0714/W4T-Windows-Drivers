@@ -6,6 +6,7 @@
  *                                       GpuPing.efi dump   (falcon + log the Falcon registers)
  *                                       GpuPing.efi fecs   (info + run our program on the graphics Falcons)
  *                                       GpuPing.efi ring   (initialise the register ring, then as fecs)
+ *                                       GpuPing.efi mmio   (ring, then FECS/GPCCS access GPU registers)
  * Log: \GpuPing.txt on the volume the app was started from, flushed line by line. */
 #include <Uefi.h>
 #include <Library/UefiLib.h>
@@ -117,9 +118,9 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
-  Mode = HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_RING ? "GpuPing 0.7 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.7 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.7 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.7 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.7 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.7 (go)\r\n" : "GpuPing 0.7 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs' or 'ring')\r\n");
+  Mode = HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
+  Emit(Mode == GP_MMIO ? "GpuPing 0.8 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.8 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.8 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.8 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.8 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.8 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.8 (go)\r\n" : "GpuPing 0.8 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring' or 'mmio')\r\n");
   R = gp_run(&Io, Mode, &Boot0);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);

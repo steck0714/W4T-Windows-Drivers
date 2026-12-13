@@ -31,6 +31,9 @@ hekate / Switchroot nvgpu に基づくと記載）に合わせたので、`gpupi
 |---|---|---|
 | `gpuping/privring.c` | Linux nouveau `subdev/privring/gk20a.c` のレジスタ書き込み順（Copyright (c) 2014, NVIDIA CORPORATION） | MIT（全文はファイル冒頭。配布物にもこの表示を添える） |
 
+`gpuping/falcon_mmio.asm` は自作。MMIO 窓（+0x728/+0x72c/+0x730）の使い方は nouveau `gr/fuc/com.fuc`、
+`macros.fuc`（Red Hat、MIT）を読んで確認した。コードは写していない。
+
 方針（2026-12-13 確定）: 再配布できるものは使ってよい。再配布できないものは使わない。
 
 ## GpuPing 0.3 の追加分（info / falcon）

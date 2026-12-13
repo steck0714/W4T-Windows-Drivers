@@ -12,16 +12,21 @@ typedef struct {
     int writes, fail_at, forbidden;   /* fail_at: the Nth write is silently dropped */
     uint8_t dvs, ctrl1, ctrl2;
     int gated_release;   /* reset was released while the gate clock was stopped */
-    uint32_t pmc_en, imem[64], dmem[2];
+    uint32_t pmc_en, imem[64], dmem[64];
+    uint32_t s409800, s41a800, s502800;   /* GPU scratch registers */
     int ring;           /* set once the enumerate command was written */
     int gr_started, iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 1, 0, 5, 0 };   /* ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
+static uint32_t *scratch(model *m, uint32_t a)
+{
+    return a == 0x409800 ? &m->s409800 : a == 0x41a800 ? &m->s41a800 : a == 0x502800 ? &m->s502800 : 0;
+}
 static uint32_t rd(void *c, uint32_t a)
 {
     model *m = c;
@@ -41,6 +46,8 @@ static uint32_t rd(void *c, uint32_t a)
         a -= 0x57000000;
         if (a == 0x200) return m->pmc_en;
         if (a == 0x137250 || a == 0x122204 || a == 0x120058) return 0;
+        if (scratch(m, a)) return *scratch(m, a);
+        if (a == 0x400700 || a == 0x502608) return 0;
         if (a >= 0x41a000 && a < 0x41b000 && !m->ring) return 0xbadf3000u;
         if (a >= 0x22700 && a < 0x22800) return a == 0x22700 ? 0x80000001u : 0;
         if ((a >= 0x409000 && a < 0x40a000) || (a >= 0x41a000 && a < 0x41b000)) {
@@ -54,7 +61,7 @@ static uint32_t rd(void *c, uint32_t a)
             case 0x10c: return 0;
             case 0x12c: return (uint32_t)m->falcon_ver;
             case 0x240: return 0;
-            case 0x1c4: return m->dmem[m->dport++ & 1];
+            case 0x1c4: return m->dmem[m->dport++ & 63];
             }
             return 0;
         }
@@ -90,11 +97,24 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x5710a184: assert(m->iport < 64); m->imem[m->iport++] = v; break;
     case 0x5710a188: assert(v == 0); break;
     case 0x5710a1c0: m->dport = 0; break;
-    case 0x5710a1c4: m->dmem[m->dport++ & 1] = v; break;
+    case 0x5710a1c4: m->dmem[m->dport++ & 63] = v; break;
     case 0x5710a10c: case 0x5710a104: break;
     case 0x5710a100:
-        assert(v == 2 && m->iport == 64 && m->imem[0] == 0x12980001u && m->imem[4] == 0x02f80112u);
+        assert(v == 2 && m->iport == 64);
         m->started = 1;
+        if (m->imem[0] == 0x00490000u) {   /* falcon_mmio: walk the list the way the program does */
+            uint32_t k;
+            if (m->secure_block) break;
+            m->dmem[2] = 0x00000180;
+            for (k = 0; k < m->dmem[0]; k++) {
+                uint32_t *e = &m->dmem[4 + 4 * k], reg = e[0] & ~0x40000000u;
+                if (e[0] & 0x40000000u) { assert(scratch(m, reg)); *scratch(m, reg) = e[1]; }
+                else e[2] = scratch(m, reg) ? *scratch(m, reg) : 0;
+                m->dmem[1]++;
+            }
+            break;
+        }
+        assert(m->imem[0] == 0x12980001u && m->imem[4] == 0x02f80112u);
         /* stand-in for the CPU: this is NOT an emulation of the Falcon */
         if (!m->secure_block) m->dmem[1] = m->dmem[0] + 0x57344321u;
         break;
@@ -201,6 +221,11 @@ int main(void)
     assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 1 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
     m = initial;
     assert(run(&m, GP_RING, &b) == GP_OK && m.ring && m.gr_started == 2 && same_state(&m) && !m.forbidden); n++;
+    m = initial;
+    assert(run(&m, GP_MMIO, &b) == GP_OK && m.s409800 == 0x57344321u && m.s502800 == 0x13572468u &&
+           m.s41a800 == 0x24681357u && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden); n++;
+    m = initial; m.secure_block = 1;
+    assert(run(&m, GP_MMIO, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

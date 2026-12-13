@@ -28,6 +28,8 @@ EHCI では USB 3 の速度は出ません（USB 2.0 まで）。
    プログラムメモリは読み出さない。数十秒かかることがある。
 8. `GpuPing.efi fecs` … 描画側の Falcon（FECS、GPCCS）で同じ自作プログラムを試す。
 9. `GpuPing.efi ring` … GPU 内部のレジスタ網を初期化してから `fecs` と同じことをする（GPCCS に届くかの確認）。
+10. `GpuPing.efi mmio` … リング初期化後、FECS と GPCCS の自作プログラム（`falcon_mmio.asm`）から GPU のレジスタを
+    読み書きし、CPU から直接読んだ値と並べて記録する。書き込みは作業用の CC_SCRATCH だけ。
    実行のたびにログは上書きされるので、次を実行する前に `\GpuPing.txt` を別名で控える。
 - 途中で固まったら、ログの最後の行が固まった場所。本体の電源を切る（長押し）。
 - `RESTORE_FAILED` が出た場合も電源を切る。
