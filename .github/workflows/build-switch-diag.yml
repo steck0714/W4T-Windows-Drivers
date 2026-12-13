@@ -25,7 +25,10 @@ jobs:
           foreach ($want in 'present: ntbtlog.txt','control set: ControlSet','MISSING FILE','present: System \(') {
             if ($s -notmatch $want) { throw "summary lacks $want" } }
           if (-not (Test-Path "$env:RUNNER_TEMP\result.zip")) { throw 'no zip' }
-          if (Test-Path "$env:RUNNER_TEMP\result\copies") { throw 'hive copies left behind' }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $names = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP\result.zip").Entries.FullName
+          Write-Host ($names -join ', ')
+          if ($names -match '\.evtx$|^SYSTEM|^BCD-') { throw 'a registry or log copy is in the zip' }
       - uses: actions/upload-artifact@v4
         with:
           name: Collect-SwitchSD

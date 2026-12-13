@@ -11,7 +11,8 @@ $root = $Windows.TrimEnd('\')
 if ($root -ieq $env:SystemDrive) { throw "$root is the Windows of this PC. Point -Windows at the SD card." }
 if (-not (Test-Path "$root\Windows\System32\config\SYSTEM")) { throw "no Windows on $root" }
 New-Item -ItemType Directory $Out -Force | Out-Null
-$work = Join-Path $Out 'copies'
+# registry and event log copies live outside the folder that gets zipped, so they cannot end up in it
+$work = Join-Path ([IO.Path]::GetTempPath()) ('SwitchSD-copies-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $work -Force | Out-Null
 $summary = Join-Path $Out 'summary.txt'
 function Say([string]$s) { Add-Content -LiteralPath $summary -Value $s -Encoding UTF8 }
@@ -102,7 +103,8 @@ Part 'last events' {
     }
 }
 
-# the copies hold the whole registry hive: keep them out of what gets sent
+# best effort: the event log reader can keep a copy open until this PowerShell exits
+[gc]::Collect(); [gc]::WaitForPendingFinalizers()
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 Compress-Archive -Path "$Out\*" -DestinationPath "$Out.zip" -Force
 "done. Send this file: $Out.zip"
