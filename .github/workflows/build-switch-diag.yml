@@ -28,7 +28,7 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $names = [IO.Compression.ZipFile]::OpenRead("$env:RUNNER_TEMP\result.zip").Entries.FullName
           Write-Host ($names -join ', ')
-          if ($names -match '\.evtx$|^SYSTEM|^BCD-') { throw 'a registry or log copy is in the zip' }
+          if ($names -match '\.evtx$|^SYSTEM(\.LOG\d)?$|BCD-') { throw 'a registry or log copy is in the zip' }
       - uses: actions/upload-artifact@v4
         with:
           name: Collect-SwitchSD
