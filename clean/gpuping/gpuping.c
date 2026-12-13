@@ -271,7 +271,8 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         else {
             inventory(io);
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
-            if (mode == GP_FECS) {     /* try both, whatever the first one does */
+            if (mode == GP_RING) gp_privring_init(io);
+            if (mode == GP_FECS || mode == GP_RING) {     /* try both, whatever the first one does */
                 if (falcon_ping(io, FECS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;
                 if (falcon_ping(io, GPCCS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;
             }

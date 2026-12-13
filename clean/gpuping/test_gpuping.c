@@ -13,6 +13,7 @@ typedef struct {
     uint8_t dvs, ctrl1, ctrl2;
     int gated_release;   /* reset was released while the gate clock was stopped */
     uint32_t pmc_en, imem[64], dmem[2];
+    int ring;           /* set once the enumerate command was written */
     int gr_started, iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
 } model;
 
@@ -39,6 +40,8 @@ static uint32_t rd(void *c, uint32_t a)
         if (!powered(m) || (m->rst_x & (1u << 24))) m->forbidden++;
         a -= 0x57000000;
         if (a == 0x200) return m->pmc_en;
+        if (a == 0x137250 || a == 0x122204 || a == 0x120058) return 0;
+        if (a >= 0x41a000 && a < 0x41b000 && !m->ring) return 0xbadf3000u;
         if (a >= 0x22700 && a < 0x22800) return a == 0x22700 ? 0x80000001u : 0;
         if ((a >= 0x409000 && a < 0x40a000) || (a >= 0x41a000 && a < 0x41b000)) {
             if (!(m->pmc_en & (1u << 12))) return 0xbadf1100u;
@@ -69,6 +72,11 @@ static void wr(void *c, uint32_t a, uint32_t v)
         assert(m->pmc_en & (1u << 12));
         if ((a & 0xfff) == 0x100) m->gr_started++;
         a = 0x5710a000 + (a & 0xfff);
+    }
+    switch (a) {
+    case 0x57137250: case 0x57122354: case 0x57128328: case 0x57124320: return;
+    case 0x5712004c: assert(v == 0x4); return;
+    case 0x57122204: assert(v == 0x2); m->ring = 1; return;
     }
     switch (a) {
     case 0x60006284: m->clk_x |= v; break;
@@ -188,9 +196,11 @@ int main(void)
     m = initial; m.secure_block = 1;
     assert(run(&m, GP_DUMP, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
     m = initial;
-    assert(run(&m, GP_FECS, &b) == GP_OK && m.gr_started == 2 && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
+    assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 1 && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
     m = initial; m.secure_block = 1;
-    assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 2 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
+    assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 1 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
+    m = initial;
+    assert(run(&m, GP_RING, &b) == GP_OK && m.ring && m.gr_started == 2 && same_state(&m) && !m.forbidden); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

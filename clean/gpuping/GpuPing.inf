@@ -9,6 +9,7 @@
 [Sources]
   GpuPing.c
   gpuping.c
+  privring.c
   gpuping.h
 [Packages]
   MdePkg/MdePkg.dec

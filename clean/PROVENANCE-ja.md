@@ -26,6 +26,13 @@ hekate / Switchroot nvgpu に基づくと記載）に合わせたので、`gpupi
 
 照合は「既存コードと一致する」ことの確認で、この `GpuPing` 自体は実機で動かしていません。
 
+## 使用している第三者のコード
+| ファイル | 由来 | ライセンス |
+|---|---|---|
+| `gpuping/privring.c` | Linux nouveau `subdev/privring/gk20a.c` のレジスタ書き込み順（Copyright (c) 2014, NVIDIA CORPORATION） | MIT（全文はファイル冒頭。配布物にもこの表示を添える） |
+
+方針（2026-12-13 確定）: 再配布できるものは使ってよい。再配布できないものは使わない。
+
 ## GpuPing 0.3 の追加分（info / falcon）
 | 事実 | 根拠 |
 |---|---|
