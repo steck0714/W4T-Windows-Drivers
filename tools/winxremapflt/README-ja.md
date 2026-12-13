@@ -11,7 +11,7 @@
 - `\EFI` 経由の削除や上書きは本物のファイルに反映されます（同じファイルだからです）。
 
 ## 使い方
-GitHub Actions の `build-winxremapflt` の成果物を展開し、SD を PC に挿して、管理者の PowerShell で実行します。
+GitHub Actions の `build-winxremapflt` の成果物を展開し、SD を PC に挿して、管理者の PowerShell で実行します(成果物に `Install-To-E.cmd` / `Uninstall-From-E.cmd` も入っています。管理者で実行すると E: に入れます。別ドライブは引数で指定)。
 
     powershell -ExecutionPolicy Bypass -File .\Install-WinxRemapFlt.ps1 -Windows E:
 
