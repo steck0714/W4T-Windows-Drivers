@@ -1,0 +1,32 @@
+name: check-switch-diag
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tools/diag/**', '.github/workflows/build-switch-diag.yml']
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run against a throw-away offline Windows (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $fake = "$env:RUNNER_TEMP\fake"; $w = "$fake\Windows"
+          New-Item -ItemType Directory "$w\System32\config","$w\System32\winevt\Logs","$w\System32\drivers","$w\INF" -Force | Out-Null
+          reg save HKLM\SYSTEM "$w\System32\config\SYSTEM" /y
+          wevtutil epl System "$w\System32\winevt\Logs\System.evtx"
+          Set-Content "$w\ntbtlog.txt" 'BOOTLOG_LOADED test-marker'
+          .\tools\diag\Collect-SwitchSD.ps1 -Windows $fake -Out "$env:RUNNER_TEMP\result"
+          $s = Get-Content "$env:RUNNER_TEMP\result\summary.txt" -Raw
+          Write-Host $s.Substring(0, [Math]::Min(6000, $s.Length))
+          if ($s -match 'FAILED:') { throw 'a part failed' }
+          foreach ($want in 'present: ntbtlog.txt','control set: ControlSet','MISSING FILE','present: System \(') {
+            if ($s -notmatch $want) { throw "summary lacks $want" } }
+          if (-not (Test-Path "$env:RUNNER_TEMP\result.zip")) { throw 'no zip' }
+          if (Test-Path "$env:RUNNER_TEMP\result\copies") { throw 'hive copies left behind' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Collect-SwitchSD
+          path: tools/diag
