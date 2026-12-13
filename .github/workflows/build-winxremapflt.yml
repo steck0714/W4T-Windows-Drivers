@@ -1,0 +1,87 @@
+name: build-winxremapflt
+on:
+  workflow_dispatch:
+  push:
+    paths: ['tools/winxremapflt/**', '.github/workflows/build-winxremapflt.yml']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - name: LLVM
+        shell: pwsh
+        run: |
+          choco install llvm --no-progress -y
+          'C:\Program Files\LLVM\bin' | Out-File -Append -Encoding ascii $env:GITHUB_PATH
+      - name: WDK 10.0.19041
+        shell: pwsh
+        run: |
+          $k = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          if (-not (Test-Path "$k\Include\10.0.19041.0\km\fltKernel.h")) {
+            Invoke-WebRequest 'https://go.microsoft.com/fwlink/?linkid=2128854' -OutFile "$env:RUNNER_TEMP\wdksetup.exe"
+            $p = Start-Process "$env:RUNNER_TEMP\wdksetup.exe" -ArgumentList '/quiet','/norestart' -Wait -PassThru
+            Write-Host "wdksetup exit code: $($p.ExitCode)"
+          }
+          if (-not (Test-Path "$k\Lib\10.0.19041.0\km\arm64\fltMgr.lib")) { throw 'WDK arm64 libraries missing' }
+      - name: Path test
+        shell: pwsh
+        run: |
+          clang-cl /nologo /W4 /WX /D_CRT_SECURE_NO_WARNINGS tools\winxremapflt\test_winxpath.c /Fe:t.exe
+          if ($LASTEXITCODE) { throw 'compile' }
+          .\t.exe; if ($LASTEXITCODE) { throw 'test' }
+      - name: Build ARM64 driver
+        shell: pwsh
+        run: |
+          $k = "${env:ProgramFiles(x86)}\Windows Kits\10"
+          $inc = "$k\Include\10.0.19041.0"; $lib = "$k\Lib\10.0.19041.0\km\arm64"
+          New-Item -ItemType Directory out -Force | Out-Null
+          clang-cl --target=aarch64-pc-windows-msvc /nologo /c /kernel /GS- /Gy /Zl /O2 /W3 `
+            -Wno-nonportable-include-path -Wno-ignored-pragma-intrinsic -Wno-pragma-pack -Wno-microsoft-anon-tag `
+            -Wno-deprecated-declarations /D_ARM64_ /DARM64 /D_WIN64 /D_WIN32_WINNT=0x0A00 /DNTDDI_VERSION=0x0A000007 `
+            "/imsvc$inc\km\crt" "/imsvc$inc\km" "/imsvc$inc\shared" /Foout\flt.obj -- tools\winxremapflt\WinxRemapFlt.c
+          if ($LASTEXITCODE) { throw 'compile' }
+          lld-link /nologo /driver /subsystem:native,10.0 /machine:arm64 /entry:DriverEntry /nodefaultlib /release `
+            /opt:ref /tsaware:no /section:INIT,ERD /out:out\WinxRemapFlt.sys out\flt.obj `
+            "$lib\fltMgr.lib" "$lib\ntoskrnl.lib" "$lib\hal.lib"
+          if ($LASTEXITCODE) { throw 'link' }
+      - name: Test-sign (page hashes, needed for a boot-start driver)
+        shell: pwsh
+        env: { PFX_B64: "${{ secrets.SWOA_PFX_BASE64 }}", PFX_PASS: "${{ secrets.SWOA_PFX_PASSWORD }}" }
+        run: |
+          $bin = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $sign = Get-ChildItem $bin -Recurse -Filter signtool.exe | ? FullName -match '\\x64\\' | sort FullName -Desc | select -First 1
+          if ($env:PFX_B64) {
+            [IO.File]::WriteAllBytes("$env:RUNNER_TEMP\s.pfx",[Convert]::FromBase64String($env:PFX_B64))
+            $c = Import-PfxCertificate -FilePath "$env:RUNNER_TEMP\s.pfx" -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASS -AsPlainText -Force)
+          } else {
+            $c = New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=SwitchWOA Test Driver Signing' -CertStoreLocation Cert:\CurrentUser\My -KeyAlgorithm RSA -KeyLength 2048 -HashAlgorithm SHA256 -NotAfter (Get-Date).AddYears(5)
+          }
+          & $sign.FullName sign /q /ph /fd sha256 /sha1 $c.Thumbprint /s My out\WinxRemapFlt.sys
+          if ($LASTEXITCODE) { throw 'sign' }
+          Export-Certificate -Cert $c -FilePath out\SwitchWOA-Test.cer | Out-Null
+      - name: Install and uninstall on a throw-away offline hive (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $fake = "$env:RUNNER_TEMP\fake"
+          New-Item -ItemType Directory "$fake\Windows\System32\config","$fake\Windows\System32\drivers" -Force | Out-Null
+          reg save HKLM\SYSTEM "$fake\Windows\System32\config\SYSTEM" /y
+          Copy-Item tools\winxremapflt\Install-WinxRemapFlt.ps1 out\
+          .\out\Install-WinxRemapFlt.ps1 -Windows $fake
+          if (-not (Test-Path "$fake\Windows\System32\drivers\WinxRemapFlt.sys")) { throw 'sys not copied' }
+          reg load HKLM\Check "$fake\Windows\System32\config\SYSTEM"
+          $cur = (Get-ItemProperty HKLM:\Check\Select).Current
+          $q = reg query ("HKLM\Check\ControlSet{0:d3}\Services\WinxRemapFlt" -f $cur) /s | Out-String
+          [gc]::Collect(); reg unload HKLM\Check
+          Write-Host $q
+          if ($q -notmatch 'Start\s+REG_DWORD\s+0x0' -or $q -notmatch '135555\.5') { throw 'service key wrong' }
+          .\out\Install-WinxRemapFlt.ps1 -Windows $fake -Uninstall
+          if (Test-Path "$fake\Windows\System32\drivers\WinxRemapFlt.sys") { throw 'sys not removed' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: WinxRemapFlt
+          path: |
+            out/WinxRemapFlt.sys
+            out/Install-WinxRemapFlt.ps1
+            out/SwitchWOA-Test.cer
