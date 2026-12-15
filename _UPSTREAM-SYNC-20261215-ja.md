@@ -17,3 +17,17 @@
 
 ## 未確認
 WDK / ARM64 でのビルドと実機。
+
+## 全ブランチの再確認(同日 23:50、各上流を全ブランチ clone して確認)
+- hayato41200/Windows-for-Switch-Drivers(53 ブランチ): main に入っていないのは release-2026.12.12(7)、release-2026.12.11(2)、release-2026.12.4(1)のみ。
+  いずれも main の変更の cherry-pick で、コードは main と同一。差は release/notes/2026.12.11.md の文言だけで、リリース側は公開前の下書き。
+  W4T には公開版(main 側)が入っているため変更なし。release-2026.12.4 は SwitchCenter 0.11.1 までの古い系列。
+- hayato41200/Windows-for-Switch(12 ブランチ): main 83a5d7d。他は全て main に含まれる。
+- ruje0504-2/Windows-for-Switch-Drivers(7)・ruje0504-2/winx(7): sc7-test と codex/sc7-neon-fixes 以外は既定ブランチに含まれる(取り込まない方針は 12-10 のまま)。
+- ruje0504-2/mesa-switch-woa(2): main(11-22)は診断用 PowerShell(tegra-x1-wddm/tools)のみで、ドライバ本体ではない。W4T のピン(tgd3d-vulkan f5327b6)は変更なし。
+- steck0714/winx(6)・DanilKhmyrov/windows-switch(1): 12-12 の時点から変化なし(別ブランチは全て usually に含まれる)。
+
+## 参考: hekate への要望(CTCaer/hekate#1321)の回答
+- ベアメタルで動く NTFS フォーマッタは無いので、パーティションを切る方法としては L4T 側のパーティションを直すのが現実的。
+- L4T が起動しなくなるのは、(1) 間違ったパーティションを NTFS にした(1 番目は FAT32 か exFAT が必須)、
+  (2) その後ろのパーティション番号が変わったのに ini を直していない、のどちらか。
