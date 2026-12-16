@@ -184,3 +184,23 @@
 - `docs/screenshots/arm64-desktop.jpg` — 上流 docs のスクリーンショット
 - `docs/screenshots/win11-arm64-desktop.jpg` — 上流 docs のスクリーンショット
 - `docs/screenshots/arm32-desktop.jpg` — 上流 docs のスクリーンショット
+
+## 追記 2026-12-16: 上流から後で取り込んだファイル
+
+方針は上と同じ(先頭の表示を優先し、無ければ上流の宣言 GPL-2.0)。中身の由来までは追っていない。
+
+| ファイル | 出典 | 備考 |
+|---|---|---|
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzsdretry.patch` | DanilKhmyrov/windows-switch `31aaf8a` | `SdMmcDxe` への差分 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzsddma.patch` | 同 `31aaf8a` | 同上 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzsddiag.patch` | 同 `31aaf8a` | 同上 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzsdpool.patch` | 同 `31aaf8a` | 同上 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzsdpio.patch` | 同 `31aaf8a` | 同上 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzsdvendor.patch` | 同 `31aaf8a` | 上流のコミット文は hekate(winx 経由、GPL-2.0)由来と記載 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzsdreinit.patch` | 同 `31aaf8a` | `SdMmcDxe` への差分 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzsdpowercycle.patch` | 同 `31aaf8a` | 同上 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzsdtimeout.patch` | 同 `31aaf8a` | 同上 |
+| `patches/nintendoswitchpkg-zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzsdstats.patch` | 同 `31aaf8a` | 同上 |
+| `drivers/nvk/oled-step-log-opt-in.patch` | ruje0504-2/windows-switch `29146ae` | 原著 Tsunami714a。当たる先は mesa の `tegra-x1-wddm/`(MIT と GPL-2.0 が混在) |
+| `drivers/nvk/prepare_oled_trace.sh` | 同 `29146ae` | 先頭に表示なし(GPL-2.0 の上流) |
+| `docs/tsunami-oled-desktop-20261201.md` | 同 `29146ae` | 報告と測定値は Tsunami714a |

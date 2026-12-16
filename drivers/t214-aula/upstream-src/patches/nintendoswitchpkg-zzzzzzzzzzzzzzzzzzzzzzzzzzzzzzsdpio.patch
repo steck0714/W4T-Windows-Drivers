@@ -1,0 +1,94 @@
+diff -ru a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:28:42.469911002 +0000
++++ b/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:28:42.481911002 +0000
+@@ -2169,6 +2169,11 @@
+ 	writew(data->blocks, &priv->reg->blkcnt);
+ }
+ 
++// PIO fallback (2026-12-03): during the Windows boot the controller stopped moving read
++// data by DMA (command done, then nothing). Once a DMA read fails, the CPU reads the
++// buffer data port instead for the rest of the boot.
++STATIC BOOLEAN mSdPio;
++
+ void tegra_mmc_set_transfer_mode(
+     struct tegra_mmc_priv *priv,
+     struct mmc_data *data
+@@ -2195,6 +2200,8 @@
+ 	if (data->flags & MMC_DATA_READ)
+ 		mode |= TEGRA_MMC_TRNMOD_DATA_XFER_DIR_SEL_READ;
+ 
++	if (mSdPio)
++		mode &= ~TEGRA_MMC_TRNMOD_DMA_ENABLE;
+ 	writew(mode, &priv->reg->trnmod);
+ }
+ 
+@@ -2380,11 +2387,27 @@
+ 	if (data) 
+ 	{
+ 		unsigned long start = get_timer(0);
++		unsigned int pio_blocks = 0;
+ 
+ 		while (1) 
+ 		{
+ 			mask = readl(&priv->reg->norintsts);
+ 
++			if (mSdPio && (data->flags & MMC_DATA_READ) &&
++			    (mask & TEGRA_MMC_NORINTSTSEN_BUFFER_READ_READY) &&
++			    !(mask & TEGRA_MMC_NORINTSTS_ERR_INTERRUPT)) {
++				UINT32 *dst = (UINT32 *) ((UINT8 *) bbstate->bounce_buffer +
++				    pio_blocks * data->blocksize);
++				unsigned int w;
++
++				writel(TEGRA_MMC_NORINTSTSEN_BUFFER_READ_READY, &priv->reg->norintsts);
++				for (w = 0; w < data->blocksize / 4; w++)
++					dst[w] = readl(&priv->reg->bdata);
++				pio_blocks++;
++				start = get_timer(0);
++				continue;
++			}
++
+ 			if (mask & TEGRA_MMC_NORINTSTS_ERR_INTERRUPT) 
+ 			{
+ 				/* Error Interrupt */
+@@ -2410,6 +2433,16 @@
+ 			{
+ 				/* Transfer Complete */
+ 				debug("r/w is done\n");
++				if (mSdPio && (data->flags & MMC_DATA_READ)) {
++					if (pio_blocks != data->blocks) {
++						writel(mask, &priv->reg->norintsts);
++						{ mSdLastMask = mask | 0x08000000u; return -1; }
++					}
++					// The CPU wrote the data: push it to RAM before the bounce
++					// buffer code invalidates the range.
++					WriteBackDataCacheRange(bbstate->bounce_buffer,
++					    data->blocks * data->blocksize);
++				}
+ 				break;
+ 			} 
+ 			else if (get_timer(start) > 8000UL) 
+@@ -2533,16 +2566,21 @@
+ 		// A transfer that keeps failing at the same clock is a signal margin problem
+ 		// (some data patterns fail): from the second failure on, halve the clock, down
+ 		// to 6 MHz, and keep the slower clock for the rest of the boot.
+-		if (attempt >= 1 && mMmcInstance.clock > 6000000) {
++		if (!mSdPio) {
++			mSdPio = TRUE;
++			writel(readl(&priv->reg->norintstsen) | TEGRA_MMC_NORINTSTSEN_BUFFER_READ_READY,
++			    &priv->reg->norintstsen);
++			Print(L"SD: DMA read failed, switching to PIO\r\n");
++		} else if (attempt >= 2 && mMmcInstance.clock > 6000000) {
+ 			mMmcInstance.clock /= 2;
+ 			tegra_mmc_set_ios(&mMmcInstance);
+ 		}
+ 		MicroSecondDelay(2000);
+ 	}
+ 	// Shown on screen (debug output goes to the UART): a photo tells what failed.
+-	Print(L"\r\nSD READ FAILED cmd %d arg %x blocks %d buf %lx ret %d status %x clk %d\r\n",
++	Print(L"\r\nSD READ FAILED cmd %d arg %x blocks %d buf %lx ret %d status %x clk %d pio %d\r\n",
+ 	    saved.cmdidx, saved.cmdarg, data ? (int) data->blocks : 0,
+-	    data ? (UINT64) (UINTN) data->dest : 0, ret, mSdLastMask, mMmcInstance.clock);
++	    data ? (UINT64) (UINTN) data->dest : 0, ret, mSdLastMask, mMmcInstance.clock, mSdPio);
+ 	MicroSecondDelay(20000000);
+ 	return ret;
+ }

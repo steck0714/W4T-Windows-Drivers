@@ -1,0 +1,109 @@
+diff -ru a/Drivers/SdMmcDxe/Include/TegraMmc.h b/Drivers/SdMmcDxe/Include/TegraMmc.h
+--- a/Drivers/SdMmcDxe/Include/TegraMmc.h	2026-12-03 12:04:34.500827012 +0000
++++ b/Drivers/SdMmcDxe/Include/TegraMmc.h	2026-12-03 12:04:34.514827012 +0000
+@@ -33,6 +33,12 @@
+     struct bounce_buffer *bbstate
+ );
+ 
++int tegra_mmc_send_cmd_retry(
++    struct tegra_mmc_priv *priv,
++    struct mmc_cmd *cmd,
++    struct mmc_data *data
++);
++
+ int tegra_mmc_send_cmd(
+     struct tegra_mmc_priv *priv, 
+     struct mmc_cmd *cmd,
+diff -ru a/Drivers/SdMmcDxe/MmcHostOp.c b/Drivers/SdMmcDxe/MmcHostOp.c
+--- a/Drivers/SdMmcDxe/MmcHostOp.c	2026-12-03 12:04:34.492827012 +0000
++++ b/Drivers/SdMmcDxe/MmcHostOp.c	2026-12-03 12:04:34.514827012 +0000
+@@ -826,14 +826,14 @@
+ 	data.blocksize = mmc->read_bl_len;
+ 	data.flags = MMC_DATA_READ;
+ 
+-	if (tegra_mmc_send_cmd(&mPriv, &cmd, &data)) return 0;
++	if (tegra_mmc_send_cmd_retry(&mPriv, &cmd, &data)) return 0;
+ 
+ 	if (blkcnt > 1) 
+ 	{
+ 		cmd.cmdidx = MMC_CMD_STOP_TRANSMISSION;
+ 		cmd.cmdarg = 0;
+ 		cmd.resp_type = MMC_RSP_R1b;
+-		if (tegra_mmc_send_cmd(&mPriv, &cmd, NULL)) 
++		if (tegra_mmc_send_cmd_retry(&mPriv, &cmd, NULL)) 
+ 		{
+ 			printf("mmc fail to send stop cmd\n");
+ 			return 0;
+diff -ru a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:04:34.483827012 +0000
++++ b/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:04:34.514827012 +0000
+@@ -2470,6 +2470,69 @@
+ 	return ret;
+ }
+ 
++//
++// A failed command or transfer leaves the CMD/DAT inhibit bits set and, after a data
++// error, the card still sending: every later command then fails as well, so one bad
++// read made files and whole volumes vanish (2026-12-03). Reset both lines, stop the
++// card (CMD12) after a data command and retry, as U-Boot and Linux do.
++//
++int tegra_mmc_set_ios(struct mmc *mmc);
++
++STATIC
++VOID
++tegra_mmc_recover_lines(struct tegra_mmc_priv *priv)
++{
++	unsigned int i;
++	unsigned char lines = TEGRA_MMC_SWRST_SW_RESET_FOR_CMD_LINE | TEGRA_MMC_SWRST_SW_RESET_FOR_DAT_LINE;
++
++	writeb(lines, &priv->reg->swrst);
++	for (i = 0; i < 100000; i++) {
++		if (!(readb(&priv->reg->swrst) & lines))
++			break;
++		udelay(1);
++	}
++	writel(0xFFFFFFFF, &priv->reg->norintsts);
++}
++
++int tegra_mmc_send_cmd_retry(
++    struct tegra_mmc_priv *priv,
++    struct mmc_cmd *cmd,
++    struct mmc_data *data
++)
++{
++	struct mmc_cmd stop;
++	struct mmc_cmd saved = *cmd;
++	int ret = -1;
++	int attempt;
++
++	for (attempt = 0; attempt < 8; attempt++) {
++		*cmd = saved;
++		ret = tegra_mmc_send_cmd(priv, cmd, data);
++		if (ret == 0)
++			return 0;
++		DEBUG((EFI_D_ERROR, "SD: cmd %d arg %x failed (%d), attempt %d, %d Hz\n",
++		    saved.cmdidx, saved.cmdarg, ret, attempt + 1, mMmcInstance.clock));
++		tegra_mmc_recover_lines(priv);
++		if (data) {
++			ZeroMem(&stop, sizeof(stop));
++			stop.cmdidx = MMC_CMD_STOP_TRANSMISSION;
++			stop.cmdarg = 0;
++			stop.resp_type = MMC_RSP_R1b;
++			(VOID) tegra_mmc_send_cmd(priv, &stop, NULL);
++			tegra_mmc_recover_lines(priv);
++		}
++		// A transfer that keeps failing at the same clock is a signal margin problem
++		// (some data patterns fail): from the second failure on, halve the clock, down
++		// to 6 MHz, and keep the slower clock for the rest of the boot.
++		if (attempt >= 1 && mMmcInstance.clock > 6000000) {
++			mMmcInstance.clock /= 2;
++			tegra_mmc_set_ios(&mMmcInstance);
++		}
++		MicroSecondDelay(2000);
++	}
++	return ret;
++}
++
+ void tegra_mmc_pad_init(struct tegra_mmc_priv *priv)
+ {
+     // Nothing to do for Tegra 210

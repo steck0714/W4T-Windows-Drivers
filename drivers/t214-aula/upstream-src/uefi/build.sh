@@ -12,6 +12,9 @@ docker run --rm \
     -e WIN11 \
     -e GPUTEST \
     -e GPUDISPLAY \
+    -e SAFE_RAM \
+    -e SAFE_CPU \
+    -e SAFE_SD \
     -v switch-wp-edk2:/work \
     -v "$PROJECT:/project" \
     switch-wp-uefi bash /project/uefi/container-build.sh

@@ -1,0 +1,16 @@
+diff -ru a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:42:44.363386002 +0000
++++ b/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:42:44.380386002 +0000
+@@ -2482,7 +2482,11 @@
+ 				}
+ 				break;
+ 			} 
+-			else if (get_timer(start) > 8000UL) 
++			// get_timer() counts microseconds here (Shim/TimerLib.h), so the old limit of
++			// 8000 was 8 ms, and the SD spec allows a card up to 100 ms before read data.
++			// This card began taking 13-21 ms on some reads and every such read was
++			// aborted mid-transfer (2026-12-03). Allow 1 s.
++			else if (get_timer(start) > 1000000UL) 
+ 			{
+ 				writel(mask, &priv->reg->norintsts);
+ 				printf("%s: MMC Timeout\n"

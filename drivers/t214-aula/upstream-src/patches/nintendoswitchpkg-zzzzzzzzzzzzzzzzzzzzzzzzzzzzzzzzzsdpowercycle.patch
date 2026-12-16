@@ -1,0 +1,51 @@
+diff -ru a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:40:07.242730013 +0000
++++ b/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:40:07.254730013 +0000
+@@ -2016,10 +2016,47 @@
+     MmioWrite32(FAN_PIN_PWM, 1);
+ }
+ 
++//
++// Full SD card power cycle before the bring-up (hekate sdmmc1_disable_power, winx SdPowerOff).
++// hekate runs the card in UHS SDR104 at 1.8 V signalling, and a card leaves 1.8 V only when
++// its supply goes away. If it was still powered when we started, CMD0 kept it at 1.8 V while
++// the pads ran at 3.3 V: commands were answered, read data never arrived (2026-12-03).
++//
++STATIC
++VOID
++SdCardPowerCycle(VOID)
++{
++    UINTN Pin;
++
++    // Signal pins pulled down and not driven, so the card is not powered through them.
++    MmioWrite32(SD_PINMUX_AUX_BASE + SD_PIN_CLK, SD_PULL_DOWN | SD_INPUT_ENABLE);
++    for (Pin = SD_PIN_CMD; Pin <= SD_PIN_DAT0; Pin += 4) {
++        MmioWrite32(SD_PINMUX_AUX_BASE + Pin, SD_PULL_DOWN | SD_INPUT_ENABLE);
++    }
++    // Card supply (GPIO E4) and the 1.8/3.3 V IO rail (LDO2) off.
++    MmioWrite32(SD_PINMUX_AUX_BASE + SD_PIN_DMIC3_CLK, SD_PULL_DOWN | 2);
++    gpio_config(GPIO_PORT_E, GPIO_PIN_4, GPIO_MODE_GPIO);
++    gpio_write(GPIO_PORT_E, GPIO_PIN_4, GPIO_LOW);
++    gpio_output_enable(GPIO_PORT_E, GPIO_PIN_4, GPIO_OUTPUT_ENABLE);
++    if (mPmicProtocol != NULL) {
++        mPmicProtocol->DisableRegulator(REGULATOR_LDO2);
++    }
++    // Let the card supply discharge.
++    MicroSecondDelay(100000);
++    // IO rail back at 3.3 V; the card supply comes on later in SdControllerProbe.
++    if (mPmicProtocol != NULL) {
++        (VOID) mPmicProtocol->SetRegulatorVoltage(REGULATOR_LDO2, 3300000);
++        mPmicProtocol->EnableRegulator(REGULATOR_LDO2);
++    }
++    MicroSecondDelay(1000);
++}
++
+ STATIC
+ VOID
+ SdPowerUp(VOID)
+ {
++    SdCardPowerCycle();
++
+     UINT32 Pad = SD_DRIVE_2X | SD_INPUT_ENABLE | SD_PULL_UP;
+     BOOLEAN IsMariko = ((MmioRead32(SD_APB_MISC_BASE + SD_MISC_HIDREV) >> 4) & 0xF) >= 2;
+     UINT32 Clk = SD_DRIVE_2X | SD_INPUT_ENABLE | (IsMariko ? 0 : SD_PULL_DOWN);

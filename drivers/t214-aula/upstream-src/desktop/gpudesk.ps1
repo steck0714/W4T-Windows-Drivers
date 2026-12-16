@@ -49,7 +49,7 @@ function Prop($k) { (Get-PnpDeviceProperty -InstanceId $id -KeyName "DEVPKEY_Dev
 function State {
     $p = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\tegragpurender\Parameters' -ErrorAction SilentlyContinue
     $s = "  device version=$(Prop DriverVersion) problem=$(Prop ProblemCode) status=$((Get-PnpDevice -InstanceId $id).Status)"
-    foreach ($n in 'BootPermitStatus', 'StartGateStatus', 'ResourceStatus', 'StartStep', 'StartStepStatus', 'HardwareStatus', 'PanelStatus') {
+    foreach ($n in 'BootPermitStatus', 'StartGateStatus', 'ResourceStatus', 'StartStep', 'StartStepStatus', 'HardwareStatus', 'HardwareStage', 'PanelStatus', 'DockStatus', 'AulaBrightnessStatus', 'InitializeStatus', 'PostDisplayMapStatus') {
         if ($p -and $null -ne $p.$n) { $s += (" {0}=0x{1:X8}" -f $n, [uint32]$p.$n) }
     }
     $s

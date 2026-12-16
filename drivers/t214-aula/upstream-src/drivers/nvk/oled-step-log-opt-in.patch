@@ -1,0 +1,63 @@
+diff --git a/tegra-x1-wddm/windows/trace_compat.c b/tegra-x1-wddm/windows/trace_compat.c
+index 7fc7c29d1d6..e06eced3648 100644
+--- a/tegra-x1-wddm/windows/trace_compat.c
++++ b/tegra-x1-wddm/windows/trace_compat.c
+@@ -70,8 +70,51 @@ static VOID drain(void)
+     }
+ }
+ 
++/* Every ring entry used to be appended to C:\swagent\step.log with an
++ * open/write/close per line and FILE_WRITE_THROUGH, up to 64 lines per call.
++ * On the microSD system disk that stalls the graphics thread for hundreds of
++ * milliseconds per present or submit, which is exactly the per-operation cost
++ * measured on hardware. Default off; a bring-up run opts in with
++ * Parameters\StepLog = 1 (read once, PASSIVE only). */
++static volatile LONG g_file_log = -1;
++
++static BOOLEAN file_log_enabled(void)
++{
++    LONG v = g_file_log;
++    if (v >= 0)
++        return v > 0;
++    if (KeGetCurrentIrql() != PASSIVE_LEVEL)
++        return FALSE;
++    v = 0;
++    {
++        static WCHAR key_path[] =
++            L"\\Registry\\Machine\\System\\CurrentControlSet\\Services\\tegragpurender\\Parameters";
++        static WCHAR value_name_text[] = L"StepLog";
++        UNICODE_STRING path, value_name;
++        OBJECT_ATTRIBUTES oa;
++        HANDLE key = NULL;
++        ULONG returned = 0;
++        UCHAR buffer[sizeof(KEY_VALUE_PARTIAL_INFORMATION) + sizeof(ULONG) + 8];
++        RtlInitUnicodeString(&path, key_path);
++        InitializeObjectAttributes(&oa, &path, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
++        if (NT_SUCCESS(ZwOpenKey(&key, KEY_QUERY_VALUE, &oa))) {
++            RtlInitUnicodeString(&value_name, value_name_text);
++            if (NT_SUCCESS(ZwQueryValueKey(key, &value_name, KeyValuePartialInformation,
++                    buffer, sizeof(buffer), &returned)) &&
++                returned >= FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data) + sizeof(ULONG) &&
++                *(PULONG)((KEY_VALUE_PARTIAL_INFORMATION *)buffer)->Data)
++                v = 1;
++            ZwClose(key);
++        }
++    }
++    InterlockedExchange(&g_file_log, v);
++    return v > 0;
++}
++
+ static VOID push(ULONG id, ULONG value, BOOLEAN has_value)
+ {
++    if (!file_log_enabled())
++        return;
+     LONG i = InterlockedIncrement(&g_head) - 1;
+     LONG slot = i % TG_TRACE_RING;
+     /* Invalidate, fill, then publish: a reader that sees Seq==i+1 sees the data. */
+@@ -178,4 +221,4 @@ void TgGpuRecordValue(const char *name, long value)
+ void TgGpuRecordStartStep(const char *name, long value)
+ { record_named(name, value); push(7000u + ((ULONG)value & 0xFFu), 0, FALSE); }
+ void TgGpuRecordStageOnce(const char *name, long value)
+-{ record_named(name, value); push(7100u + ((ULONG)value & 0xFFu), 0, FALSE); }
++{ record_named(name, value); push(7100u + ((ULONG)value & 0xFFu), 0, FALSE); }
+\ No newline at end of file

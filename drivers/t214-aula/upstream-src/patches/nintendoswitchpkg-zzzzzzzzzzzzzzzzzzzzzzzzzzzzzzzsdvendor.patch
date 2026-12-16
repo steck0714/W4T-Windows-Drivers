@@ -1,0 +1,82 @@
+diff -ru a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:32:02.528364011 +0000
++++ b/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:32:02.541364011 +0000
+@@ -2680,6 +2680,68 @@
+ 	return 0;
+ }
+ 
++//
++// Vendor and pad setup after a controller "reset all", from hekate (bdk/storage/sdmmc_driver.c,
++// sdmmc_init and _sdmmc_autocal_execute, GPL-2.0, (c) CTCaer) as ported by winx
++// (steck0714/winx Drivers/SdMmcDxe/SdMmc.c, GPL-2.0). The reset leaves trim, tap and the pad
++// drive strengths at defaults, and reads only worked while the signal happened to be good
++// enough (Windows stopped booting on 2026-12-03). Tegra210B01 SDMMC1 at 3.3 V only.
++//
++#define SDV_BASE            0x700B0000UL
++#define SDV_VENCLKCTL       0x100
++#define SDV_VENIOTRIMCTL    0x1AC
++#define SDV_DLLCFG          0x1C0
++#define SDV_MEMCMPPADCTL    0x1E0
++#define SDV_AUTOCALCFG      0x1E4
++#define SDV_AUTOCALSTS      0x1EC
++#define SDV_IOSPARE         0x1F0
++#define SDV_PADCTRL         0x70000A98UL
++
++STATIC
++VOID
++SdVendorInit(VOID)
++{
++    UINT32 V;
++    UINTN Timeout;
++    BOOLEAN ClkWasOn;
++
++    if ((MmioRead32(0x70000804) & 0xFFF0) != 0x2120)
++        return;
++
++    MmioOr32(SDV_BASE + SDV_IOSPARE, (1U << 19));              // 1 cycle delayed cmd_oen
++    MmioAnd32(SDV_BASE + SDV_VENIOTRIMCTL, ~(1U << 2));        // band gap VREG supplies the DLL
++    MmioAnd32(SDV_BASE + SDV_DLLCFG, ~(1U << 17));              // software-selected tap
++    V = MmioRead32(SDV_BASE + SDV_VENCLKCTL);
++    MmioWrite32(SDV_BASE + SDV_VENCLKCTL, (V & 0xE000FFFB) | (14U << 24) | (11U << 16));
++    MmioAnd32(SDV_BASE + SDV_MEMCMPPADCTL, ~0xFU);              // VREF_SEL = 0
++    MmioAnd32(SDV_BASE + SDV_AUTOCALCFG, 0xFFFF8080);           // PU/PD offsets 0 at 3.3 V
++
++    // Pad auto calibration with the SD clock off.
++    ClkWasOn = (MmioRead16(SDV_BASE + 0x2C) & (1U << 2)) != 0;
++    if (ClkWasOn)
++        MmioAnd16(SDV_BASE + 0x2C, (UINT16) ~(1U << 2));
++    if (!(MmioRead32(SDV_BASE + SDV_MEMCMPPADCTL) & (1U << 31))) {
++        MmioOr32(SDV_BASE + SDV_MEMCMPPADCTL, (1U << 31));
++        MicroSecondDelay(1);
++    }
++    MmioOr32(SDV_BASE + SDV_AUTOCALCFG, (1U << 29) | (1U << 31));
++    MicroSecondDelay(2);
++    for (Timeout = 10000; Timeout != 0; Timeout--) {
++        if (!(MmioRead32(SDV_BASE + SDV_AUTOCALSTS) & (1U << 31)))
++            break;
++        MicroSecondDelay(1);
++    }
++    if (Timeout == 0) {
++        // Calibration did not finish: the standard 3.3 V 50 ohm drive values.
++        MmioAnd32(SDV_BASE + SDV_AUTOCALCFG, ~(1U << 29));
++        V = MmioRead32(SDV_PADCTRL) & 0xF8080FFF;
++        MmioWrite32(SDV_PADCTRL, V | (0x808U << 12));
++    }
++    MmioAnd32(SDV_BASE + SDV_MEMCMPPADCTL, ~(1U << 31));
++    if (ClkWasOn)
++        MmioOr16(SDV_BASE + 0x2C, (UINT16) (1U << 2));
++}
++
+ EFI_STATUS
+ TegraMmcReset
+ (
+@@ -2711,6 +2773,9 @@
+ 		udelay(1000);
+ 	}
+ 
++	/* Vendor trim/tap and pad auto calibration (must follow reset-all) */
++	SdVendorInit();
++
+     /* Set SD bus voltage & enable bus power */
+ 	tegra_mmc_set_power(priv, fls(mMmcInstance.cfg->voltages) - 1);
+ 	debug("%s: power control = %02X, host control = %02X\n", __func__,

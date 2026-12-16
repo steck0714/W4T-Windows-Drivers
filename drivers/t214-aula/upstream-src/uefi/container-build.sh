@@ -37,6 +37,23 @@ for patch in /project/patches/*.patch; do
     git -C NintendoSwitchPkg apply "$patch"
 done
 
+# Diagnostic builds (off by default): SAFE_RAM=1 keeps the RAM clock hekate left (no BPMP switch
+# to 1600 MHz), SAFE_CPU=1 keeps the CPU clock (no 1785 MHz boost), SAFE_SD=1 runs the SD card at
+# 25 MHz default speed instead of 50 MHz high speed.
+SDF=NintendoSwitchPkg/Drivers/SdMmcDxe/SdMmc.c
+if [ "${SAFE_RAM:-0}" = 1 ]; then
+    grep -q 'StepMark(3, !EFI_ERROR(BpmpEmcRaise(1600000)));' "$SDF"
+    sed -i 's|StepMark(3, !EFI_ERROR(BpmpEmcRaise(1600000)));|StepMark(3, TRUE); // SAFE_RAM|' "$SDF"
+fi
+if [ "${SAFE_CPU:-0}" = 1 ]; then
+    grep -q 'StepMark(9, !EFI_ERROR(CpuBoost1428()));' "$SDF"
+    sed -i 's|StepMark(9, !EFI_ERROR(CpuBoost1428()));|StepMark(9, TRUE); // SAFE_CPU|' "$SDF"
+fi
+if [ "${SAFE_SD:-0}" = 1 ]; then
+    grep -q 'mConfig.host_caps |= MMC_MODE_HS_52MHz | MMC_MODE_HS;' "$SDF"
+    sed -i 's#mConfig.host_caps |= MMC_MODE_HS_52MHz | MMC_MODE_HS;#/* SAFE_SD: 25 MHz */#' "$SDF"
+fi
+
 COMMIT="$(git -C NintendoSwitchPkg rev-parse --short=8 HEAD)"
 cat > NintendoSwitchPkg/Include/FwReleaseInfo.h <<EOF
 #ifndef __SMBIOS_RELEASE_INFO_H__
@@ -71,5 +88,6 @@ if [ "$ARCH" = ARM ]; then OUT=NintendoSwitch-arm; else OUT=NintendoSwitch; fi
 [ "$TARGET" = RELEASE ] && OUT="$OUT-release"
 [ "${CLEAN:-0}" = 1 ] && OUT="$OUT-clean"
 [ "${WIN11:-0}" = 1 ] && OUT="$OUT-win11"
+[ "${SAFE_RAM:-0}${SAFE_CPU:-0}${SAFE_SD:-0}" != 000 ] && OUT="$OUT-safe${SAFE_RAM:-0}${SAFE_CPU:-0}${SAFE_SD:-0}"
 cp Build/NintendoSwitch-"$ARCH"/"$TARGET"_GCC5/FV/*.fd /project/uefi/out/"$OUT".fd
 ls -la /project/uefi/out

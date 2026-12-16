@@ -1,0 +1,119 @@
+diff -ru a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 13:20:25.552351007 +0000
++++ b/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 13:20:25.566351007 +0000
+@@ -30,6 +30,7 @@
+ #include <Library/IoLib.h>
+ #include <Library/Max7762xLib.h>
+ #include <Library/TimerLib.h>
++#include <Library/PrintLib.h>
+ #include <Protocol/Pmic.h>
+ #include <Shim/DebugLib.h>
+ #include <Shim/UBootIo.h>
+@@ -2593,12 +2594,88 @@
+ 	writel(0xFFFFFFFF, &priv->reg->norintsts);
+ }
+ 
++//
++// Read timing statistics (2026-12-03): every read command is timed and the summary is put
++// into the volatile variable SwSdStats {7a3c1d52-4e1f-4b8a-9d2e-615f0a3bc411} at
++// ExitBootServices, readable from Windows.
++//
++STATIC EFI_GUID mSdStatsGuid = { 0x7a3c1d52, 0x4e1f, 0x4b8a, { 0x9d, 0x2e, 0x61, 0x5f, 0x0a, 0x3b, 0xc4, 0x11 } };
++STATIC EFI_EVENT mSdStatsEvent;
++STATIC UINT32 mSdReads, mSdBlocks, mSdFailures, mSdMaxMs, mSdMaxArg, mSdTotalMs;
++STATIC UINT32 mSdBucket[6];         // <10 ms, <100, <1000, <5000, <20000, more
++STATIC UINT32 mSdSlowArg[24], mSdSlowMs[24], mSdSlowBlk[24], mSdSlowCount;
++STATIC UINT32 mSdSmallSlow;         // single-block (<8 blocks) reads over 1 s
++
++STATIC
++VOID
++EFIAPI
++SdStatsPublish(IN EFI_EVENT Event, IN VOID *Context)
++{
++	STATIC CHAR8 Text[2048];
++	UINTN Len, I;
++
++	Len = AsciiSPrint(Text, sizeof(Text),
++	    "reads=%u blocks=%u fail_first=%u total_ms=%u max_ms=%u max_arg=%x small_slow=%u "
++	    "b10=%u b100=%u b1000=%u b5000=%u b20000=%u bmore=%u clk=%u pio=%u slow:",
++	    mSdReads, mSdBlocks, mSdFailures, mSdTotalMs, mSdMaxMs, mSdMaxArg, mSdSmallSlow,
++	    mSdBucket[0], mSdBucket[1], mSdBucket[2], mSdBucket[3], mSdBucket[4], mSdBucket[5],
++	    mMmcInstance.clock, mSdPio);
++	for (I = 0; I < mSdSlowCount && Len < sizeof(Text) - 40; I++) {
++		Len += AsciiSPrint(Text + Len, sizeof(Text) - Len, " %x/%u/%u",
++		    mSdSlowArg[I], mSdSlowBlk[I], mSdSlowMs[I]);
++	}
++	gST->RuntimeServices->SetVariable(L"SwSdStats", &mSdStatsGuid,
++	    EFI_VARIABLE_BOOTSERVICE_ACCESS | EFI_VARIABLE_RUNTIME_ACCESS, Len + 1, Text);
++}
++
++int tegra_mmc_send_cmd_retry_inner(
++    struct tegra_mmc_priv *priv,
++    struct mmc_cmd *cmd,
++    struct mmc_data *data
++);
++
+ int tegra_mmc_send_cmd_retry(
+     struct tegra_mmc_priv *priv,
+     struct mmc_cmd *cmd,
+     struct mmc_data *data
+ )
+ {
++	unsigned long start;
++	UINT32 ms, arg = cmd->cmdarg, failures = mSdFailures;
++	int ret;
++
++	if (mSdStatsEvent == NULL)
++		(VOID) gBS->CreateEvent(EVT_SIGNAL_EXIT_BOOT_SERVICES, TPL_NOTIFY,
++		    SdStatsPublish, NULL, &mSdStatsEvent);
++	start = get_timer(0);
++	ret = tegra_mmc_send_cmd_retry_inner(priv, cmd, data);
++	if (data == NULL)
++		return ret;
++	ms = (UINT32) get_timer(start);
++	mSdReads++;
++	mSdBlocks += data->blocks;
++	mSdTotalMs += ms;
++	if (ms > mSdMaxMs) { mSdMaxMs = ms; mSdMaxArg = arg; }
++	mSdBucket[ms < 10 ? 0 : ms < 100 ? 1 : ms < 1000 ? 2 : ms < 5000 ? 3 : ms < 20000 ? 4 : 5]++;
++	if (ms >= 1000) {
++		if (data->blocks < 8)
++			mSdSmallSlow++;
++		if (mSdSlowCount < 24) {
++			mSdSlowArg[mSdSlowCount] = arg;
++			mSdSlowBlk[mSdSlowCount] = data->blocks | ((mSdFailures - failures) << 16);
++			mSdSlowMs[mSdSlowCount] = ms;
++			mSdSlowCount++;
++		}
++	}
++	return ret;
++}
++
++int tegra_mmc_send_cmd_retry_inner(
++    struct tegra_mmc_priv *priv,
++    struct mmc_cmd *cmd,
++    struct mmc_data *data
++)
++{
+ 	struct mmc_cmd stop;
+ 	struct mmc_cmd saved = *cmd;
+ 	int ret = -1;
+@@ -2612,6 +2689,8 @@
+ 			return 0;
+ 		resp = cmd->response[0];
+ 		prn = readl(&priv->reg->prnsts);
++		if (attempt == 0)
++			mSdFailures++;
+ 		DEBUG((EFI_D_ERROR, "SD: cmd %d arg %x failed (%d), attempt %d, %d Hz\n",
+ 		    saved.cmdidx, saved.cmdarg, ret, attempt + 1, mMmcInstance.clock));
+ 		tegra_mmc_recover_lines(priv);
+@@ -2634,7 +2713,8 @@
+ 		} else if (attempt == 2 || attempt == 5) {
+ 			// Card state for the photo: status register, command response, line levels.
+ 			cstat = tegra_mmc_card_status(priv);
+-			Print(L"SD: card status %x resp %x prn %x\r\n", cstat, resp, prn);
++			if (mSdFailures <= 3)
++				Print(L"SD: card status %x resp %x prn %x\r\n", cstat, resp, prn);
+ 		} else if (attempt >= 3 && mMmcInstance.clock > 6000000) {
+ 			mMmcInstance.clock /= 2;
+ 			tegra_mmc_set_ios(&mMmcInstance);

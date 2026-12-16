@@ -1,0 +1,49 @@
+diff -ru a/Drivers/SdMmcDxe/SdMmc.c b/Drivers/SdMmcDxe/SdMmc.c
+--- a/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:15:37.322610014 +0000
++++ b/Drivers/SdMmcDxe/SdMmc.c	2026-12-03 12:15:37.334610014 +0000
+@@ -2457,7 +2457,12 @@
+ 		}
+ 		len = data->blocks * data->blocksize;
+ 
+-		bounce_buffer_start(&bbstate, buf, len, bbflags);
++		// No DMA buffer below 4 GB: fail this transfer (the caller retries with fewer
++		// blocks) instead of letting the controller write to address 0.
++		if (bounce_buffer_start(&bbstate, buf, len, bbflags)) {
++			DEBUG((EFI_D_ERROR, "SD: no DMA buffer for %d bytes\n", (int) len));
++			return -1;
++		}
+ 	}
+ 
+ 	ret = tegra_mmc_send_cmd_bounced(priv, cmd, data, &bbstate);
+diff -ru a/Library/DmaBounceBufferLib/BounceBuf.c b/Library/DmaBounceBufferLib/BounceBuf.c
+--- a/Library/DmaBounceBufferLib/BounceBuf.c	2026-12-03 12:15:37.319610014 +0000
++++ b/Library/DmaBounceBufferLib/BounceBuf.c	2026-12-03 12:15:37.334610014 +0000
+@@ -15,7 +15,9 @@
+ #include <Shim/DebugLib.h>
+ #include <Shim/MemAlign.h>
+ 
+-STATIC UINTN LowMemoryTop = FixedPcdGet64(PcdSystemMemoryBase) + SIZE_1GB;
++// SDMA takes a 32-bit address: anything below 4 GB will do. The old limit (first 1 GB of
++// DRAM) ran out once Windows Boot Manager had loaded a large SYSTEM hive (2026-12-03).
++STATIC UINTN LowMemoryTop = SIZE_4GB;
+ 
+ /**
+   Allocates one or more 4KB pages of a certain memory type at a specified alignment within 2GB memory space.
+@@ -49,7 +51,7 @@
+ 	UINTN                 UnalignedPages;
+ 	UINTN                 RealPages;
+ 
+-	Memory = LowMemoryTop;
++	Memory = LowMemoryTop - 1;
+ 
+ 	//
+ 	// Alignment must be a power of two or zero.
+@@ -188,7 +190,7 @@
+ 
+ static BOOLEAN addr_lower_32bit(struct bounce_buffer *state)
+ {
+-	if (((UINTN) state->bounce_buffer) < LowMemoryTop)
++	if (((UINTN) state->bounce_buffer) + state->len_aligned <= LowMemoryTop)
+ 	{
+ 		return TRUE;
+ 	}

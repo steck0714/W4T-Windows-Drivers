@@ -30,3 +30,11 @@
 - 上の「置かなかったもの(バイナリ・画像)」6 点は、のちに `upstream-src/` へ置かれた。消さずに残す方針とし、`kept-binaries.json` に SHA-256 を固定して `tools/check_aula_audit.py` が照合する。
 - `drivers/<ドライバ名>/` へ移した 7 ファイルの無改変コピーも `upstream-src/` に残してよい(`tools/aula_layout.py --check` は上流の SHA-256 と一致するときだけ許す)。
 - `desktop/` の一部は W4T が `%SystemDrive%` 対応などで変更しており、上流 main(ebff45d)と同一ではない。
+
+## 2026-12-16 の追随
+
+- DanilKhmyrov/windows-switch `31aaf8a`: UEFI SD のパッチ 10 本、`uefi/build.sh`、`uefi/container-build.sh`。
+- 同 `29ac2fc`: `desktop/gpudesk.ps1`(ログ項目の追加。W4T の `$env:SystemDrive` 改変は維持)、`drivers/nvk/build_desktop.sh`。
+- ruje0504-2/windows-switch `29146ae`(ブランチ `fix/tsunami-oled-integration-20261201`、どちらの main にも未収録):
+  `drivers/nvk/oled-step-log-opt-in.patch`、`drivers/nvk/prepare_oled_trace.sh`、`drivers/nvk/build_desktop.sh` の `OLED_STEP_LOG_FIX=1`、
+  `docs/tsunami-oled-desktop-20261201.md`。上流の `README.md` の変更は入れていない。
