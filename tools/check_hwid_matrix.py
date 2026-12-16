@@ -22,6 +22,7 @@ RUNTIME_OK = {
     "SWOA0F01": "GPU: published only with -D SWITCH_LITE_GPU (macro T214_GPU_ACPI_ID) or -D SWITCH_HAYATO_GPU (acpi/t210/hayato-swoa.asl.inc)",
     "SWOA0F02": "Erista GPU: published only with -D SWITCH_ERISTA_GPU (acpi/t210)",
     "SWOA0902": "Lite SIO: Lite-only build flag",
+    "SWOA1001": "Erista PEP (Tegra210Power): published only with -D SWITCH_ERISTA_PEP (acpi/t210/pep.asl.inc); driver is default-off (EnableIdle=0) and not in any CI kit",
     "SWOA0E01": "Erista display (switchdisplay): published only with -D SWITCH_HAYATO_DISPLAY (acpi/t210/hayato-swoa.asl.inc); otherwise the DISP node comes from UEFI R408+ (winx)",
     "SWITCHWOARENDER": "SwitchRender: root-enumerated (Root\\SwitchWoaRender), created by the Switch-Render kit; no ACPI node",
     "SWITCHWOAIDD": "SwitchIdd: root-enumerated (Root\\SwitchWoaIdd), created by the Switch-Render kit; no ACPI node",

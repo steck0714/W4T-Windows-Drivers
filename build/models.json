@@ -8,7 +8,7 @@
       "family": "t210-icosa",
       "source_dir": "drivers/t210-icosa",
       "driver_root": "drivers/t210-icosa/drivers",
-      "ignore_dirs": ["SwitchWifi", "SwitchSleep"],
+      "ignore_dirs": ["SwitchWifi", "SwitchSleep", "Tegra210Power"],
       "tools_dir": "drivers/t210-icosa/tools",
       "kits_dir": "drivers/t210-icosa/kits",
       "build": "ci",

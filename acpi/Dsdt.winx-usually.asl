@@ -64,6 +64,10 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
 #endif
         }
 
+#ifdef SWITCH_ERISTA_PEP
+#include "t210/pep.asl.inc"
+#endif
+
         // Helper functions
         Method (GCRS, 3, NotSerialized)
         {

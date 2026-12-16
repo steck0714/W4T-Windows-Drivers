@@ -1,0 +1,50 @@
+[Version]
+Signature="$WINDOWS NT$"
+Class=System
+ClassGuid={4d36e97d-e325-11ce-bfc1-08002be10318}
+Provider=%Mfg%
+CatalogFile=tegra210pep.cat
+DriverVer=12/16/2026,0.1.0.0
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir=12
+
+[SourceDisksNames]
+1=%Disk%
+
+[SourceDisksFiles]
+tegra210pep.sys=1
+
+[Manufacturer]
+%Mfg%=Models,NTarm64
+
+[Models.NTarm64]
+%Device%=Install,ACPI\SWOA1001
+
+[Install.NT]
+CopyFiles=Files
+
+[Files]
+tegra210pep.sys
+
+[Install.NT.Services]
+AddService=tegra210pep,0x2,Service
+
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=0
+ErrorControl=1
+ServiceBinary=%12%\tegra210pep.sys
+LoadOrderGroup=Core Platform Extensions
+AddReg=Service_Params
+
+[Service_Params]
+HKR,"Parameters","EnableSc7",0x00010003,0
+HKR,"Parameters","EnableIdle",0x00010003,0
+
+[Strings]
+Mfg="SwitchWOA"
+Disk="Switch Erista T210 PoFx power extension (default off)"
+Device="Tegra T210 processor power extension (EnableIdle=0)"
