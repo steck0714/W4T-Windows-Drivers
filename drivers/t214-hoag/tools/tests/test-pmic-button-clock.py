@@ -27,9 +27,9 @@ def main():
     parser.add_argument("--source", type=Path, default=here.parents[1],
                         help="Windows-for-Switch-Drivers source tree")
     args = parser.parse_args()
-    button_dir = args.source / "drivers/SwitchPowerButton/src"
+    button_dir = args.source / "SwitchPowerButton/src"
     button = (button_dir / "switchpwrbtn.c").read_text()
-    rtc = (args.source / "drivers/SwitchRtc/src/switchrtc.c").read_text()
+    rtc = (args.source / "SwitchRtc/src/switchrtc.c").read_text()
     register_names = ("POLL_MS", "MAX77620_ONOFFIRQ", "MAX77620_ONOFFSTAT", "ONOFFIRQ_EN0_R",
                       "ONOFFSTAT_EN0", "TICKS_PER_SECOND", "OFFSET_FORMAT")
     registers = []

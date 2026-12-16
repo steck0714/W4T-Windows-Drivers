@@ -17,6 +17,13 @@ python3 -I tools/check_hwid_matrix.py >"$tmp/o" 2>&1 && { pass=$((pass+1)); echo
 for t in $(find drivers/t210-icosa/drivers -path '*tests/*.py' -not -path '*/TegraGpu/*'); do run "$t" python3 -I "$(basename "$t")"; done
 for t in $(find drivers/t210-icosa/drivers -path '*tests/test_*.c' -not -path '*/TegraGpu/*'); do
   d=$(dirname "$t"); run "$t" bash -c "cc -std=c99 -Wall -Wextra -Werror -I../src '$(basename "$t")' -o '$tmp/t' && '$tmp/t'"; done
+# T214 (Mariko / Lite) host tests. Left out: test-wake-callbacks.py (targets the old power-button source, see
+# SwitchPowerButton/LEGACY.md), test-t214-data.py (needs a locally generated winarm-target.h). TegraGpu is separate.
+for t in $(find drivers/t214-hoag -path '*/tests/test-*.py' -not -path '*/TegraGpu/*' -not -path '*/docs/*' \
+             -not -name test-wake-callbacks.py -not -name test-t214-data.py | sort); do
+  if [ "$(basename "$t")" = test-dma-owner.py ]; then run "$t" python3 -I test-dma-owner.py --out "$tmp/dma-owner"
+  else run "$t" python3 -I "$(basename "$t")"; fi
+done
 python3 -I tools/check_l4t_reference.py >"$tmp/o" 2>&1 && { pass=$((pass+1)); echo "PASS tools/check_l4t_reference.py"; } || { fail=$((fail+1)); echo "FAIL tools/check_l4t_reference.py"; tail -5 "$tmp/o"; }
 # Erista GPU: ACPI node vs resource header (always) and full model tests (needs a pinned mesa-switch
 # checkout: MESA_DIR=/path/to/mesa-switch @0ff52079, otherwise skipped).

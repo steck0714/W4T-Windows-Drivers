@@ -10,11 +10,11 @@ import subprocess
 import tempfile
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[3])
+parser.add_argument("--repo", type=Path, default=Path(__file__).resolve().parents[2])
 parser.add_argument("--out", type=Path)
 args = parser.parse_args()
 repo = args.repo.resolve()
-source = repo / "drivers/SwitchBattery/src/switchbattery.c"
+source = repo / "SwitchBattery/src/switchbattery.c"
 text = source.read_text()
 # Model only the hardware and WDF scheduling boundary; execute the production
 # callbacks and existing charge-limit fixture. This is not a WDF/ABI simulator.
@@ -27,7 +27,7 @@ def function(signature):
     depth = 1
     while depth:depth+=(text[end]=='{')-(text[end]=='}');end+=1
     return text[start:end]
-fixture=(repo/'drivers/SwitchBattery/tests/test-charge-limit.c').read_text()
+fixture=(repo/'SwitchBattery/tests/test-charge-limit.c').read_text()
 fixture=fixture[:fixture.index('static void assert_non_mode_regs_intact(')]
 extra='''
 typedef int32_t LONG;
@@ -76,7 +76,7 @@ fixture=fixture.replace('    assert(Target != NULL);','    ++g_reads;\n    if (g
 fixture=fixture.replace('    assert(0 && "unexpected gauge register");','    if(Register==GAUGE_TEMP){*Value=25u*256u;return STATUS_SUCCESS;}\n    assert(0 && "unexpected gauge register");',1)
 start=fixture.index('static NTSTATUS SwBatSetBqMode(');end=fixture.index('#include "../src/charge_limit.h"',start)
 fixture=fixture[:start]+function('static NTSTATUS SwBatSetBqMode(')+'\n\n'+fixture[end:]
-fixture=fixture.replace('#include "../src/charge_limit.h"','#include "'+str(repo/'drivers/SwitchBattery/src/charge_limit.h')+'"')
+fixture=fixture.replace('#include "../src/charge_limit.h"','#include "'+str(repo/'SwitchBattery/src/charge_limit.h')+'"')
 support=r'''
 #include <pthread.h>
 typedef SWBAT_DEVICE *WDFDEVICE;
@@ -179,6 +179,6 @@ c.write_text('\n'.join([fixture, support, *cadence, *(function(name) for name in
 cmd=['clang','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-pthread','-fsanitize=address,undefined','-fno-sanitize-recover=all',str(c),'-o',str(out/'probe')]
 p=subprocess.run(cmd,capture_output=True,text=True);(out/'build.stdout').write_text(p.stdout);(out/'build.stderr').write_text(p.stderr);p.check_returncode()
 p=subprocess.run([str(out/'probe')],capture_output=True,text=True);(out/'run.jsonl').write_text(p.stdout);(out/'run.stderr').write_text(p.stderr);p.check_returncode()
-data={'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'charge_header_sha256':hashlib.sha256((repo/'drivers/SwitchBattery/src/charge_limit.h').read_bytes()).hexdigest(),'probe_sha256':hashlib.sha256(c.read_bytes()).hexdigest(),'argv':cmd,'exit_code':p.returncode,'observations':[json.loads(x) for x in p.stdout.splitlines()],
+data={'source_sha256':hashlib.sha256(source.read_bytes()).hexdigest(),'charge_header_sha256':hashlib.sha256((repo/'SwitchBattery/src/charge_limit.h').read_bytes()).hexdigest(),'probe_sha256':hashlib.sha256(c.read_bytes()).hexdigest(),'argv':cmd,'exit_code':p.returncode,'observations':[json.loads(x) for x in p.stdout.splitlines()],
       'expected_fixed':True,'scope':'Production suspend, status/information callbacks and charge policy with fake I2C. Stopped callbacks reject hardware access; static metadata, D0, invalid tags, short buffers and I2C failure remain covered. Not a physical fault or old-reboot causality proof.'}
 (out/'receipt.json').write_text(json.dumps(data,indent=2)+'\n');print(json.dumps(data['observations'],indent=2));temporary.cleanup()

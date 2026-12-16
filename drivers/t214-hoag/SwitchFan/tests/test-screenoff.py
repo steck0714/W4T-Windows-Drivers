@@ -252,7 +252,7 @@ with tempfile.TemporaryDirectory(prefix='switchfan-test-') as tmp:
     exe = Path(tmp) / 'screenoff'
     backlight = (Path(__file__).resolve().parents[1] / 'src/backlight.h').read_text()
     c.write_text(prefix + backlight + '\n'.join(function(n) for n in names) + tests)
-    subprocess.run([os.environ.get('CC', 'clang'), '-std=c11', '-Wall', '-Wextra', '-Werror',
+    subprocess.run([os.environ.get('CC', 'clang'), '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                     '-I', str(Path(__file__).resolve().parents[1] / 'src'),
                     '-fsanitize=address,undefined', str(c), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)

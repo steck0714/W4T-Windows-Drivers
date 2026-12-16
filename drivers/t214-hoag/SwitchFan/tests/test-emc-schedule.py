@@ -140,7 +140,7 @@ int main(void){
 with tempfile.TemporaryDirectory() as t:
     c=Path(t)/'emc.c';exe=c.with_suffix('')
     c.write_text('\n'.join([prefix, tail, cache, reader, tests]))
-    q=os.environ.get('SWFAN_Q35')
+    q=os.environ.get('SWFAN_Q35') or str(Path(__file__).resolve().parents[2]/'TegraGpu')
     cmd=[os.environ.get('CC','clang'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(root)]
     if q:cmd.append('-I'+q)
     subprocess.run([*cmd,str(c),'-o',str(exe)],check=True)

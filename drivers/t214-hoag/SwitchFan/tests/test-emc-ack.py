@@ -67,7 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
     c=Path(tmp)/'ack.c';exe=c.with_suffix('')
     c.write_text(harness+'static int SwEmcGpuFloor('+body+'\n}\n'+tests)
     cmd=[os.environ.get('CC','clang'),'-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+str(src)]
-    q=os.environ.get('SWFAN_Q35')
+    q=os.environ.get('SWFAN_Q35') or str(Path(__file__).resolve().parents[2]/'TegraGpu')
     if q:cmd+=['-I'+q]
     subprocess.run([*cmd,str(c),'-o',str(exe)],check=True)
     subprocess.run([str(exe)],check=True)
