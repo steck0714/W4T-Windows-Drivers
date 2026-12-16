@@ -12,3 +12,13 @@
 - hayato41200 ×2、ruje0504-2(winx / Windows-for-Switch-Drivers / windows-switch / mesa-switch-woa / turbo-switch-vulkan)、DanilKhmyrov/windows-switch を全ブランチ clone して確認。この builder に入れるものは無かった。
 - DanilKhmyrov `31aaf8a` の SD 修正は OLED 用の別系統の UEFI パッチ列で、`test` ブランチの `drivers/t214-aula/upstream-src/` に入れた。
   この tree の `get_timer()` はミリ秒(`Include/Shim/TimerLib.h`)なので、あちらの「8 ms タイムアウト」の不具合は無い。
+
+## L4tIniFix を追加(`clean/l4t-inifix/`、`.github/workflows/l4t-inifix.yml`)
+- SD を区画し直したあと、hekate の L4T 用 ini の `rootdev=mmcblk0pN` を、`id=` と同じラベルの ext4 の区画番号に合わせて直す UEFI アプリ。
+  触るのは `mmcblk0p` の後ろの数字だけ。キー入力(Y / Enter)の確認が無ければ書かず、元のファイルは初回だけ `.bak` に残す。
+- 確認したこと: ホストテスト(正解は sfdisk の番号)と、QEMU(AArch64 virt + EDK2)上の MBR / GPT / 論理区画の実イメージでの実行(37 項目)。
+  ビルドは ubuntu / clang / lld-link で、CI と同じ手順を手元でも再現して通した。
+- 未確認: 実機(Switch の SD コントローラ越しの BlockIo / FAT 書き込み、ボタンでの Y / Enter、bl33 メニューからの起動)。
+- 制限: `\bootloader` を持つ FAT 区画が複数ある SD では、解析と書き込みの区画がずれる可能性がある(`clean/l4t-inifix/README.md`)。
+- 提供されたビルド済みの `L4tIniFix.efi`(sha256 4358260c…)は QEMU テストを通ったが、手元の再ビルド(bdc5adb2…)とはバイト一致しない。
+  リポジトリには入れず、CI の成果物を使う。

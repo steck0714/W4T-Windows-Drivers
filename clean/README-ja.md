@@ -42,3 +42,7 @@ EHCI では USB 3 の速度は出ません（USB 2.0 まで）。
   GPL の条件（ソース提供など）を守れば配布はできますが、「NVIDIA 由来ゼロ」ではありません。
 - 既定の FSDRV は EfiFs のドライバ（GPL-3.0 以降）を GPL-2.0-only のコードと同じ bl33.bin に入れます。
   両立するかは法的な判断が必要です。配布版は `./build.sh --no-fsdrv` にすると避けられます。
+
+## L4tIniFix(hekate の L4T 用 ini の rootdev 修正)
+SD を区画し直したあと、`rootdev=mmcblk0pN` が古い番号のままになる問題を直す UEFI アプリ。`l4t-inifix/README.md` を参照。
+ホストテストと QEMU(MBR / GPT / 論理区画)でのテストは `.github/workflows/l4t-inifix.yml` が実行する。**実機は未確認。**
