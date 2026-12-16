@@ -1,8 +1,8 @@
 # Build info: HDH-001
 
 - model: HDH-001
-- commit: d9dc553bb8b7f5de725b672bd643a1556f54079c
-- built: 2026-12-16 00:25:13Z
+- commit: a3e8bfa74a591a647f1b33a01eb0263a0e33b19f
+- built: 2026-12-16 06:13:58Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 
@@ -13,7 +13,7 @@
 | tegra210i2c | Switch-Stage3 | OK |  |
 | switchtouch | Switch-Touch | OK |  |
 | switchpwrbtn | Switch-PowerButton | OK |  |
-| switchfan | Switch-Fan | OK |  |
+| switchfan | Switch-Fan | WARN | builds only without /WX (compile failed: D:\a\W4T-Windows-Drivers\W4T-Windows-Drivers\drivers\t214-hoag\SwitchFan\src\switchfan.c) |
 | switchbattery | Switch-Battery | OK |  |
 | switchrtc | Switch-Rtc | OK |  |
 | switchbt | Switch-Bluetooth | OK |  |
