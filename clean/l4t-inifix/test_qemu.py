@@ -184,6 +184,35 @@ def two_fats():
     check(sd_file(img, off2, "/bootloader/ini/L4T-ubuntu.ini") == other, "the ini on the other FAT is untouched")
     check(not sd_has(img, off2, "/bootloader/ini/L4T-ubuntu.ini.bak"), "no backup appeared on the other FAT")
 
+@sc
+def shrink():
+    print("the new number is shorter (p10 -> p4): the file is truncated, no stale byte is left")
+    img = tmp / "sd.img"; off = build_sd(img, "mbr", [(4, "SWR-UBU")])
+    orig = UBU.replace(b"mmcblk0p2", b"mmcblk0p10")
+    (tmp / "p10.ini").write_bytes(orig)
+    sh("mcopy", "-o", "-i", f"{img}@@{off}", tmp / "p10.ini", "::/bootloader/ini/L4T-ubuntu.ini")
+    run_qemu(img, "y")
+    check(sd_file(img, off, "/bootloader/ini/L4T-ubuntu.ini") == orig.replace(b"mmcblk0p10", b"mmcblk0p4"), "ini is exactly one byte shorter, only the number changed")
+    check(sd_file(img, off, "/bootloader/ini/L4T-ubuntu.ini.bak") == orig, "backup is the original file")
+
+@sc
+def disk_full():
+    # Regression: a failed backup write left an empty .bak behind, and the next run took it for a valid backup.
+    print("FAT is full on the first run: no .bak is left behind, and the next run makes a real one")
+    img = tmp / "sd.img"; off = build_sd(img, "mbr", [(4, "SWR-UBU")])
+    vol = f"{img}@@{off}"
+    free = int(re.search(r"([\d ]+) bytes free", sh("mdir", "-i", vol, "::/").decode()).group(1).replace(" ", ""))
+    with open(tmp / "fill", "wb") as f: f.truncate(free)
+    sh("mcopy", "-i", vol, tmp / "fill", "::/fill")
+    log = run_qemu(img, "y")
+    check("cannot write backup" in log, "tool reports that the backup could not be written")
+    check(sd_file(img, off, "/bootloader/ini/L4T-ubuntu.ini") == UBU, "ini is untouched")
+    check(not sd_has(img, off, "/bootloader/ini/L4T-ubuntu.ini.bak"), "no partial .bak is left")
+    sh("mdel", "-i", vol, "::/fill")
+    run_qemu(img, "y")
+    check(sd_file(img, off, "/bootloader/ini/L4T-ubuntu.ini") == UBU.replace(b"mmcblk0p2", b"mmcblk0p4"), "after freeing space the ini is fixed")
+    check(sd_has(img, off, "/bootloader/ini/L4T-ubuntu.ini.bak") and sd_file(img, off, "/bootloader/ini/L4T-ubuntu.ini.bak") == UBU, "and the backup is the original file")
+
 names = sys.argv[2:] or list(SCEN)
 for n in names: SCEN[n]()
 print("ALL PASSED" if not fails else f"{fails} FAILED"); sys.exit(1 if fails else 0)

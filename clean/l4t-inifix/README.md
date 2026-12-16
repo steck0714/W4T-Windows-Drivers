@@ -28,7 +28,7 @@ python3 clean/l4t-inifix/test_qemu.py out/L4tIniFix.efi   # 実イメージで U
 必要: clang, lld, qemu-system-arm, qemu-efi-aarch64, efi-shell-aa64, mtools, dosfstools, e2fsprogs, fdisk, gdisk, python3-pexpect。
 EDK2 は MdePkg のヘッダだけを使い、ライブラリはリンクしません（`memcpy` などは自前）。
 
-QEMU のテストでは次を確認しています: MBR（ext4 が 4 番）、GPT（エントリ 6 番、2〜5 は空）、論理区画（5 番）、確認キーを押さない、ラベルが合わない、同じラベルが 2 つ、すでに正しい、`\bootloader` を持つ FAT が 2 つ、2 回実行しても 2 回目は何もしない・バックアップは最初のまま。どのケースでも `android.ini` と `hekate_ipl.ini` は変わりません。
+QEMU のテストでは次を確認しています: MBR（ext4 が 4 番）、GPT（エントリ 6 番、2〜5 は空）、論理区画（5 番）、確認キーを押さない、ラベルが合わない、同じラベルが 2 つ、すでに正しい、`\bootloader` を持つ FAT が 2 つ、番号の桁が減る、SD が満杯でバックアップを書けない、2 回実行しても 2 回目は何もしない・バックアップは最初のまま。どのケースでも `android.ini` と `hekate_ipl.ini` は変わりません。
 
 ## 実機でまだ確認していないこと
 - bl33 の起動メニューからの起動と、ボタンでの Y/Enter 入力。メニュー項目は `patches/0028` で入っています（「L4T ini fix」。SD の `\switchroot\winx\tools\L4tIniFix.efi` に置くと使う想定）。

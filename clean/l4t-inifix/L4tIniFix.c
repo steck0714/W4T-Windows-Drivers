@@ -100,12 +100,14 @@ static int fwrite_new(EFI_FILE_PROTOCOL *dir, const CHAR16 *name, const char *bu
 {
   EFI_FILE_PROTOCOL *f; UINTN n = len; UINT8 infobuf[600]; UINTN isz = sizeof infobuf;
   if (dir->Open(dir, &f, (CHAR16 *)name, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | (create ? EFI_FILE_MODE_CREATE : 0), 0)) return -1;
-  if (f->SetPosition(f, 0) || f->Write(f, &n, (void *)buf) || n != len) { f->Close(f); return -1; }
+  /* A file we were creating must not survive a failed write: the next run would take it for a valid backup. */
+  if (f->SetPosition(f, 0) || f->Write(f, &n, (void *)buf) || n != len) { if (create) f->Delete(f); else f->Close(f); return -1; }
   if (f->GetInfo(f, &gFi, &isz, infobuf) == 0) {
     EFI_FILE_INFO *fi = (EFI_FILE_INFO *)infobuf;
-    if (fi->FileSize != len) { fi->FileSize = len; if (f->SetInfo(f, &gFi, isz, infobuf)) { f->Close(f); return -1; } }
+    if (fi->FileSize != len) { fi->FileSize = len; if (f->SetInfo(f, &gFi, isz, infobuf)) { if (create) f->Delete(f); else f->Close(f); return -1; } }
   }
-  f->Flush(f); f->Close(f); return 0;
+  if (f->Flush(f) && create) { f->Delete(f); return -1; }
+  f->Close(f); return 0;
 }
 
 static int key_confirm(void)
