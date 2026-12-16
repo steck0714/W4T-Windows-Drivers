@@ -107,3 +107,8 @@ Broadcom ファームウェア、NVIDIA の GPU / XUSB ファームウェア、`
 - 取り込めなかったもの: `SwitchFan`、`Tegra210I2c`、`SwitchPowerButton`、`SwitchBattery`、`SwitchRtc`、`SwitchSensor`、`SwitchLiteTouch` の変更と `common/display_idle.h`。
   オーナー承認済みの hdh001 側の修正(基点以降 108 コミット)と約 49 箇所で重なるため、`drivers/t214-hoag/docs/hdh001/sc7-pending/` に差分パッチのまま保存した(適用していない)。
 - 参照元(ruje0504-2 の資料が参照): Microsoft WDK `pep_x.h`、ms-iot/imx-iotcore の `mx6pep`(MIT)、Switchroot / LineageOS Nintendo TF-A 85081cab、CTCaer/hekate `bootloader/l4t/l4t.c`。
+
+## 2026-12-16 追加（Erista の PEP 骨組み）
+- `drivers/t210-icosa/drivers/Tegra210Power/`、`acpi/t210/pep.asl.inc`: ruje0504-2 の `Tegra214Power`
+  （MIT、`codex/sc7-neon-fixes`）を Erista 向けに改名・チップ判定変更し、`EnableIdle` ゲート
+  （既定オフ）を追加したもの。元作者: ruje0504-2。
