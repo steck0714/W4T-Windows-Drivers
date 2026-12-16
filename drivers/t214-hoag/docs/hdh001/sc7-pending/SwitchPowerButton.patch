@@ -1,0 +1,1856 @@
+diff --git a/drivers/SwitchPowerButton/src/switchpwrbtn.c b/drivers/SwitchPowerButton/src/switchpwrbtn.c
+index 072b837..f257407 100644
+--- a/drivers/SwitchPowerButton/src/switchpwrbtn.c
++++ b/drivers/SwitchPowerButton/src/switchpwrbtn.c
+@@ -4,13 +4,16 @@
+  * ACPI device PWRB (ACPI\SWOA0601):
+  *   I2cSerialBus 0x3C on I2C5: MAX77620 PMIC. The power button drives its
+  *   EN0 input; there is no GPIO for it on the SoC.
+- * Every 50 ms the driver reads (Hekate bdk/power/max77620.h):
++ * Every 50 ms the polling fallback reads (Hekate bdk/power/max77620.h):
+  *   ONOFFSTAT 0x15 bit 2 (EN0): 1 while the button is held.
+  *   ONOFFIRQ  0x0B (clear on read): bit 3 EN0 rising, bit 2 EN0 falling,
+  *     so a press shorter than one poll is still seen.
+- * A press reports System Power Down while the display is on, System Wake Up
+- * while it is off. This polling profile remains in S0; it does not implement
+- * a PMIC/GIC wake interrupt or SC7 entry/resume.
++ * A press with the display on reports HID System Power Down, so Windows
++ * applies Power Options. With the display off it reports System Wake Up.
++ * When firmware exposes PMC_CNTRL (0x7000E400) and GIC SPI 86 / GSI 118
++ * (PMU_EXT), the passive-IRQ profile masks release edges, arms press-only
++ * wake routing across S0-idle D3 and SC7, and emits complete HID pulses
++ * without keeping I2C5 awake with a 50 ms polling timer.
+  * Holding the button for several seconds still powers the PMIC off by itself.
+  */
+ #include <ntddk.h>
+@@ -21,11 +24,18 @@
+ #include "button_state.h"
+ 
+ #define MAX77620_ONOFFIRQ    0x0B
++#define MAX77620_IRQTOPM     0x0D
++#define MAX77620_INTENLBT    0x0E
++#define MAX77620_ONOFFIRQM   0x12
+ #define MAX77620_ONOFFSTAT   0x15
+ #define ONOFFSTAT_EN0        0x04
+ #define ONOFFIRQ_EN0_F       0x04
+ #define ONOFFIRQ_EN0_R       0x08
++#define PMC_INTR_POLARITY    (1u << 17)
+ #define POLL_MS              50
++#define RECOVERY_MS          50u
++#define SWPWR_MAX_ISR_FAULTS        3u
++#define SWPWR_MAX_RECOVERY_ATTEMPTS 5u
+ #define REPORT_ID_SYSTEM     1
+ 
+ /* System Control: Power Down (0x81), Wake Up (0x83), six padding bits. */
+@@ -39,8 +49,25 @@ static UCHAR SwPwrReportDescriptor[] = {
+ 
+ typedef struct _SWPWR_DEVICE {
+     LARGE_INTEGER I2cId;
++    PULONG Pmc;
++    BOOLEAN PmcPolaritySaved;
++    ULONG OriginalPmcPolarity;
+     WDFIOTARGET I2c;
+     WDFTIMER Timer;
++    WDFINTERRUPT Interrupt;
++    BOOLEAN InD0;
++    BOOLEAN S0IdleAssigned;
++    BOOLEAN IdleStopped;
++    BOOLEAN IrqConfigured;
++    BOOLEAN OriginalMasksSaved;
++    BOOLEAN IrqRecoveryPending;
++    BOOLEAN RecoveryTimerArmed;
++    BOOLEAN IrqFailed;
++    BOOLEAN DeviceFailReported;
++    UCHAR OriginalTopMask, OriginalGlobalMask, OriginalOnOffMask;
++    UCHAR DeferredOnOffIrq;
++    ULONG IsrFaults;
++    ULONG RecoveryAttempts;
+     VHFHANDLE Vhf;
+     volatile BOOLEAN Stopping;
+     struct swpwr_button_state Button;
+@@ -53,6 +80,7 @@ typedef struct _SWPWR_DEVICE {
+     LONG Presses;
+     LONG Reports;
+     LONG WakeReports, PowerReports;
++    volatile LONG LastReportStatus, LastIrqStatus, LastOnOffIrq;
+ } SWPWR_DEVICE, *PSWPWR_DEVICE;
+ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(SWPWR_DEVICE, SwPwrGetDevice)
+ 
+@@ -64,23 +92,34 @@ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(SWPWR_TIMER, SwPwrGetTimer)
+ DRIVER_INITIALIZE DriverEntry;
+ EVT_WDF_DRIVER_DEVICE_ADD SwPwrEvtDeviceAdd;
+ EVT_WDF_DEVICE_PREPARE_HARDWARE SwPwrEvtPrepareHardware;
++EVT_WDF_DEVICE_RELEASE_HARDWARE SwPwrEvtReleaseHardware;
++EVT_WDF_DEVICE_D0_ENTRY SwPwrEvtD0Entry;
++EVT_WDF_DEVICE_D0_EXIT SwPwrEvtD0Exit;
+ EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT SwPwrEvtSelfManagedIoInit;
+ EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP SwPwrEvtSelfManagedIoCleanup;
+ EVT_WDF_DEVICE_SELF_MANAGED_IO_SUSPEND SwPwrEvtSuspend;
+ EVT_WDF_DEVICE_SELF_MANAGED_IO_RESTART SwPwrEvtRestart;
+ EVT_WDF_TIMER SwPwrEvtTimer;
++EVT_WDF_INTERRUPT_ISR SwPwrEvtIsr;
++EVT_WDF_INTERRUPT_WORKITEM SwPwrEvtInterruptWorkItem;
+ 
+ static WCHAR SwPwrParamsPath[256];
+ static const GUID SwPwrDisplayGuid =
+     {0x6fe69556,0x704a,0x47a0,{0x8f,0x24,0xc2,0x8d,0x93,0x6f,0xda,0x47}};
++
+ static NTSTATUS SwPwrDisplayChanged(LPCGUID Setting, PVOID Value, ULONG Length, PVOID Context)
+ {
+-    PSWPWR_DEVICE Dev=Context;
+-    if (IsEqualGUID(Setting,&SwPwrDisplayGuid) && Length==sizeof(ULONG) && *(PULONG)Value<=2)
+-        InterlockedExchange(&Dev->DisplayOff,*(PULONG)Value==0);
++    PSWPWR_DEVICE Dev = Context;
++    if (IsEqualGUID(Setting, &SwPwrDisplayGuid) && Length == sizeof(ULONG) && *(PULONG)Value <= 2)
++        InterlockedExchange(&Dev->DisplayOff, *(PULONG)Value == 0);
+     return STATUS_SUCCESS;
+ }
+ 
++static UCHAR SwPwrPressReport(PSWPWR_DEVICE Dev)
++{
++    return InterlockedCompareExchange(&Dev->DisplayOff, 0, 0) ? SWPWR_WAKE : SWPWR_POWER;
++}
++
+ static VOID SwPwrTrace(PCWSTR Name, ULONG Value)
+ {
+     if (SwPwrParamsPath[0] != L'\0' && KeGetCurrentIrql() == PASSIVE_LEVEL) {
+@@ -140,8 +179,326 @@ static NTSTATUS SwPwrReadReg(WDFIOTARGET Target, UCHAR Register, PUCHAR Value)
+     return Status;
+ }
+ 
++static NTSTATUS SwPwrWriteReg(WDFIOTARGET Target, UCHAR Register, UCHAR Value)
++{
++    UCHAR Data[2] = {Register, Value};
++    WDF_MEMORY_DESCRIPTOR Memory;
++    WDF_REQUEST_SEND_OPTIONS Options;
++    ULONG_PTR Bytes = 0;
++    NTSTATUS Status;
++
++    if (Target == NULL) {
++        return STATUS_DEVICE_NOT_READY;
++    }
++    WDF_MEMORY_DESCRIPTOR_INIT_BUFFER(&Memory, Data, sizeof(Data));
++    WDF_REQUEST_SEND_OPTIONS_INIT(&Options, WDF_REQUEST_SEND_OPTION_TIMEOUT);
++    Options.Timeout = WDF_REL_TIMEOUT_IN_MS(200);
++    Status = WdfIoTargetSendWriteSynchronously(Target, NULL, &Memory, NULL, &Options, &Bytes);
++    return (NT_SUCCESS(Status) && Bytes != sizeof(Data)) ? STATUS_DEVICE_PROTOCOL_ERROR : Status;
++}
++
++static VOID SwPwrReport(PSWPWR_DEVICE Dev, UCHAR Buttons);
++
++static VOID SwPwrLockIrq(PSWPWR_DEVICE Dev)
++{
++    if (Dev->Interrupt != NULL) {
++        WdfInterruptAcquireLock(Dev->Interrupt);
++    }
++}
++
++static VOID SwPwrUnlockIrq(PSWPWR_DEVICE Dev)
++{
++    if (Dev->Interrupt != NULL) {
++        WdfInterruptReleaseLock(Dev->Interrupt);
++    }
++}
++
++static VOID SwPwrSetPmcPolarity(PSWPWR_DEVICE Dev)
++{
++    ULONG Value;
++
++    if (Dev->Pmc == NULL) {
++        return;
++    }
++    Value = READ_REGISTER_ULONG(Dev->Pmc);
++    if (!Dev->PmcPolaritySaved) {
++        Dev->OriginalPmcPolarity = Value & PMC_INTR_POLARITY;
++        Dev->PmcPolaritySaved = TRUE;
++    }
++    WRITE_REGISTER_ULONG(Dev->Pmc, Value | PMC_INTR_POLARITY);
++}
++
++static VOID SwPwrReleaseIdleRefLocked(WDFDEVICE Device, PSWPWR_DEVICE Dev)
++{
++    if (Dev->IdleStopped) {
++        Dev->IdleStopped = FALSE;
++        WdfDeviceResumeIdle(Device);
++    }
++}
++
++static VOID SwPwrScheduleRecoveryLocked(WDFDEVICE Device, PSWPWR_DEVICE Dev, ULONG DelayMs)
++{
++    KIRQL Irql;
++    BOOLEAN KeepIdleRef;
++
++    if (!Dev->InD0 || Dev->IrqFailed || !Dev->IrqRecoveryPending || Dev->Timer == NULL || Dev->Stopping) {
++        return;
++    }
++    if (Dev->S0IdleAssigned && !Dev->IdleStopped) {
++        if (NT_SUCCESS(WdfDeviceStopIdle(Device, FALSE))) {
++            Dev->IdleStopped = TRUE;
++        }
++    }
++    KeAcquireSpinLock(&Dev->TimerLock, &Irql);
++    if (!Dev->Stopping && !Dev->RecoveryTimerArmed) {
++        Dev->RecoveryTimerArmed = TRUE;
++        WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(DelayMs));
++    }
++    KeepIdleRef = (!Dev->Stopping && Dev->RecoveryTimerArmed);
++    KeReleaseSpinLock(&Dev->TimerLock, Irql);
++
++    if (!KeepIdleRef) {
++        SwPwrReleaseIdleRefLocked(Device, Dev);
++    }
++}
++
++/* Only the ONOFF route is owned here. Keep unrelated PMIC interrupt masks. */
++static NTSTATUS SwPwrSetIrq(PSWPWR_DEVICE Dev, BOOLEAN Enable)
++{
++    UCHAR Top = 0, Global = 0, OnOff = 0, Pending = 0;
++    NTSTATUS Status = SwPwrReadReg(Dev->I2c, MAX77620_IRQTOPM, &Top);
++    if (NT_SUCCESS(Status)) Status = SwPwrReadReg(Dev->I2c, MAX77620_INTENLBT, &Global);
++    if (NT_SUCCESS(Status)) Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQM, &OnOff);
++    if (!NT_SUCCESS(Status)) return Status;
++
++    if (Enable) {
++        UCHAR RestoreTop, RestoreGlobal, RestoreOnOff;
++        if (!Dev->OriginalMasksSaved) {
++            Dev->OriginalTopMask = Top;
++            Dev->OriginalGlobalMask = Global;
++            Dev->OriginalOnOffMask = OnOff;
++            Dev->OriginalMasksSaved = TRUE;
++        }
++        RestoreTop = (UCHAR)((Top & ~0x02u) | (Dev->OriginalTopMask & 0x02u));
++        RestoreGlobal = (UCHAR)((Global & ~0x01u) | (Dev->OriginalGlobalMask & 0x01u));
++        RestoreOnOff = (UCHAR)((OnOff & ~0x0cu) | (Dev->OriginalOnOffMask & 0x0cu));
++
++        /* Mask the top route while acknowledging inherited edges. */
++        Status = SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, (UCHAR)(Top | 0x02u));
++        if (NT_SUCCESS(Status)) Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Pending);
++        /* IRQ mode emits a complete HID pulse on press. Mask release so
++         * releasing the key cannot immediately wake the just-suspended SoC. */
++        if (NT_SUCCESS(Status)) Status = SwPwrWriteReg(Dev->I2c, MAX77620_ONOFFIRQM,
++                                                       (UCHAR)((OnOff | ONOFFIRQ_EN0_F) & ~ONOFFIRQ_EN0_R));
++        if (NT_SUCCESS(Status)) Status = SwPwrWriteReg(Dev->I2c, MAX77620_INTENLBT, (UCHAR)(Global & ~0x01u));
++        if (NT_SUCCESS(Status)) Status = SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, (UCHAR)(Top & ~0x02u));
++        if (!NT_SUCCESS(Status)) {
++            NTSTATUS Rollback = SwPwrWriteReg(Dev->I2c, MAX77620_ONOFFIRQM, RestoreOnOff);
++            if (NT_SUCCESS(Rollback)) {
++                Rollback = SwPwrWriteReg(Dev->I2c, MAX77620_INTENLBT, RestoreGlobal);
++            }
++            if (NT_SUCCESS(Rollback)) {
++                (VOID)SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, RestoreTop);
++            }
++        }
++        Dev->IrqConfigured = NT_SUCCESS(Status);
++    } else if (Dev->IrqConfigured || Dev->OriginalMasksSaved) {
++        UCHAR RestoreTop = (UCHAR)((Top & ~0x02u) | (Dev->OriginalTopMask & 0x02u));
++        UCHAR RestoreOnOff = (UCHAR)((OnOff & ~0x0cu) | (Dev->OriginalOnOffMask & 0x0cu));
++        UCHAR RestoreGlobal = (UCHAR)((Global & ~0x01u) | (Dev->OriginalGlobalMask & 0x01u));
++
++        /* Keep ONOFF masked at IRQTOPM while restoring EN0 and global bits. */
++        Status = SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, (UCHAR)(Top | 0x02u));
++        if (NT_SUCCESS(Status)) {
++            Dev->IrqConfigured = FALSE;
++            Status = SwPwrWriteReg(Dev->I2c, MAX77620_ONOFFIRQM, RestoreOnOff);
++        }
++        if (NT_SUCCESS(Status)) Status = SwPwrWriteReg(Dev->I2c, MAX77620_INTENLBT, RestoreGlobal);
++        if (NT_SUCCESS(Status)) Status = SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, RestoreTop);
++        if (NT_SUCCESS(Status)) {
++            Dev->OriginalMasksSaved = FALSE;
++        }
++    }
++    return Status;
++}
++
++/* Explicitly mask the ONOFF route on I2C fault without overwriting saved masks. */
++static NTSTATUS SwPwrMaskOnOffRoute(PSWPWR_DEVICE Dev)
++{
++    UCHAR Top = 0, OnOff = 0;
++    NTSTATUS Status = SwPwrReadReg(Dev->I2c, MAX77620_IRQTOPM, &Top);
++    if (!NT_SUCCESS(Status)) {
++        return Status;
++    }
++    if (!Dev->OriginalMasksSaved) {
++        UCHAR Global = 0;
++        if (NT_SUCCESS(SwPwrReadReg(Dev->I2c, MAX77620_INTENLBT, &Global)) &&
++            NT_SUCCESS(SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQM, &OnOff))) {
++            Dev->OriginalTopMask = Top;
++            Dev->OriginalGlobalMask = Global;
++            Dev->OriginalOnOffMask = OnOff;
++            Dev->OriginalMasksSaved = TRUE;
++        }
++    }
++    Status = SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, (UCHAR)(Top | 0x02u));
++    if (!NT_SUCCESS(Status)) {
++        return Status;
++    }
++    if (NT_SUCCESS(SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQM, &OnOff))) {
++        (VOID)SwPwrWriteReg(Dev->I2c, MAX77620_ONOFFIRQM,
++                            (UCHAR)(OnOff | ONOFFIRQ_EN0_F | ONOFFIRQ_EN0_R));
++    }
++    return STATUS_SUCCESS;
++}
++
++/* Acknowledge any latched ONOFFIRQ edge and re-arm under the passive IRQ lock. */
++static NTSTATUS SwPwrRecoverIrqLocked(PSWPWR_DEVICE Dev, BOOLEAN DeliverPending)
++{
++    UCHAR Top = 0, Global = 0, OnOff = 0, Pending = 0, Edge;
++    NTSTATUS Status = SwPwrReadReg(Dev->I2c, MAX77620_IRQTOPM, &Top);
++    if (NT_SUCCESS(Status)) Status = SwPwrReadReg(Dev->I2c, MAX77620_INTENLBT, &Global);
++    if (NT_SUCCESS(Status)) Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQM, &OnOff);
++    if (!NT_SUCCESS(Status)) {
++        return Status;
++    }
++    if (!Dev->OriginalMasksSaved) {
++        Dev->OriginalTopMask = Top;
++        Dev->OriginalGlobalMask = Global;
++        Dev->OriginalOnOffMask = OnOff;
++        Dev->OriginalMasksSaved = TRUE;
++    }
++
++    Status = SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, (UCHAR)(Top | 0x02u));
++    if (NT_SUCCESS(Status)) {
++        Dev->IrqConfigured = FALSE;
++        Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Pending);
++    }
++    if (NT_SUCCESS(Status)) {
++        Dev->DeferredOnOffIrq |= (UCHAR)(Pending & (ONOFFIRQ_EN0_F | ONOFFIRQ_EN0_R));
++        Status = SwPwrWriteReg(Dev->I2c, MAX77620_ONOFFIRQM,
++                               (UCHAR)((OnOff | ONOFFIRQ_EN0_F) & ~ONOFFIRQ_EN0_R));
++    }
++    if (NT_SUCCESS(Status)) {
++        Status = SwPwrWriteReg(Dev->I2c, MAX77620_INTENLBT, (UCHAR)(Global & ~0x01u));
++    }
++    if (NT_SUCCESS(Status)) {
++        Status = SwPwrWriteReg(Dev->I2c, MAX77620_IRQTOPM, (UCHAR)(Top & ~0x02u));
++    }
++    if (!NT_SUCCESS(Status)) {
++        return Status;
++    }
++
++    Dev->IrqConfigured = TRUE;
++    Dev->IrqRecoveryPending = FALSE;
++    Dev->IsrFaults = 0;
++    Dev->RecoveryAttempts = 0;
++    InterlockedExchange(&Dev->LastIrqStatus, STATUS_SUCCESS);
++
++    Edge = Dev->DeferredOnOffIrq;
++    Dev->DeferredOnOffIrq = 0;
++    if (Edge != 0) {
++        InterlockedExchange(&Dev->LastOnOffIrq, Edge);
++        if (DeliverPending && Dev->Vhf != NULL && (Edge & ONOFFIRQ_EN0_R) != 0) {
++            InterlockedIncrement(&Dev->Presses);
++            SwPwrReport(Dev, SwPwrPressReport(Dev));
++            SwPwrReport(Dev, 0);
++        }
++    }
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS SwPwrEvtD0Entry(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Previous)
++{
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
++    WDFIOTARGET Opened = NULL;
++    NTSTATUS Status = STATUS_SUCCESS;
++
++    if (Dev->I2c == NULL) {
++        Status = SwPwrOpenTarget(Device, Dev->I2cId, &Opened);
++        if (!NT_SUCCESS(Status)) {
++            return Status;
++        }
++    }
++    SwPwrLockIrq(Dev);
++    if (Opened != NULL) {
++        Dev->I2c = Opened;
++    }
++    if (Dev->Interrupt != NULL) {
++        SwPwrSetPmcPolarity(Dev);
++        if (Previous == WdfPowerDeviceD3Final) {
++            Dev->IrqConfigured = FALSE;
++            Dev->IrqFailed = FALSE;
++            Dev->DeviceFailReported = FALSE;
++            Dev->IsrFaults = 0;
++            Dev->RecoveryAttempts = 0;
++            Dev->IrqRecoveryPending = FALSE;
++            Dev->DeferredOnOffIrq = 0;
++        }
++        /* On resume preserve any latched wake event in ONOFFIRQ for the passive ISR. */
++        if (Dev->IrqRecoveryPending || Dev->IrqFailed) {
++            Dev->IrqFailed = FALSE;
++            Dev->DeviceFailReported = FALSE;
++            Dev->IsrFaults = 0;
++            Dev->RecoveryAttempts = 0;
++            Status = SwPwrRecoverIrqLocked(Dev, FALSE);
++        } else if (!Dev->IrqConfigured) {
++            Status = SwPwrSetIrq(Dev, TRUE);
++        }
++    }
++    Dev->InD0 = NT_SUCCESS(Status);
++    SwPwrUnlockIrq(Dev);
++    return Status;
++}
++
++NTSTATUS SwPwrEvtD0Exit(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
++{
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
++    POWER_ACTION Action = WdfDeviceGetSystemPowerAction(Device);
++    BOOLEAN Disarm = (Target == WdfPowerDeviceD3Final ||
++                      Action == PowerActionHibernate ||
++                      Action == PowerActionShutdown ||
++                      Action == PowerActionShutdownReset ||
++                      Action == PowerActionShutdownOff);
++
++    SwPwrLockIrq(Dev);
++    SwPwrReleaseIdleRefLocked(Device, Dev);
++    if (Disarm) {
++        Dev->IrqRecoveryPending = FALSE;
++        Dev->DeferredOnOffIrq = 0;
++        if ((Dev->IrqConfigured || Dev->OriginalMasksSaved) && Dev->I2c != NULL) {
++            NTSTATUS DisarmStatus = SwPwrSetIrq(Dev, FALSE);
++            InterlockedExchange(&Dev->LastIrqStatus, DisarmStatus);
++        }
++        /* Teardown/power-off must complete cleanly even if the I2C bus is dead;
++         * reset IRQ state so a subsequent start or S4 resume re-arms fresh. */
++        Dev->IrqConfigured = FALSE;
++        Dev->OriginalMasksSaved = FALSE;
++        Dev->IrqFailed = FALSE;
++        Dev->DeviceFailReported = FALSE;
++        Dev->IsrFaults = 0;
++        Dev->RecoveryAttempts = 0;
++    } else if (Dev->Interrupt != NULL && Dev->IrqRecoveryPending && !Dev->IrqFailed && Dev->I2c != NULL) {
++        NTSTATUS RecoverStatus = SwPwrRecoverIrqLocked(Dev, FALSE);
++        InterlockedExchange(&Dev->LastIrqStatus, RecoverStatus);
++    }
++    Dev->InD0 = FALSE;
++    SwPwrUnlockIrq(Dev);
++    return STATUS_SUCCESS;
++}
++
+ /* ---------------------------------------------------------------- button */
+ 
++static VOID SwPwrFlushReportTraces(PSWPWR_DEVICE Dev)
++{
++    LONG LastErr = InterlockedCompareExchange(&Dev->LastReportStatus, 0, 0);
++    SwPwrTrace(L"Reports", (ULONG)InterlockedCompareExchange(&Dev->Reports, 0, 0));
++    SwPwrTrace(L"WakeReports", (ULONG)InterlockedCompareExchange(&Dev->WakeReports, 0, 0));
++    SwPwrTrace(L"PowerReports", (ULONG)InterlockedCompareExchange(&Dev->PowerReports, 0, 0));
++    if (!NT_SUCCESS((NTSTATUS)LastErr)) {
++        SwPwrTrace(L"LastReportError", (ULONG)LastErr);
++    }
++}
++
+ static VOID SwPwrReport(PSWPWR_DEVICE Dev, UCHAR Buttons)
+ {
+     HID_XFER_PACKET Packet;
+@@ -154,22 +511,88 @@ static VOID SwPwrReport(PSWPWR_DEVICE Dev, UCHAR Buttons)
+     Packet.reportId = REPORT_ID_SYSTEM;
+     Status = VhfReadReportSubmit(Dev->Vhf, &Packet);
+     if (NT_SUCCESS(Status)) {
+-        SwPwrTrace(L"Reports", (ULONG)InterlockedIncrement(&Dev->Reports));
+-        if (Buttons==SWPWR_WAKE) SwPwrTrace(L"WakeReports",(ULONG)InterlockedIncrement(&Dev->WakeReports));
+-        if (Buttons==SWPWR_POWER) SwPwrTrace(L"PowerReports",(ULONG)InterlockedIncrement(&Dev->PowerReports));
++        InterlockedIncrement(&Dev->Reports);
++        if (Buttons == SWPWR_WAKE) InterlockedIncrement(&Dev->WakeReports);
++        if (Buttons == SWPWR_POWER) InterlockedIncrement(&Dev->PowerReports);
++    }
++    InterlockedExchange(&Dev->LastReportStatus, Status);
++}
++
++static VOID SwPwrRunIrqRecovery(WDFDEVICE Device, PSWPWR_DEVICE Dev)
++{
++    KIRQL Irql;
++    NTSTATUS Status = STATUS_SUCCESS;
++    BOOLEAN ShouldRetry = FALSE;
++    BOOLEAN FailDevice = FALSE;
++    BOOLEAN TraceRecovery = FALSE;
++    BOOLEAN Ready = FALSE;
++    ULONG NextDelayMs = RECOVERY_MS;
++
++    KeAcquireSpinLock(&Dev->TimerLock, &Irql);
++    Dev->RecoveryTimerArmed = FALSE;
++    if (Dev->Stopping) {
++        KeReleaseSpinLock(&Dev->TimerLock, Irql);
++        return;
++    }
++    KeReleaseSpinLock(&Dev->TimerLock, Irql);
++
++    SwPwrLockIrq(Dev);
++    if (Dev->InD0 && !Dev->Stopping && Dev->IrqRecoveryPending && !Dev->IrqFailed && Dev->I2c != NULL) {
++        TraceRecovery = TRUE;
++        Status = SwPwrRecoverIrqLocked(Dev, TRUE);
++        InterlockedExchange(&Dev->LastIrqStatus, Status);
++        if (NT_SUCCESS(Status)) {
++            SwPwrReleaseIdleRefLocked(Device, Dev);
++        } else {
++            Dev->RecoveryAttempts++;
++            if (Dev->RecoveryAttempts >= SWPWR_MAX_RECOVERY_ATTEMPTS) {
++                Dev->IrqRecoveryPending = FALSE;
++                Dev->IrqFailed = TRUE;
++                SwPwrReleaseIdleRefLocked(Device, Dev);
++                if (!Dev->DeviceFailReported) {
++                    Dev->DeviceFailReported = TRUE;
++                    FailDevice = TRUE;
++                }
++            } else {
++                ShouldRetry = TRUE;
++                NextDelayMs = RECOVERY_MS * (Dev->RecoveryAttempts + 1u);
++            }
++        }
+     } else {
+-        SwPwrTrace(L"LastReportError", (ULONG)Status);
++        SwPwrReleaseIdleRefLocked(Device, Dev);
++    }
++    if (ShouldRetry) {
++        SwPwrScheduleRecoveryLocked(Device, Dev, NextDelayMs);
++    }
++    Ready = Dev->IrqConfigured;
++    SwPwrUnlockIrq(Dev);
++
++    if (TraceRecovery) {
++        SwPwrTrace(L"WakeIrqReady", Ready);
++        SwPwrTrace(L"LastOnOffIrq", (ULONG)InterlockedCompareExchange(&Dev->LastOnOffIrq, 0, 0));
++        SwPwrTrace(L"WakeIrqError", (ULONG)InterlockedCompareExchange(&Dev->LastIrqStatus, 0, 0));
++        SwPwrTrace(L"Presses", (ULONG)InterlockedCompareExchange(&Dev->Presses, 0, 0));
++        SwPwrFlushReportTraces(Dev);
++    }
++    if (FailDevice) {
++        WdfDeviceSetFailed(Device, WdfDeviceFailedAttemptRestart);
+     }
+ }
+ 
+ VOID SwPwrEvtTimer(WDFTIMER Timer)
+ {
+-    PSWPWR_DEVICE Dev = SwPwrGetDevice(SwPwrGetTimer(Timer)->Device);
++    WDFDEVICE Device = SwPwrGetTimer(Timer)->Device;
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
+     UCHAR Irq = 0, Stat = 0;
+     BOOLEAN Held;
+     KIRQL Irql;
+     NTSTATUS Status;
+ 
++    if (Dev->Interrupt != NULL) {
++        SwPwrRunIrqRecovery(Device, Dev);
++        return;
++    }
++
+     if (Dev->Stopping) return;
+     Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Irq);
+     if (NT_SUCCESS(Status)) {
+@@ -178,12 +601,14 @@ VOID SwPwrEvtTimer(WDFTIMER Timer)
+     if (NT_SUCCESS(Status)) {
+         Dev->Failures = 0;
+         Held = (Stat & ONOFFSTAT_EN0) != 0;
+-        struct swpwr_button_event Event=swpwr_button_update(&Dev->Button,Held,
+-            (Irq&ONOFFIRQ_EN0_R)!=0,InterlockedCompareExchange(&Dev->DisplayOff,0,0)!=0);
++        struct swpwr_button_event Event = swpwr_button_update(
++            &Dev->Button, Held, (Irq & ONOFFIRQ_EN0_R) != 0,
++            InterlockedCompareExchange(&Dev->DisplayOff, 0, 0) != 0);
+         if (Event.emit) {
+-            if (Event.buttons) SwPwrTrace(L"Presses",(ULONG)InterlockedIncrement(&Dev->Presses));
+-            SwPwrReport(Dev,Event.buttons);
+-            if (Event.pulse) SwPwrReport(Dev,0);
++            if (Event.buttons) SwPwrTrace(L"Presses", (ULONG)InterlockedIncrement(&Dev->Presses));
++            SwPwrReport(Dev, Event.buttons);
++            if (Event.pulse) SwPwrReport(Dev, 0);
++            SwPwrFlushReportTraces(Dev);
+         }
+         if (Irq != 0) {
+             SwPwrTrace(L"LastOnOffIrq", Irq);
+@@ -196,11 +621,101 @@ VOID SwPwrEvtTimer(WDFTIMER Timer)
+         SwPwrTrace(L"Polls", (ULONG)Dev->Polls);
+         SwPwrTrace(L"LastOnOffStat", Stat);
+     }
+-    KeAcquireSpinLock(&Dev->TimerLock,&Irql);
++    KeAcquireSpinLock(&Dev->TimerLock, &Irql);
+     if (!Dev->Stopping) {
+         WdfTimerStart(Timer, WDF_REL_TIMEOUT_IN_MS(POLL_MS));    /* one-shot passive timer, re-armed */
+     }
+-    KeReleaseSpinLock(&Dev->TimerLock,Irql);
++    KeReleaseSpinLock(&Dev->TimerLock, Irql);
++}
++
++BOOLEAN SwPwrEvtIsr(WDFINTERRUPT Interrupt, ULONG Message)
++{
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(WdfInterruptGetDevice(Interrupt));
++    UCHAR Edge = 0;
++    NTSTATUS Status;
++    UNREFERENCED_PARAMETER(Message);
++
++    if (!Dev->InD0 || Dev->IrqFailed || !Dev->IrqConfigured || Dev->I2c == NULL) {
++        return FALSE;
++    }
++    Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Edge);
++    InterlockedExchange(&Dev->LastIrqStatus, Status);
++    if (!NT_SUCCESS(Status)) {
++        /* Explicitly silence our ONOFF route without overwriting saved masks.
++         * Never claim an unverified read failure on a shared level IRQ. */
++        if (NT_SUCCESS(SwPwrMaskOnOffRoute(Dev))) {
++            Dev->IrqConfigured = FALSE;
++            if (!Dev->IrqRecoveryPending) {
++                Dev->IrqRecoveryPending = TRUE;
++                Dev->RecoveryAttempts = 0;
++            }
++        } else {
++            if (!Dev->IrqRecoveryPending) {
++                Dev->IrqRecoveryPending = TRUE;
++                Dev->RecoveryAttempts = 0;
++            }
++            if (++Dev->IsrFaults >= SWPWR_MAX_ISR_FAULTS) {
++                Dev->IrqRecoveryPending = FALSE;
++                Dev->IrqFailed = TRUE;
++            }
++        }
++        (VOID)WdfInterruptQueueWorkItemForIsr(Interrupt);
++        return FALSE;
++    }
++    Dev->IsrFaults = 0;
++    if (Dev->IrqRecoveryPending) {
++        Dev->IrqRecoveryPending = FALSE;
++        Dev->RecoveryAttempts = 0;
++    }
++    if ((Edge & (ONOFFIRQ_EN0_F | ONOFFIRQ_EN0_R)) == 0) {
++        return FALSE;
++    }
++    InterlockedExchange(&Dev->LastOnOffIrq, Edge);
++    if (Dev->Vhf != NULL && (Edge & ONOFFIRQ_EN0_R) != 0) {
++        InterlockedIncrement(&Dev->Presses);
++        /* Emit a complete press+release pulse; wake presses emit SWPWR_WAKE. */
++        SwPwrReport(Dev, SwPwrPressReport(Dev));
++        SwPwrReport(Dev, 0);
++    }
++    (VOID)WdfInterruptQueueWorkItemForIsr(Interrupt);
++    return TRUE;
++}
++
++VOID SwPwrEvtInterruptWorkItem(WDFINTERRUPT Interrupt, WDFOBJECT Object)
++{
++    WDFDEVICE Device = WdfInterruptGetDevice(Interrupt);
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
++    BOOLEAN FailDevice = FALSE;
++    BOOLEAN Ready;
++    UNREFERENCED_PARAMETER(Object);
++
++    WdfInterruptAcquireLock(Interrupt);
++    if (Dev->InD0 && !Dev->Stopping) {
++        if (Dev->IrqFailed) {
++            SwPwrReleaseIdleRefLocked(Device, Dev);
++            if (!Dev->DeviceFailReported) {
++                Dev->DeviceFailReported = TRUE;
++                FailDevice = TRUE;
++            }
++        } else if (Dev->IrqRecoveryPending) {
++            SwPwrScheduleRecoveryLocked(Device, Dev, RECOVERY_MS);
++        } else {
++            SwPwrReleaseIdleRefLocked(Device, Dev);
++        }
++    }
++    Ready = Dev->IrqConfigured;
++    WdfInterruptReleaseLock(Interrupt);
++
++    /* Registry I/O runs outside the passive ISR lock and D0 transition. */
++    SwPwrTrace(L"WakeIrqReady", Ready);
++    SwPwrTrace(L"LastOnOffIrq", (ULONG)InterlockedCompareExchange(&Dev->LastOnOffIrq, 0, 0));
++    SwPwrTrace(L"WakeIrqError", (ULONG)InterlockedCompareExchange(&Dev->LastIrqStatus, 0, 0));
++    SwPwrTrace(L"Presses", (ULONG)InterlockedCompareExchange(&Dev->Presses, 0, 0));
++    SwPwrFlushReportTraces(Dev);
++
++    if (FailDevice) {
++        WdfDeviceSetFailed(Device, WdfDeviceFailedAttemptRestart);
++    }
+ }
+ 
+ /* ------------------------------------------------------------------- PnP */
+@@ -209,19 +724,106 @@ NTSTATUS SwPwrEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
+ {
+     PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
+     ULONG Count = WdfCmResourceListGetCount(Translated), Index;
+-    UNREFERENCED_PARAMETER(Raw);
+ 
++    Dev->I2cId.QuadPart = 0;
++    Dev->S0IdleAssigned = FALSE;
+     for (Index = 0; Index < Count; ++Index) {
+         PCM_PARTIAL_RESOURCE_DESCRIPTOR Desc = WdfCmResourceListGetDescriptor(Translated, Index);
+-        if (Desc != NULL && Desc->Type == CmResourceTypeConnection &&
++        if (Desc == NULL) {
++            continue;
++        }
++        if (Desc->Type == CmResourceTypeMemory &&
++            Desc->u.Memory.Start.QuadPart == 0x7000e400 && Desc->u.Memory.Length == 4 &&
++            Dev->Pmc == NULL) {
++            /* Switchroot nvidia,invert-interrupt: PMIC INTR is active low,
++             * while the GIC sees a level-high PMU_EXT interrupt (SPI 86 / GSI 118). */
++            Dev->Pmc = MmMapIoSpaceEx(Desc->u.Memory.Start, sizeof(ULONG), PAGE_READWRITE | PAGE_NOCACHE);
++            if (Dev->Pmc == NULL) {
++                return STATUS_INSUFFICIENT_RESOURCES;
++            }
++        }
++        if (Desc->Type == CmResourceTypeConnection &&
+             Desc->u.Connection.Class == CM_RESOURCE_CONNECTION_CLASS_SERIAL &&
+             Desc->u.Connection.Type == CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C) {
+             Dev->I2cId.LowPart = Desc->u.Connection.IdLowPart;
+             Dev->I2cId.HighPart = (LONG)Desc->u.Connection.IdHighPart;
+-            return STATUS_SUCCESS;
+         }
++        if (Desc->Type == CmResourceTypeInterrupt && Dev->Interrupt == NULL) {
++            WDF_INTERRUPT_CONFIG Irq;
++            NTSTATUS Status;
++            WDF_INTERRUPT_CONFIG_INIT(&Irq, SwPwrEvtIsr, NULL);
++            Irq.PassiveHandling = TRUE;
++            Irq.CanWakeDevice = TRUE;
++            Irq.AutomaticSerialization = FALSE;
++            Irq.EvtInterruptWorkItem = SwPwrEvtInterruptWorkItem;
++            Irq.InterruptRaw = WdfCmResourceListGetDescriptor(Raw, Index);
++            Irq.InterruptTranslated = Desc;
++            Status = WdfInterruptCreate(Device, &Irq, WDF_NO_OBJECT_ATTRIBUTES, &Dev->Interrupt);
++            if (!NT_SUCCESS(Status)) {
++                return Status;
++            }
++        }
++    }
++    if (Dev->I2cId.QuadPart == 0) {
++        return STATUS_DEVICE_CONFIGURATION_ERROR;
++    }
++    if (Dev->Interrupt != NULL) {
++        WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS Idle;
++        WDF_DEVICE_POWER_POLICY_WAKE_SETTINGS Wake;
++        NTSTATUS Status;
++
++        WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS_INIT(&Idle, IdleCanWakeFromS0);
++        Idle.DxState = PowerDeviceD3;
++        Idle.IdleTimeout = 1000;
++        Idle.IdleTimeoutType = SystemManagedIdleTimeoutWithHint;
++        Idle.ExcludeD3Cold = WdfTrue;
++        Status = WdfDeviceAssignS0IdleSettings(Device, &Idle);
++        SwPwrTrace(L"S0WakePolicyStatus", (ULONG)Status);
++        /* Per KMDF's contract, lack of bus wake support keeps D0 usable. */
++        if (NT_SUCCESS(Status)) {
++            Dev->S0IdleAssigned = TRUE;
++            WDF_DEVICE_POWER_POLICY_WAKE_SETTINGS_INIT(&Wake);
++            Wake.DxState = PowerDeviceD3;
++            Wake.UserControlOfWakeSettings = WakeDoNotAllowUserControl;
++            Wake.Enabled = WdfTrue;
++            Status = WdfDeviceAssignSxWakeSettings(Device, &Wake);
++            SwPwrTrace(L"SxWakePolicyStatus", (ULONG)Status);
++            if (!NT_SUCCESS(Status) && Status != STATUS_POWER_STATE_INVALID) {
++                return Status;
++            }
++        } else if (Status != STATUS_POWER_STATE_INVALID) {
++            return Status;
++        }
++        SwPwrSetPmcPolarity(Dev);
++    }
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS SwPwrEvtReleaseHardware(WDFDEVICE Device, WDFCMRESLIST Translated)
++{
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
++    UNREFERENCED_PARAMETER(Translated);
++
++    Dev->InD0 = FALSE;
++    Dev->S0IdleAssigned = FALSE;
++    if (Dev->Pmc != NULL) {
++        if (Dev->PmcPolaritySaved) {
++            ULONG Value = READ_REGISTER_ULONG(Dev->Pmc);
++            WRITE_REGISTER_ULONG(Dev->Pmc, (Value & ~PMC_INTR_POLARITY) | Dev->OriginalPmcPolarity);
++            Dev->PmcPolaritySaved = FALSE;
++        }
++        MmUnmapIoSpace(Dev->Pmc, sizeof(ULONG));
++        Dev->Pmc = NULL;
++    }
++    if (Dev->I2c != NULL) {
++        WdfIoTargetClose(Dev->I2c);
++        WdfObjectDelete(Dev->I2c);
++        Dev->I2c = NULL;
+     }
+-    return STATUS_DEVICE_CONFIGURATION_ERROR;
++    /* KMDF deletes PrepareHardware-created WDFINTERRUPT objects after ReleaseHardware. */
++    Dev->Interrupt = NULL;
++    Dev->I2cId.QuadPart = 0;
++    return STATUS_SUCCESS;
+ }
+ 
+ NTSTATUS SwPwrEvtSelfManagedIoInit(WDFDEVICE Device)
+@@ -243,31 +845,42 @@ NTSTATUS SwPwrEvtSelfManagedIoInit(WDFDEVICE Device)
+     if (!NT_SUCCESS(Status)) {
+         return Status;
+     }
+-    (VOID)SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Irq);    /* drop edges latched before Windows */
+-    SwPwrTrace(L"OnOffStatAtStart", Stat);
+-    SwPwrTrace(L"OnOffIrqAtStart", Irq);
++    if (Dev->Interrupt == NULL) {
++        (VOID)SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Irq);    /* drop edges latched before Windows */
++    }
++    {
++        BOOLEAN Ready;
++        SwPwrLockIrq(Dev);
++        Ready = Dev->IrqConfigured;
++        SwPwrUnlockIrq(Dev);
++        SwPwrTrace(L"OnOffStatAtStart", Stat);
++        SwPwrTrace(L"OnOffIrqAtStart", Irq);
++        SwPwrTrace(L"WakeIrqReady", Ready);
++    }
+     Dev->Button.suppress_held = (Stat & ONOFFSTAT_EN0) != 0;
+ 
+     if (Dev->Vhf == NULL) {
++        VHFHANDLE Vhf = NULL;
+         VHF_CONFIG_INIT(&Config, WdfDeviceWdmGetDeviceObject(Device), sizeof(SwPwrReportDescriptor),
+                         SwPwrReportDescriptor);
+         Config.VhfClientContext = Dev;
+         Config.VendorID = 0x057E;       /* Nintendo */
+         Config.ProductID = 0x5601;
+-        Config.VersionNumber = 0x0004;
+-        Status = VhfCreate(&Config, &Dev->Vhf);
++        Config.VersionNumber = 0x0005;
++        Status = VhfCreate(&Config, &Vhf);
+         SwPwrTrace(L"VhfCreateStatus", (ULONG)Status);
+         if (!NT_SUCCESS(Status)) {
+-            Dev->Vhf = NULL;
+             return Status;
+         }
+-        Status = VhfStart(Dev->Vhf);
++        Status = VhfStart(Vhf);
+         SwPwrTrace(L"VhfStartStatus", (ULONG)Status);
+         if (!NT_SUCCESS(Status)) {
+-            VhfDelete(Dev->Vhf, TRUE);
+-            Dev->Vhf = NULL;
++            VhfDelete(Vhf, TRUE);
+             return Status;
+         }
++        SwPwrLockIrq(Dev);
++        Dev->Vhf = Vhf;
++        SwPwrUnlockIrq(Dev);
+     }
+     if (Dev->Timer == NULL) {
+         WDF_TIMER_CONFIG TimerConfig;
+@@ -285,63 +898,111 @@ NTSTATUS SwPwrEvtSelfManagedIoInit(WDFDEVICE Device)
+         }
+         SwPwrGetTimer(Dev->Timer)->Device = Device;
+     }
+-    if (Dev->DisplayCallback==NULL) {
+-        Status=PoRegisterPowerSettingCallback(WdfDeviceWdmGetDeviceObject(Device),
+-            &SwPwrDisplayGuid,SwPwrDisplayChanged,Dev,&Dev->DisplayCallback);
+-        SwPwrTrace(L"DisplayCallbackStatus",(ULONG)Status);
+-        if (!NT_SUCCESS(Status)) { Dev->DisplayCallback=NULL; return Status; }
++    if (Dev->DisplayCallback == NULL) {
++        Status = PoRegisterPowerSettingCallback(WdfDeviceWdmGetDeviceObject(Device),
++            &SwPwrDisplayGuid, SwPwrDisplayChanged, Dev, &Dev->DisplayCallback);
++        SwPwrTrace(L"DisplayCallbackStatus", (ULONG)Status);
++        if (!NT_SUCCESS(Status)) {
++            Dev->DisplayCallback = NULL;
++            return Status;
++        }
+     }
+     return SwPwrEvtRestart(Device);
+ }
+ 
+ NTSTATUS SwPwrEvtSuspend(WDFDEVICE Device)
+ {
+-    PSWPWR_DEVICE Dev=SwPwrGetDevice(Device);
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
+     KIRQL Irql;
+-    KeAcquireSpinLock(&Dev->TimerLock,&Irql);
+-    Dev->Stopping=TRUE;
+-    KeReleaseSpinLock(&Dev->TimerLock,Irql);
+-    if (Dev->Timer) WdfTimerStop(Dev->Timer,TRUE);
+-    if (Dev->Button.held && Dev->Vhf) SwPwrReport(Dev,0);
+-    Dev->Button.held=false;
+-    SwPwrTrace(L"Suspended",1);
++    KeAcquireSpinLock(&Dev->TimerLock, &Irql);
++    Dev->Stopping = TRUE;
++    Dev->RecoveryTimerArmed = FALSE;
++    KeReleaseSpinLock(&Dev->TimerLock, Irql);
++    if (Dev->Timer != NULL) WdfTimerStop(Dev->Timer, TRUE);
++    SwPwrLockIrq(Dev);
++    SwPwrReleaseIdleRefLocked(Device, Dev);
++    SwPwrUnlockIrq(Dev);
++    if (Dev->Button.held && Dev->Vhf != NULL) {
++        SwPwrReport(Dev, 0);
++        SwPwrFlushReportTraces(Dev);
++    }
++    Dev->Button.held = false;
++    SwPwrTrace(L"Suspended", 1);
+     return STATUS_SUCCESS;
+ }
++
+ NTSTATUS SwPwrEvtRestart(WDFDEVICE Device)
+ {
+-    PSWPWR_DEVICE Dev=SwPwrGetDevice(Device);
+-    UCHAR Irq=0,Stat=0;
++    PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
++    UCHAR Irq = 0, Stat = 0;
+     KIRQL Irql;
+-    NTSTATUS Status=SwPwrReadReg(Dev->I2c,MAX77620_ONOFFIRQ,&Irq);
+-    if (NT_SUCCESS(Status)) Status=SwPwrReadReg(Dev->I2c,MAX77620_ONOFFSTAT,&Stat);
+-    SwPwrTrace(L"ResumeReadStatus",(ULONG)Status);
++    NTSTATUS Status;
++
++    if (Dev->Interrupt != NULL) {
++        BOOLEAN FailDevice = FALSE;
++        SwPwrLockIrq(Dev);
++        KeAcquireSpinLock(&Dev->TimerLock, &Irql);
++        Dev->Stopping = FALSE;
++        KeReleaseSpinLock(&Dev->TimerLock, Irql);
++        if (Dev->InD0) {
++            if (Dev->IrqFailed) {
++                SwPwrReleaseIdleRefLocked(Device, Dev);
++                if (!Dev->DeviceFailReported) {
++                    Dev->DeviceFailReported = TRUE;
++                    FailDevice = TRUE;
++                }
++            } else if (Dev->IrqRecoveryPending) {
++                SwPwrScheduleRecoveryLocked(Device, Dev, RECOVERY_MS);
++            }
++        }
++        SwPwrUnlockIrq(Dev);
++        SwPwrTrace(L"Suspended", 0);
++        if (FailDevice) {
++            WdfDeviceSetFailed(Device, WdfDeviceFailedAttemptRestart);
++        }
++        return STATUS_SUCCESS; /* no 50 ms polling timer in the wake-interrupt profile */
++    }
++    Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Irq);
++    if (NT_SUCCESS(Status)) Status = SwPwrReadReg(Dev->I2c, MAX77620_ONOFFSTAT, &Stat);
++    SwPwrTrace(L"ResumeReadStatus", (ULONG)Status);
+     if (!NT_SUCCESS(Status)) return Status;
+-    Dev->Button.held=false;
+-    Dev->Button.suppress_held=(Stat&ONOFFSTAT_EN0)!=0;
+-    SwPwrTrace(L"Suspended",0);
+-    KeAcquireSpinLock(&Dev->TimerLock,&Irql);
+-    Dev->Stopping=FALSE;
+-    WdfTimerStart(Dev->Timer,WDF_REL_TIMEOUT_IN_MS(POLL_MS));
+-    KeReleaseSpinLock(&Dev->TimerLock,Irql);
++    Dev->Button.held = false;
++    Dev->Button.suppress_held = (Stat & ONOFFSTAT_EN0) != 0;
++    SwPwrTrace(L"Suspended", 0);
++    KeAcquireSpinLock(&Dev->TimerLock, &Irql);
++    Dev->Stopping = FALSE;
++    WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(POLL_MS));
++    KeReleaseSpinLock(&Dev->TimerLock, Irql);
+     return STATUS_SUCCESS;
+ }
+ 
+ VOID SwPwrEvtSelfManagedIoCleanup(WDFDEVICE Device)
+ {
+     PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
++    VHFHANDLE Vhf;
++    WDFIOTARGET I2c;
++
+     (VOID)SwPwrEvtSuspend(Device);
+-    if (Dev->DisplayCallback) {
++    if (Dev->DisplayCallback != NULL) {
+         PoUnregisterPowerSettingCallback(Dev->DisplayCallback);
+-        Dev->DisplayCallback=NULL;
++        Dev->DisplayCallback = NULL;
+     }
+-    if (Dev->Vhf != NULL) {
+-        VhfDelete(Dev->Vhf, TRUE);
+-        Dev->Vhf = NULL;
++    SwPwrLockIrq(Dev);
++    Dev->InD0 = FALSE;
++    Dev->IrqRecoveryPending = FALSE;
++    Dev->DeferredOnOffIrq = 0;
++    SwPwrReleaseIdleRefLocked(Device, Dev);
++    Vhf = Dev->Vhf;
++    Dev->Vhf = NULL;
++    I2c = Dev->I2c;
++    Dev->I2c = NULL;
++    SwPwrUnlockIrq(Dev);
++    if (Vhf != NULL) {
++        VhfDelete(Vhf, TRUE);
+     }
+-    if (Dev->I2c != NULL) {
+-        WdfIoTargetClose(Dev->I2c);
+-        WdfObjectDelete(Dev->I2c);
+-        Dev->I2c = NULL;
++    if (I2c != NULL) {
++        WdfIoTargetClose(I2c);
++        WdfObjectDelete(I2c);
+     }
+ }
+ 
+@@ -355,17 +1016,20 @@ NTSTATUS SwPwrEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
+ 
+     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&Pnp);
+     Pnp.EvtDevicePrepareHardware = SwPwrEvtPrepareHardware;
++    Pnp.EvtDeviceReleaseHardware = SwPwrEvtReleaseHardware;
++    Pnp.EvtDeviceD0Entry = SwPwrEvtD0Entry;
++    Pnp.EvtDeviceD0Exit = SwPwrEvtD0Exit;
+     Pnp.EvtDeviceSelfManagedIoInit = SwPwrEvtSelfManagedIoInit;
+     Pnp.EvtDeviceSelfManagedIoCleanup = SwPwrEvtSelfManagedIoCleanup;
+     Pnp.EvtDeviceSelfManagedIoSuspend = SwPwrEvtSuspend;
+     Pnp.EvtDeviceSelfManagedIoRestart = SwPwrEvtRestart;
+     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &Pnp);
+     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&Attributes, SWPWR_DEVICE);
+-    Status=WdfDeviceCreate(&DeviceInit,&Attributes,&Device);
++    Status = WdfDeviceCreate(&DeviceInit, &Attributes, &Device);
+     if (NT_SUCCESS(Status)) {
+-        PSWPWR_DEVICE Dev=SwPwrGetDevice(Device);
++        PSWPWR_DEVICE Dev = SwPwrGetDevice(Device);
+         KeInitializeSpinLock(&Dev->TimerLock);
+-        Dev->Stopping=TRUE;
++        Dev->Stopping = TRUE;
+     }
+     return Status;
+ }
+@@ -379,7 +1043,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+         RtlCopyMemory(&SwPwrParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
+         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwPwrParamsPath);
+     }
+-    SwPwrTrace(L"DriverVersion", 4);
++    SwPwrTrace(L"DriverVersion", 5);
+     WDF_DRIVER_CONFIG_INIT(&Config, SwPwrEvtDeviceAdd);
+     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
+ }
+diff --git a/drivers/SwitchPowerButton/switchpwrbtn.inf b/drivers/SwitchPowerButton/switchpwrbtn.inf
+index f85abd7..a118573 100644
+--- a/drivers/SwitchPowerButton/switchpwrbtn.inf
++++ b/drivers/SwitchPowerButton/switchpwrbtn.inf
+@@ -8,7 +8,7 @@ Class       = HIDClass
+ ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+ Provider    = %Mfg%
+ CatalogFile = switchpwrbtn.cat
+-DriverVer   = 11/08/2026,1.0.0.4
++DriverVer   = 11/14/2026,1.0.0.5
+ PnpLockdown = 1
+ 
+ [DestinationDirs]
+diff --git a/drivers/SwitchPowerButton/tests/test-wake.py b/drivers/SwitchPowerButton/tests/test-wake.py
+new file mode 100755
+index 0000000..0504934
+--- /dev/null
++++ b/drivers/SwitchPowerButton/tests/test-wake.py
+@@ -0,0 +1,834 @@
++#!/usr/bin/env python3
++"""Exercise SwitchPowerButton passive PMU_EXT wake IRQ, PMC polarity, SC7 resume and I2C fault masking."""
++from pathlib import Path
++import os
++import re
++import subprocess
++import tempfile
++
++root = Path(__file__).resolve().parents[1]
++source = (root / "src/switchpwrbtn.c").read_text()
++
++def function(name):
++    m = re.search(r"^(?:static\s+)?(?:VOID|UCHAR|BOOLEAN|NTSTATUS)\s+" + re.escape(name) + r"\([^;]*?\)\s*\{", source, re.M)
++    assert m, f"missing {name}"
++    end = source.index("{", m.start()) + 1
++    depth = 1
++    while depth:
++        depth += (source[end] == "{") - (source[end] == "}")
++        end += 1
++    return source[m.start():end] + "\n"
++
++defines = "\n".join(re.findall(r"^#define (?:MAX77620_|ONOFFSTAT_|ONOFFIRQ_|PMC_|POLL_MS|RECOVERY_MS|SWPWR_|REPORT_ID_)[^\n]+", source, re.M))
++
++prefix = r'''
++#include <assert.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <wchar.h>
++''' + f'#include "{root / "src/button_state.h"}"\n' + r'''
++
++typedef uint32_t ULONG, *PULONG;
++typedef uint8_t UCHAR, *PUCHAR, BOOLEAN;
++typedef int32_t LONG, NTSTATUS;
++typedef uintptr_t ULONG_PTR;
++typedef unsigned KIRQL, WDF_POWER_DEVICE_STATE;
++typedef void VOID, *PVOID, *WDFIOTARGET, *WDFTIMER, *WDFINTERRUPT, *VHFHANDLE, *WDFDEVICE, *WDFOBJECT;
++typedef const int *LPCGUID;
++typedef union { int64_t QuadPart; struct { uint32_t LowPart; int32_t HighPart; }; } LARGE_INTEGER;
++typedef unsigned KSPIN_LOCK;
++typedef struct { PUCHAR reportBuffer; ULONG reportBufferLen; UCHAR reportId; } HID_XFER_PACKET;
++typedef enum {
++    PowerActionNone = 0,
++    PowerActionSleep,
++    PowerActionHibernate,
++    PowerActionShutdown,
++    PowerActionShutdownReset,
++    PowerActionShutdownOff
++} POWER_ACTION;
++typedef enum {
++    WdfDeviceFailedNone = 0,
++    WdfDeviceFailedAttemptRestart = 1,
++    WdfDeviceFailedNoRestart = 2
++} WDF_DEVICE_FAILED_ACTION;
++typedef struct _CM_PARTIAL_RESOURCE_DESCRIPTOR {
++    UCHAR Type;
++    union {
++        struct { LARGE_INTEGER Start; ULONG Length; } Memory;
++        struct { UCHAR Class; UCHAR Type; ULONG IdLowPart; ULONG IdHighPart; } Connection;
++        struct { ULONG Vector; } Interrupt;
++    } u;
++} CM_PARTIAL_RESOURCE_DESCRIPTOR, *PCM_PARTIAL_RESOURCE_DESCRIPTOR;
++typedef struct _FAKE_RESLIST {
++    ULONG Count;
++    CM_PARTIAL_RESOURCE_DESCRIPTOR Descs[8];
++} FAKE_RESLIST, *WDFCMRESLIST;
++typedef BOOLEAN (*PFN_WDF_INTERRUPT_ISR)(WDFINTERRUPT, ULONG);
++typedef VOID (*PFN_WDF_INTERRUPT_DPC)(WDFINTERRUPT, WDFOBJECT);
++typedef VOID (*PFN_WDF_INTERRUPT_WORKITEM)(WDFINTERRUPT, WDFOBJECT);
++typedef struct _WDF_INTERRUPT_CONFIG {
++    PFN_WDF_INTERRUPT_ISR EvtInterruptIsr;
++    PFN_WDF_INTERRUPT_DPC EvtInterruptDpc;
++    PFN_WDF_INTERRUPT_WORKITEM EvtInterruptWorkItem;
++    BOOLEAN PassiveHandling;
++    BOOLEAN CanWakeDevice;
++    BOOLEAN AutomaticSerialization;
++    PCM_PARTIAL_RESOURCE_DESCRIPTOR InterruptRaw;
++    PCM_PARTIAL_RESOURCE_DESCRIPTOR InterruptTranslated;
++} WDF_INTERRUPT_CONFIG;
++typedef struct _WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS {
++    int IdleCaps;
++    int DxState;
++    ULONG IdleTimeout;
++    int IdleTimeoutType;
++    int ExcludeD3Cold;
++} WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS;
++typedef struct _WDF_DEVICE_POWER_POLICY_WAKE_SETTINGS {
++    int DxState;
++    int UserControlOfWakeSettings;
++    int Enabled;
++} WDF_DEVICE_POWER_POLICY_WAKE_SETTINGS;
++typedef struct _SWPWR_TIMER {
++    WDFDEVICE Device;
++} SWPWR_TIMER, *PSWPWR_TIMER;
++
++#define TRUE 1
++#define FALSE 0
++#define NT_SUCCESS(s) ((s) >= 0)
++#define STATUS_SUCCESS 0
++#define STATUS_IO_TIMEOUT -1
++#define STATUS_DEVICE_NOT_READY -2
++#define STATUS_INSUFFICIENT_RESOURCES -3
++#define STATUS_DEVICE_CONFIGURATION_ERROR -4
++#define STATUS_POWER_STATE_INVALID -5
++#define CmResourceTypeInterrupt 2
++#define CmResourceTypeMemory 3
++#define CmResourceTypeConnection 134
++#define CM_RESOURCE_CONNECTION_CLASS_SERIAL 2
++#define CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C 1
++#define PAGE_READWRITE 0x04
++#define PAGE_NOCACHE 0x200
++#define WDF_NO_OBJECT_ATTRIBUTES NULL
++#define PowerDeviceD3 4
++#define IdleCanWakeFromS0 1
++#define SystemManagedIdleTimeoutWithHint 2
++#define WdfTrue 1
++#define WakeDoNotAllowUserControl 2
++#define WdfPowerDeviceD3 3
++#define WdfPowerDeviceD3Final 5
++#define WDF_REL_TIMEOUT_IN_MS(x) (x)
++#define UNREFERENCED_PARAMETER(x) ((void)(x))
++#define IsEqualGUID(a, b) ((a) == (b))
++static const int SwPwrDisplayGuid = 1;
++''' + defines + r'''
++
++typedef struct _SWPWR_DEVICE {
++    LARGE_INTEGER I2cId;
++    PULONG Pmc;
++    BOOLEAN PmcPolaritySaved;
++    ULONG OriginalPmcPolarity;
++    WDFIOTARGET I2c;
++    WDFTIMER Timer;
++    WDFINTERRUPT Interrupt;
++    BOOLEAN InD0;
++    BOOLEAN S0IdleAssigned;
++    BOOLEAN IdleStopped;
++    BOOLEAN IrqConfigured;
++    BOOLEAN OriginalMasksSaved;
++    BOOLEAN IrqRecoveryPending;
++    BOOLEAN RecoveryTimerArmed;
++    BOOLEAN IrqFailed;
++    BOOLEAN DeviceFailReported;
++    UCHAR OriginalTopMask, OriginalGlobalMask, OriginalOnOffMask;
++    UCHAR DeferredOnOffIrq;
++    ULONG IsrFaults;
++    ULONG RecoveryAttempts;
++    VHFHANDLE Vhf;
++    volatile BOOLEAN Stopping;
++    struct swpwr_button_state Button;
++    KSPIN_LOCK TimerLock;
++    PVOID DisplayCallback;
++    volatile LONG DisplayOff;
++    UCHAR Report[2];
++    ULONG Failures;
++    LONG Polls;
++    LONG Presses;
++    LONG Reports;
++    LONG WakeReports, PowerReports;
++    volatile LONG LastReportStatus, LastIrqStatus, LastOnOffIrq;
++} SWPWR_DEVICE, *PSWPWR_DEVICE;
++
++static UCHAR pmic[256];
++static ULONG pmc_cntrl;
++static bool pmc_mapped = false;
++static bool fail_i2c_read = false, fail_i2c_write = false;
++static int fail_read_reg = -1;
++static unsigned fail_write_after = 0, write_count = 0, read_count = 0;
++static POWER_ACTION sys_action = PowerActionNone;
++static bool in_d0_or_isr = false, in_isr = false;
++static int irq_lock_depth = 0, timer_lock_depth = 0, idle_ref_count = 0;
++static bool timer_pending = false;
++static unsigned last_timer_ms = 0;
++static unsigned workitem_queued = 0, timer_starts = 0, timer_stops = 0;
++static UCHAR emitted_reports[16];
++static unsigned emitted_count = 0;
++static ULONG traced_wake = 0, traced_power = 0, traced_ready = 99;
++static NTSTATUS irq_create_status = STATUS_SUCCESS, s0_idle_status = STATUS_SUCCESS, sx_wake_status = STATUS_SUCCESS;
++static unsigned irq_create_count = 0, i2c_closes = 0, object_deletes = 0, vhf_deletes = 0, disp_unregs = 0;
++static unsigned fail_device_calls = 0;
++static WDF_DEVICE_FAILED_ACTION last_fail_action = WdfDeviceFailedNone;
++static LARGE_INTEGER last_opened_i2c_id;
++
++static PSWPWR_DEVICE SwPwrGetDevice(WDFDEVICE d) { return (PSWPWR_DEVICE)d; }
++static PSWPWR_TIMER SwPwrGetTimer(WDFTIMER t) { return (PSWPWR_TIMER)t; }
++static WDFDEVICE WdfInterruptGetDevice(WDFINTERRUPT i) { return (WDFDEVICE)i; }
++static LONG InterlockedIncrement(volatile LONG *p) { return ++(*p); }
++static LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG o = *p; *p = v; return o; }
++static LONG InterlockedCompareExchange(volatile LONG *p, LONG v, LONG c) { LONG o = *p; if (o == c) *p = v; return o; }
++static void KeAcquireSpinLock(KSPIN_LOCK *l, KIRQL *irql) {
++    (void)l; *irql = 0;
++    assert(timer_lock_depth == 0);
++    timer_lock_depth++;
++}
++static void KeReleaseSpinLock(KSPIN_LOCK *l, KIRQL irql) {
++    (void)l; (void)irql;
++    assert(timer_lock_depth == 1);
++    timer_lock_depth--;
++}
++static void WdfInterruptAcquireLock(WDFINTERRUPT i) {
++    assert(i != NULL && !in_isr && timer_lock_depth == 0 && irq_lock_depth == 0);
++    irq_lock_depth++;
++}
++static void WdfInterruptReleaseLock(WDFINTERRUPT i) {
++    assert(i != NULL && !in_isr && timer_lock_depth == 0 && irq_lock_depth == 1);
++    irq_lock_depth--;
++}
++static NTSTATUS WdfDeviceStopIdle(WDFDEVICE d, BOOLEAN wait) {
++    (void)d;
++    assert(!wait && timer_lock_depth == 0);
++    idle_ref_count++;
++    return STATUS_SUCCESS;
++}
++static void WdfDeviceResumeIdle(WDFDEVICE d) {
++    (void)d;
++    assert(timer_lock_depth == 0 && idle_ref_count > 0);
++    idle_ref_count--;
++}
++static void WdfDeviceSetFailed(WDFDEVICE d, WDF_DEVICE_FAILED_ACTION action) {
++    (void)d;
++    assert(!in_d0_or_isr && irq_lock_depth == 0 && timer_lock_depth == 0);
++    fail_device_calls++;
++    last_fail_action = action;
++}
++
++static void SwPwrTrace(const wchar_t *name, ULONG val) {
++    assert(!in_d0_or_isr && irq_lock_depth == 0 && timer_lock_depth == 0);
++    if (!wcscmp(name, L"WakeReports")) traced_wake = val;
++    if (!wcscmp(name, L"PowerReports")) traced_power = val;
++    if (!wcscmp(name, L"WakeIrqReady")) traced_ready = val;
++}
++static NTSTATUS SwPwrOpenTarget(WDFDEVICE d, LARGE_INTEGER id, WDFIOTARGET *t) {
++    (void)d; last_opened_i2c_id = id; *t = (WDFIOTARGET)1; return STATUS_SUCCESS;
++}
++static NTSTATUS SwPwrReadReg(WDFIOTARGET t, UCHAR reg, PUCHAR val) {
++    assert(t != NULL);
++    read_count++;
++    if (fail_i2c_read || (fail_read_reg >= 0 && reg == (UCHAR)fail_read_reg)) return STATUS_IO_TIMEOUT;
++    *val = pmic[reg];
++    if (reg == MAX77620_ONOFFIRQ) pmic[reg] = 0; /* clear-on-read hardware semantics! */
++    return STATUS_SUCCESS;
++}
++static NTSTATUS SwPwrWriteReg(WDFIOTARGET t, UCHAR reg, UCHAR val) {
++    assert(t != NULL);
++    if (fail_i2c_write) return STATUS_IO_TIMEOUT;
++    if (fail_write_after && ++write_count >= fail_write_after) return STATUS_IO_TIMEOUT;
++    pmic[reg] = val;
++    return STATUS_SUCCESS;
++}
++static NTSTATUS VhfReadReportSubmit(VHFHANDLE v, HID_XFER_PACKET *p) {
++    assert(v != NULL && p->reportBufferLen == 2 && p->reportBuffer[0] == REPORT_ID_SYSTEM);
++    assert(emitted_count < sizeof(emitted_reports));
++    emitted_reports[emitted_count++] = p->reportBuffer[1];
++    return STATUS_SUCCESS;
++}
++static BOOLEAN WdfInterruptQueueWorkItemForIsr(WDFINTERRUPT i) { (void)i; workitem_queued++; return TRUE; }
++static POWER_ACTION WdfDeviceGetSystemPowerAction(WDFDEVICE d) { (void)d; return sys_action; }
++static void WdfTimerStart(WDFTIMER t, unsigned ms) {
++    assert(t != NULL && ms > 0);
++    timer_starts++;
++    timer_pending = true;
++    last_timer_ms = ms;
++}
++static BOOLEAN WdfTimerStop(WDFTIMER t, BOOLEAN wait) {
++    assert(t != NULL);
++    if (wait) assert(irq_lock_depth == 0 && timer_lock_depth == 0);
++    timer_stops++;
++    timer_pending = false;
++    return TRUE;
++}
++static ULONG WdfCmResourceListGetCount(WDFCMRESLIST l) { return l ? l->Count : 0; }
++static PCM_PARTIAL_RESOURCE_DESCRIPTOR WdfCmResourceListGetDescriptor(WDFCMRESLIST l, ULONG i) {
++    return (l && i < l->Count) ? &l->Descs[i] : NULL;
++}
++static PVOID MmMapIoSpaceEx(LARGE_INTEGER addr, size_t len, ULONG protect) {
++    (void)protect;
++    assert(addr.QuadPart == 0x7000e400 && len == sizeof(ULONG) && !pmc_mapped);
++    pmc_mapped = true;
++    return &pmc_cntrl;
++}
++static void MmUnmapIoSpace(PVOID base, size_t len) {
++    assert(base == &pmc_cntrl && len == sizeof(ULONG) && pmc_mapped);
++    pmc_mapped = false;
++}
++static void WDF_INTERRUPT_CONFIG_INIT(WDF_INTERRUPT_CONFIG *c, PFN_WDF_INTERRUPT_ISR isr, PFN_WDF_INTERRUPT_DPC dpc) {
++    memset(c, 0, sizeof(*c)); c->EvtInterruptIsr = isr; c->EvtInterruptDpc = dpc;
++}
++static NTSTATUS WdfInterruptCreate(WDFDEVICE d, WDF_INTERRUPT_CONFIG *cfg, PVOID attr, WDFINTERRUPT *out) {
++    (void)attr;
++    assert(cfg->PassiveHandling && cfg->CanWakeDevice && !cfg->AutomaticSerialization);
++    assert(cfg->EvtInterruptIsr != NULL && cfg->EvtInterruptWorkItem != NULL);
++    assert(cfg->InterruptRaw != NULL && cfg->InterruptTranslated != NULL);
++    if (!NT_SUCCESS(irq_create_status)) return irq_create_status;
++    irq_create_count++;
++    *out = (WDFINTERRUPT)d;
++    return STATUS_SUCCESS;
++}
++static void WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS_INIT(WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS *s, int caps) {
++    memset(s, 0, sizeof(*s)); s->IdleCaps = caps;
++}
++static NTSTATUS WdfDeviceAssignS0IdleSettings(WDFDEVICE d, WDF_DEVICE_POWER_POLICY_IDLE_SETTINGS *s) {
++    (void)d; (void)s; return s0_idle_status;
++}
++static void WDF_DEVICE_POWER_POLICY_WAKE_SETTINGS_INIT(WDF_DEVICE_POWER_POLICY_WAKE_SETTINGS *s) {
++    memset(s, 0, sizeof(*s));
++}
++static NTSTATUS WdfDeviceAssignSxWakeSettings(WDFDEVICE d, WDF_DEVICE_POWER_POLICY_WAKE_SETTINGS *s) {
++    (void)d; (void)s; return sx_wake_status;
++}
++static void WdfIoTargetClose(WDFIOTARGET t) {
++    assert(irq_lock_depth == 0 && timer_lock_depth == 0 && t != NULL);
++    i2c_closes++;
++}
++static void WdfObjectDelete(WDFOBJECT o) {
++    assert(irq_lock_depth == 0 && timer_lock_depth == 0 && o == (WDFOBJECT)1);
++    object_deletes++;
++}
++static void VhfDelete(VHFHANDLE v, BOOLEAN wait) {
++    assert(irq_lock_depth == 0 && timer_lock_depth == 0 && v != NULL && wait);
++    vhf_deletes++;
++}
++static NTSTATUS PoUnregisterPowerSettingCallback(PVOID handle) {
++    assert(handle != NULL);
++    disp_unregs++;
++    return STATUS_SUCCESS;
++}
++#define READ_REGISTER_ULONG(p) (*(p))
++#define WRITE_REGISTER_ULONG(p, v) (*(p) = (v))
++'''
++
++funcs = "".join(function(n) for n in [
++    "SwPwrDisplayChanged",
++    "SwPwrPressReport",
++    "SwPwrFlushReportTraces",
++    "SwPwrReport",
++    "SwPwrLockIrq",
++    "SwPwrUnlockIrq",
++    "SwPwrSetPmcPolarity",
++    "SwPwrReleaseIdleRefLocked",
++    "SwPwrScheduleRecoveryLocked",
++    "SwPwrSetIrq",
++    "SwPwrMaskOnOffRoute",
++    "SwPwrRecoverIrqLocked",
++    "SwPwrEvtD0Entry",
++    "SwPwrEvtD0Exit",
++    "SwPwrRunIrqRecovery",
++    "SwPwrEvtTimer",
++    "SwPwrEvtIsr",
++    "SwPwrEvtInterruptWorkItem",
++    "SwPwrEvtPrepareHardware",
++    "SwPwrEvtReleaseHardware",
++    "SwPwrEvtSuspend",
++    "SwPwrEvtRestart",
++    "SwPwrEvtSelfManagedIoCleanup",
++])
++
++tests = r'''
++static SWPWR_TIMER timer_ctx;
++
++static BOOLEAN call_isr(PSWPWR_DEVICE d) {
++    BOOLEAN handled;
++    assert(!in_d0_or_isr && !in_isr && irq_lock_depth == 0 && timer_lock_depth == 0);
++    in_d0_or_isr = true;
++    in_isr = true;
++    irq_lock_depth = 1;
++    handled = SwPwrEvtIsr(d->Interrupt ? d->Interrupt : (WDFINTERRUPT)d, 0);
++    assert(irq_lock_depth == 1 && timer_lock_depth == 0);
++    irq_lock_depth = 0;
++    in_isr = false;
++    in_d0_or_isr = false;
++    return handled;
++}
++
++static void call_timer(PSWPWR_DEVICE d) {
++    assert(!in_d0_or_isr && !in_isr && irq_lock_depth == 0 && timer_lock_depth == 0);
++    timer_pending = false; /* one-shot WDFTIMER expires before callback runs */
++    SwPwrEvtTimer(d->Timer);
++    assert(irq_lock_depth == 0 && timer_lock_depth == 0);
++}
++
++static void init_reslist(FAKE_RESLIST *list, bool with_pmc, ULONG i2c_low, bool with_irq) {
++    memset(list, 0, sizeof(*list));
++    if (with_pmc) {
++        CM_PARTIAL_RESOURCE_DESCRIPTOR *d = &list->Descs[list->Count++];
++        d->Type = CmResourceTypeMemory;
++        d->u.Memory.Start.QuadPart = 0x7000e400;
++        d->u.Memory.Length = 4;
++    }
++    if (i2c_low != 0) {
++        CM_PARTIAL_RESOURCE_DESCRIPTOR *d = &list->Descs[list->Count++];
++        d->Type = CmResourceTypeConnection;
++        d->u.Connection.Class = CM_RESOURCE_CONNECTION_CLASS_SERIAL;
++        d->u.Connection.Type = CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C;
++        d->u.Connection.IdLowPart = i2c_low;
++        d->u.Connection.IdHighPart = 0;
++    }
++    if (with_irq) {
++        CM_PARTIAL_RESOURCE_DESCRIPTOR *d = &list->Descs[list->Count++];
++        d->Type = CmResourceTypeInterrupt;
++        d->u.Interrupt.Vector = 118;
++    }
++}
++
++static void reset_env(PSWPWR_DEVICE d, bool irq_mode) {
++    assert(irq_lock_depth == 0 && timer_lock_depth == 0 && idle_ref_count == 0);
++    memset(d, 0, sizeof(*d));
++    memset(pmic, 0, sizeof(pmic));
++    pmc_cntrl = 0x00000100u; /* unrelated PMC bits set, bit 17 initially 0 */
++    pmc_mapped = false;
++    d->Pmc = &pmc_cntrl;
++    d->I2c = (WDFIOTARGET)1;
++    d->Vhf = (VHFHANDLE)1;
++    timer_ctx.Device = d;
++    d->Timer = &timer_ctx;
++    d->Interrupt = irq_mode ? (WDFINTERRUPT)d : NULL;
++    d->S0IdleAssigned = irq_mode ? TRUE : FALSE;
++    d->Stopping = TRUE;
++    /* Unrelated PMIC interrupt masks must remain untouched! */
++    pmic[MAX77620_IRQTOPM]   = 0xFDu; /* bit 1 ONOFF unmasked (0), others 1 */
++    pmic[MAX77620_INTENLBT]  = 0xAAu | 0x01u;
++    pmic[MAX77620_ONOFFIRQM] = 0xF0u | ONOFFIRQ_EN0_R | ONOFFIRQ_EN0_F;
++    pmic[MAX77620_ONOFFIRQ]  = ONOFFIRQ_EN0_R; /* stale boot edge to clear on first arm */
++    fail_i2c_read = fail_i2c_write = false;
++    fail_read_reg = -1;
++    fail_write_after = write_count = read_count = 0;
++    irq_create_status = s0_idle_status = sx_wake_status = STATUS_SUCCESS;
++    irq_create_count = i2c_closes = object_deletes = vhf_deletes = disp_unregs = 0;
++    fail_device_calls = 0;
++    last_fail_action = WdfDeviceFailedNone;
++    last_opened_i2c_id.QuadPart = 0;
++    sys_action = PowerActionNone;
++    in_d0_or_isr = in_isr = false;
++    timer_pending = false;
++    last_timer_ms = 0;
++    workitem_queued = timer_starts = timer_stops = emitted_count = 0;
++    traced_wake = traced_power = 0; traced_ready = 99;
++}
++
++int main(void) {
++    SWPWR_DEVICE d;
++
++    /* 1. Initial D0Entry + Restart in passive-IRQ profile:
++     *    - Sets PMC_INTR_POLARITY (bit 17) preserving neighbor bits
++     *    - Clears stale boot ONOFFIRQ while top-masked
++     *    - Unmasks press (EN0_R=0) and masks release (EN0_F=1) so release cannot wake SC7!
++     *    - Does NOT start the 50 ms polling timer! */
++    reset_env(&d, true);
++    in_d0_or_isr = true;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    in_d0_or_isr = false;
++    assert(pmc_cntrl == (0x00000100u | PMC_INTR_POLARITY));
++    assert(d.IrqConfigured && pmic[MAX77620_ONOFFIRQ] == 0);
++    assert(pmic[MAX77620_ONOFFIRQM] == (0xF0u | ONOFFIRQ_EN0_F));
++    assert((pmic[MAX77620_INTENLBT] & 0x01u) == 0 && (pmic[MAX77620_INTENLBT] & 0xFEu) == 0xAAu);
++    assert((pmic[MAX77620_IRQTOPM] & 0x02u) == 0 && (pmic[MAX77620_IRQTOPM] & 0xFDu) == 0xFDu);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS && timer_starts == 0);
++
++    /* 2. Press with display ON -> SWPWR_POWER + 0 pulse; shared non-EN0 IRQs return FALSE. */
++    ULONG disp_on = 1, disp_off = 0;
++    assert(SwPwrDisplayChanged(&SwPwrDisplayGuid, &disp_on, 4, &d) == STATUS_SUCCESS);
++    pmic[MAX77620_ONOFFIRQ] = 0;
++    assert(call_isr(&d) == FALSE && emitted_count == 0 && workitem_queued == 0);
++    pmic[MAX77620_ONOFFIRQ] = 0x40u;
++    assert(call_isr(&d) == FALSE && emitted_count == 0 && workitem_queued == 0 && pmic[MAX77620_ONOFFIRQ] == 0);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(call_isr(&d) == TRUE);
++    assert(emitted_count == 2 && emitted_reports[0] == SWPWR_POWER && emitted_reports[1] == 0);
++    assert(workitem_queued == 1 && d.PowerReports == 1 && d.WakeReports == 0);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(traced_power == 1 && traced_ready == 1 && !timer_pending && idle_ref_count == 0);
++
++    /* 3. Repeated S0-idle D3 / SC7 sleep & wake cycles:
++     *    - D0Exit(D3, Sleep) keeps PMIC wake armed!
++     *    - SC7 wipes PMC_CNTRL bit 17 and latches ONOFFIRQ_EN0_R on button press!
++     *    - D0Entry restores PMC_INTR_POLARITY WITHOUT clearing latched ONOFFIRQ!
++     *    - Passive ISR consumes ONOFFIRQ_EN0_R while DisplayOff==1 and emits SWPWR_WAKE + 0! */
++    assert(SwPwrDisplayChanged(&SwPwrDisplayGuid, &disp_off, 4, &d) == STATUS_SUCCESS);
++    for (unsigned cycle = 0; cycle < 3; ++cycle) {
++        sys_action = PowerActionSleep;
++        assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++        in_d0_or_isr = true;
++        assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3) == STATUS_SUCCESS);
++        in_d0_or_isr = false;
++        assert(d.IrqConfigured && (pmic[MAX77620_IRQTOPM] & 0x02u) == 0);
++
++        /* SC7 resets PMC_CNTRL polarity and user presses Power to wake! */
++        pmc_cntrl = 0;
++        pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++        emitted_count = 0;
++
++        in_d0_or_isr = true;
++        assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3) == STATUS_SUCCESS);
++        in_d0_or_isr = false;
++        assert((pmc_cntrl & PMC_INTR_POLARITY) != 0);
++        assert(pmic[MAX77620_ONOFFIRQ] == ONOFFIRQ_EN0_R); /* NOT lost before ISR! */
++        assert(call_isr(&d) == TRUE);
++        assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS && timer_starts == 0);
++
++        assert(emitted_count == 2 && emitted_reports[0] == SWPWR_WAKE && emitted_reports[1] == 0);
++        assert(d.WakeReports == (LONG)(cycle + 1));
++    }
++
++    /* 4. Transient ONOFFIRQ read failure with Original*Mask==0 explicitly masks ONOFF,
++     *    returns FALSE for shared level IRQ, holds S0-idle ref, recovers after bus resumes,
++     *    delivers the latched wake press, keeps next S0-idle wake working, and preserves originals. */
++    reset_env(&d, true);
++    pmic[MAX77620_IRQTOPM] = 0x00u;
++    pmic[MAX77620_INTENLBT] = 0x00u;
++    pmic[MAX77620_ONOFFIRQM] = 0x00u;
++    pmic[MAX77620_ONOFFIRQ] = 0;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    assert(SwPwrDisplayChanged(&SwPwrDisplayGuid, &disp_off, 4, &d) == STATUS_SUCCESS);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    fail_read_reg = MAX77620_ONOFFIRQ;
++    assert(call_isr(&d) == FALSE);
++    assert((pmic[MAX77620_IRQTOPM] & 0x02u) == 0x02u);
++    assert((pmic[MAX77620_ONOFFIRQM] & (ONOFFIRQ_EN0_F | ONOFFIRQ_EN0_R)) == (ONOFFIRQ_EN0_F | ONOFFIRQ_EN0_R));
++    assert(!d.IrqConfigured && d.IrqRecoveryPending && d.OriginalMasksSaved);
++    assert(d.OriginalTopMask == 0x00u && d.OriginalGlobalMask == 0x00u && d.OriginalOnOffMask == 0x00u);
++    assert(pmic[MAX77620_ONOFFIRQ] == ONOFFIRQ_EN0_R && emitted_count == 0);
++    {
++        unsigned reads_before = read_count;
++        assert(call_isr(&d) == FALSE && read_count == reads_before);
++    }
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(timer_pending && last_timer_ms == RECOVERY_MS && idle_ref_count == 1 && fail_device_calls == 0);
++    call_timer(&d);
++    assert(!d.IrqConfigured && d.IrqRecoveryPending && d.RecoveryAttempts == 1);
++    assert(timer_pending && last_timer_ms == RECOVERY_MS * 2u && idle_ref_count == 1 && fail_device_calls == 0);
++    fail_read_reg = -1;
++    call_timer(&d);
++    assert(d.IrqConfigured && !d.IrqRecoveryPending && !d.IrqFailed && d.RecoveryAttempts == 0);
++    assert(!timer_pending && idle_ref_count == 0 && pmic[MAX77620_ONOFFIRQ] == 0);
++    assert(pmic[MAX77620_IRQTOPM] == 0x00u && pmic[MAX77620_ONOFFIRQM] == ONOFFIRQ_EN0_F);
++    assert(emitted_count == 2 && emitted_reports[0] == SWPWR_WAKE && emitted_reports[1] == 0);
++    sys_action = PowerActionNone;
++    emitted_count = 0;
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3) == STATUS_SUCCESS && d.IrqConfigured);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3) == STATUS_SUCCESS);
++    assert(call_isr(&d) == TRUE && emitted_count == 2 && emitted_reports[0] == SWPWR_WAKE && emitted_reports[1] == 0);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    sys_action = PowerActionShutdown;
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS && !d.IrqConfigured && !d.OriginalMasksSaved);
++    assert(pmic[MAX77620_IRQTOPM] == 0x00u && pmic[MAX77620_ONOFFIRQM] == 0x00u && pmic[MAX77620_INTENLBT] == 0x00u);
++
++    /* 5. Transient total I2C failure recovers via ISR or timer; persistent failure hits finite bound
++     *    with no hot loop, completes D0 teardown even while I2C is dead, and restarts cleanly. */
++    reset_env(&d, true);
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    assert(SwPwrDisplayChanged(&SwPwrDisplayGuid, &disp_off, 4, &d) == STATUS_SUCCESS);
++    fail_i2c_read = true;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(call_isr(&d) == FALSE && d.IrqConfigured && d.IrqRecoveryPending && !d.IrqFailed && d.IsrFaults == 1);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(timer_pending && idle_ref_count == 1 && fail_device_calls == 0);
++    fail_i2c_read = false;
++    assert(call_isr(&d) == TRUE && !d.IrqRecoveryPending && d.IsrFaults == 0);
++    assert(emitted_count == 2 && emitted_reports[0] == SWPWR_WAKE && emitted_reports[1] == 0);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(idle_ref_count == 0);
++    call_timer(&d);
++    assert(!timer_pending && idle_ref_count == 0);
++
++    emitted_count = 0;
++    fail_i2c_read = true;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(call_isr(&d) == FALSE && d.IrqRecoveryPending && !d.IrqFailed && d.IsrFaults == 1);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(timer_pending && idle_ref_count == 1);
++    fail_i2c_read = false;
++    call_timer(&d);
++    assert(d.IrqConfigured && !d.IrqRecoveryPending && !timer_pending && idle_ref_count == 0);
++    assert(emitted_count == 2 && emitted_reports[0] == SWPWR_WAKE && emitted_reports[1] == 0);
++
++    fail_i2c_read = true;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    for (unsigned i = 0; i < SWPWR_MAX_ISR_FAULTS; ++i) {
++        assert(call_isr(&d) == FALSE);
++    }
++    assert(d.IrqFailed && !d.IrqRecoveryPending && d.IsrFaults == SWPWR_MAX_ISR_FAULTS);
++    {
++        unsigned reads_before = read_count;
++        assert(call_isr(&d) == FALSE && read_count == reads_before);
++    }
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(fail_device_calls == 1 && last_fail_action == WdfDeviceFailedAttemptRestart && !timer_pending && idle_ref_count == 0);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(fail_device_calls == 1);
++    /* D0Exit(D3Final) must still complete cleanly even while I2C remains dead. */
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    in_d0_or_isr = true;
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    in_d0_or_isr = false;
++    assert(!d.InD0 && !d.IrqConfigured && !d.OriginalMasksSaved && !d.IrqFailed && d.LastIrqStatus == STATUS_IO_TIMEOUT);
++    fail_i2c_read = false;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS && d.IrqConfigured && !d.IrqFailed && !d.DeviceFailReported);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    emitted_count = 0;
++    assert(call_isr(&d) == TRUE && emitted_count == 2);
++
++    /* 6. Persistent failure across recovery timer retries terminates at finite bound and fails device once. */
++    reset_env(&d, true);
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    fail_read_reg = MAX77620_ONOFFIRQ;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(call_isr(&d) == FALSE && !d.IrqConfigured && d.IrqRecoveryPending);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(timer_pending && idle_ref_count == 1);
++    fail_i2c_read = true;
++    for (unsigned attempt = 1; attempt <= SWPWR_MAX_RECOVERY_ATTEMPTS; ++attempt) {
++        assert(timer_pending);
++        call_timer(&d);
++        if (attempt < SWPWR_MAX_RECOVERY_ATTEMPTS) {
++            assert(timer_pending && last_timer_ms == RECOVERY_MS * (attempt + 1u));
++            assert(!d.IrqFailed && fail_device_calls == 0 && idle_ref_count == 1);
++        } else {
++            assert(!timer_pending && d.IrqFailed && !d.IrqRecoveryPending);
++            assert(fail_device_calls == 1 && last_fail_action == WdfDeviceFailedAttemptRestart && idle_ref_count == 0);
++        }
++    }
++
++    /* 7. Partial write failure during recovery after clearing ONOFFIRQ preserves deferred press and saved masks. */
++    reset_env(&d, true);
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    assert(SwPwrDisplayChanged(&SwPwrDisplayGuid, &disp_on, 4, &d) == STATUS_SUCCESS);
++    fail_read_reg = MAX77620_ONOFFIRQ;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(call_isr(&d) == FALSE && !d.IrqConfigured && d.IrqRecoveryPending);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    fail_read_reg = -1;
++    fail_write_after = 2;
++    write_count = 0;
++    call_timer(&d);
++    assert(pmic[MAX77620_ONOFFIRQ] == 0 && d.DeferredOnOffIrq == ONOFFIRQ_EN0_R);
++    assert((pmic[MAX77620_IRQTOPM] & 0x02u) != 0 && !d.IrqConfigured && d.IrqRecoveryPending && timer_pending && emitted_count == 0);
++    fail_write_after = 0;
++    call_timer(&d);
++    assert(d.IrqConfigured && !d.IrqRecoveryPending && d.DeferredOnOffIrq == 0 && !timer_pending && idle_ref_count == 0);
++    assert(emitted_count == 2 && emitted_reports[0] == SWPWR_POWER && emitted_reports[1] == 0);
++    sys_action = PowerActionShutdown;
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    assert(pmic[MAX77620_IRQTOPM] == 0xFDu && pmic[MAX77620_INTENLBT] == (0xAAu | 0x01u));
++    assert(pmic[MAX77620_ONOFFIRQM] == (0xF0u | ONOFFIRQ_EN0_R | ONOFFIRQ_EN0_F));
++
++    /* 8. Synchronization across D0Entry/Restart, Suspend/Cleanup teardown, and D0Exit pending recovery. */
++    reset_env(&d, true);
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    assert(SwPwrDisplayChanged(&SwPwrDisplayGuid, &disp_off, 4, &d) == STATUS_SUCCESS);
++    sys_action = PowerActionSleep;
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3) == STATUS_SUCCESS);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3) == STATUS_SUCCESS);
++    fail_read_reg = MAX77620_ONOFFIRQ;
++    assert(call_isr(&d) == FALSE && !d.IrqConfigured && d.IrqRecoveryPending);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(!timer_pending && idle_ref_count == 0); /* Stopping==TRUE until Restart */
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS && timer_pending && idle_ref_count == 1);
++    fail_read_reg = -1;
++    call_timer(&d);
++    assert(d.IrqConfigured && !d.IrqRecoveryPending && !timer_pending && idle_ref_count == 0);
++    assert(emitted_count == 2 && emitted_reports[0] == SWPWR_WAKE && emitted_reports[1] == 0);
++
++    /* Teardown during active recovery stops timer, restores masks, and guards late callbacks. */
++    fail_read_reg = MAX77620_ONOFFIRQ;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(call_isr(&d) == FALSE && d.IrqRecoveryPending);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(timer_pending && idle_ref_count == 1);
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS && !timer_pending && idle_ref_count == 0);
++    {
++        unsigned r = read_count;
++        call_timer(&d);
++        assert(read_count == r && !timer_pending && idle_ref_count == 0);
++    }
++    fail_read_reg = -1;
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS && !d.InD0);
++    assert(pmic[MAX77620_IRQTOPM] == 0xFDu && pmic[MAX77620_ONOFFIRQM] == (0xF0u | ONOFFIRQ_EN0_R | ONOFFIRQ_EN0_F));
++    d.DisplayCallback = (PVOID)1;
++    SwPwrEvtSelfManagedIoCleanup(&d);
++    assert(d.I2c == NULL && d.Vhf == NULL && d.DisplayCallback == NULL);
++    assert(i2c_closes == 1 && object_deletes == 1 && vhf_deletes == 1 && disp_unregs == 1);
++    {
++        unsigned r = read_count;
++        SwPwrEvtInterruptWorkItem(&d, NULL);
++        assert(call_isr(&d) == FALSE && read_count == r && !timer_pending && idle_ref_count == 0 && fail_device_calls == 0);
++    }
++
++    /* Entering Sleep D3 with pending recovery synchronously re-arms once when bus is back. */
++    reset_env(&d, true);
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    fail_read_reg = MAX77620_ONOFFIRQ;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    assert(call_isr(&d) == FALSE && !d.IrqConfigured && d.IrqRecoveryPending);
++    SwPwrEvtInterruptWorkItem(&d, NULL);
++    assert(timer_pending && idle_ref_count == 1);
++    fail_read_reg = -1;
++    sys_action = PowerActionSleep;
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS && !timer_pending && idle_ref_count == 0);
++    in_d0_or_isr = true;
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3) == STATUS_SUCCESS);
++    in_d0_or_isr = false;
++    assert(d.IrqConfigured && !d.IrqRecoveryPending && !d.InD0);
++    assert((pmic[MAX77620_IRQTOPM] & 0x02u) == 0 && pmic[MAX77620_ONOFFIRQ] == 0 && emitted_count == 0);
++
++    /* 9. Mid-configuration write fault in SwPwrSetIrq(TRUE) protects saved original masks across retry! */
++    reset_env(&d, true);
++    fail_write_after = 3;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_IO_TIMEOUT && !d.IrqConfigured && !d.InD0 && d.OriginalMasksSaved);
++    assert(pmic[MAX77620_IRQTOPM] == 0xFFu && d.OriginalTopMask == 0xFDu);
++    fail_write_after = 0;
++    write_count = 0;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS && d.IrqConfigured && d.InD0);
++    sys_action = PowerActionShutdown;
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS && !d.IrqConfigured && !d.OriginalMasksSaved);
++    assert(pmic[MAX77620_IRQTOPM] == 0xFDu && pmic[MAX77620_INTENLBT] == (0xAAu | 0x01u));
++    assert(pmic[MAX77620_ONOFFIRQM] == (0xF0u | ONOFFIRQ_EN0_R | ONOFFIRQ_EN0_F));
++
++    /* 10. Shutdown/D3Final and S4 Hibernate (D3 + PMIC power-off reset) disarm and re-arm cleanly. */
++    reset_env(&d, true);
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS && d.IrqConfigured);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    sys_action = PowerActionHibernate;
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3) == STATUS_SUCCESS && !d.IrqConfigured && !d.OriginalMasksSaved);
++    assert(pmic[MAX77620_IRQTOPM] == 0xFDu && pmic[MAX77620_ONOFFIRQM] == (0xF0u | ONOFFIRQ_EN0_R | ONOFFIRQ_EN0_F));
++    pmc_cntrl = 0;
++    pmic[MAX77620_IRQTOPM] = 0xFFu;
++    pmic[MAX77620_INTENLBT] = 0xFFu;
++    pmic[MAX77620_ONOFFIRQM] = 0xFFu;
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    sys_action = PowerActionNone;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3) == STATUS_SUCCESS && d.IrqConfigured && d.OriginalMasksSaved);
++    assert((pmc_cntrl & PMC_INTR_POLARITY) != 0 && pmic[MAX77620_ONOFFIRQ] == 0);
++    assert((pmic[MAX77620_IRQTOPM] & 0x02u) == 0 && (pmic[MAX77620_ONOFFIRQM] & ONOFFIRQ_EN0_R) == 0);
++    assert((pmic[MAX77620_ONOFFIRQM] & ONOFFIRQ_EN0_F) != 0);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS && timer_starts == 0);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    emitted_count = 0;
++    assert(call_isr(&d) == TRUE && emitted_count == 2);
++
++    /* 11. PrepareHardware failure leaves PMC_CNTRL untouched; ReleaseHardware cleans up for PnP rebalance. */
++    FAKE_RESLIST raw, trans;
++    reset_env(&d, false);
++    d.Pmc = NULL; d.I2c = NULL;
++    init_reslist(&raw, true, 0, true);
++    init_reslist(&trans, true, 0, true);
++    assert(SwPwrEvtPrepareHardware(&d, &raw, &trans) == STATUS_DEVICE_CONFIGURATION_ERROR);
++    assert(pmc_cntrl == 0x00000100u && !d.PmcPolaritySaved && pmc_mapped);
++    assert(SwPwrEvtReleaseHardware(&d, &trans) == STATUS_SUCCESS);
++    assert(d.Pmc == NULL && !pmc_mapped && d.Interrupt == NULL && d.I2cId.QuadPart == 0 && pmc_cntrl == 0x00000100u && object_deletes == 0);
++
++    reset_env(&d, false);
++    d.Pmc = NULL; d.I2c = NULL;
++    irq_create_status = STATUS_INSUFFICIENT_RESOURCES;
++    init_reslist(&raw, true, 0x1111u, true);
++    init_reslist(&trans, true, 0x1111u, true);
++    assert(SwPwrEvtPrepareHardware(&d, &raw, &trans) == STATUS_INSUFFICIENT_RESOURCES);
++    assert(pmc_cntrl == 0x00000100u && !d.PmcPolaritySaved && pmc_mapped && d.Interrupt == NULL);
++    assert(SwPwrEvtReleaseHardware(&d, &trans) == STATUS_SUCCESS && d.Pmc == NULL && !pmc_mapped && pmc_cntrl == 0x00000100u);
++
++    reset_env(&d, false);
++    d.Pmc = NULL; d.I2c = NULL;
++    init_reslist(&raw, true, 0x1111u, true);
++    init_reslist(&trans, true, 0x1111u, true);
++    assert(SwPwrEvtPrepareHardware(&d, &raw, &trans) == STATUS_SUCCESS);
++    assert(d.Interrupt != NULL && d.S0IdleAssigned && d.I2cId.LowPart == 0x1111u && irq_create_count == 1);
++    assert(pmc_cntrl == (0x00000100u | PMC_INTR_POLARITY) && d.PmcPolaritySaved && d.OriginalPmcPolarity == 0);
++    in_d0_or_isr = true;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    in_d0_or_isr = false;
++    assert(d.IrqConfigured && last_opened_i2c_id.LowPart == 0x1111u);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    in_d0_or_isr = true;
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    in_d0_or_isr = false;
++    assert(SwPwrEvtReleaseHardware(&d, &trans) == STATUS_SUCCESS);
++    assert(d.Pmc == NULL && !pmc_mapped && d.I2c == NULL && d.Interrupt == NULL && d.I2cId.QuadPart == 0 && !d.S0IdleAssigned);
++    assert(pmc_cntrl == 0x00000100u && !d.PmcPolaritySaved && i2c_closes == 1 && object_deletes == 1);
++    init_reslist(&raw, true, 0x2222u, true);
++    init_reslist(&trans, true, 0x2222u, true);
++    assert(SwPwrEvtPrepareHardware(&d, &raw, &trans) == STATUS_SUCCESS);
++    assert(d.Interrupt != NULL && d.S0IdleAssigned && d.I2cId.LowPart == 0x2222u && irq_create_count == 2 && pmc_mapped);
++    assert(pmc_cntrl == (0x00000100u | PMC_INTR_POLARITY));
++    in_d0_or_isr = true;
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    in_d0_or_isr = false;
++    assert(d.IrqConfigured && last_opened_i2c_id.LowPart == 0x2222u);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    emitted_count = 0;
++    assert(call_isr(&d) == TRUE && emitted_count == 2);
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS);
++    in_d0_or_isr = true;
++    assert(SwPwrEvtD0Exit(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS);
++    in_d0_or_isr = false;
++    assert(SwPwrEvtReleaseHardware(&d, &trans) == STATUS_SUCCESS && !pmc_mapped && pmc_cntrl == 0x00000100u);
++
++    /* 12. Legacy firmware without Interrupt resource keeps 50 ms polling fallback intact. */
++    reset_env(&d, false);
++    assert(SwPwrEvtD0Entry(&d, WdfPowerDeviceD3Final) == STATUS_SUCCESS && !d.IrqConfigured && pmc_cntrl == 0x00000100u);
++    assert(SwPwrEvtRestart(&d) == STATUS_SUCCESS && timer_starts == 1 && timer_pending && last_timer_ms == POLL_MS);
++    pmic[MAX77620_ONOFFIRQ] = ONOFFIRQ_EN0_R;
++    pmic[MAX77620_ONOFFSTAT] = 0;
++    call_timer(&d);
++    assert(emitted_count == 2 && emitted_reports[0] == SWPWR_POWER && emitted_reports[1] == 0);
++    assert(timer_starts == 2 && timer_pending && last_timer_ms == POLL_MS);
++    assert(SwPwrEvtSuspend(&d) == STATUS_SUCCESS && !timer_pending);
++    assert(irq_lock_depth == 0 && timer_lock_depth == 0 && idle_ref_count == 0);
++
++    puts("PASS: SwitchPowerButton PMU_EXT wake IRQ, fault recovery, shared IRQ ownership, S4/PnP lifecycle, and polling fallback");
++    return 0;
++}
++'''
++
++with tempfile.TemporaryDirectory(prefix="swpwr-wake-") as tmp:
++    c = Path(tmp) / "test.c"
++    exe = Path(tmp) / "test"
++    c.write_text(prefix + funcs + tests)
++    subprocess.run([os.environ.get("CC", "clang"), "-std=c11", "-Wall", "-Wextra", "-Werror",
++                    "-fsanitize=address,undefined", str(c), "-o", str(exe)], check=True)
++    subprocess.run([str(exe)], check=True)

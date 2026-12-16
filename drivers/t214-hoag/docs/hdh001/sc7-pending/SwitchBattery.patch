@@ -1,0 +1,209 @@
+diff --git a/drivers/SwitchBattery/src/switchbattery.c b/drivers/SwitchBattery/src/switchbattery.c
+index 03a4a4d..d345bd6 100644
+--- a/drivers/SwitchBattery/src/switchbattery.c
++++ b/drivers/SwitchBattery/src/switchbattery.c
+@@ -38,6 +38,7 @@
+ #include <batclass.h>
+ #include <spb.h>
+ #include "usb_pd.h"
++#include "../../common/display_idle.h"
+ 
+ #define GAUGE_REPSOC   0x06
+ #define GAUGE_TEMP     0x08
+@@ -124,6 +125,7 @@ typedef struct _SWBAT_DEVICE {
+     BOOLEAN ChargeLimitInitialized;
+     BOOLEAN SuspendChargeDisabled;
+     NTSTATUS LastLimitStatus;
++    SW_DISPLAY_IDLE DisplayIdle;
+ } SWBAT_DEVICE, *PSWBAT_DEVICE;
+ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(SWBAT_DEVICE, SwBatGetDevice)
+ 
+@@ -726,7 +728,7 @@ NTSTATUS SwBatQueryInformation(PVOID Context, ULONG BatteryTag, BATTERY_QUERY_IN
+         ULONG Kelvin10;
+         NTSTATUS Status;
+         WdfWaitLockAcquire(Dev->Lock, NULL);
+-        Status = SwBatRead16(Dev->Gauge, GAUGE_TEMP, &Raw);
++        Status = Dev->Stopping ? STATUS_DEVICE_NOT_READY : SwBatRead16(Dev->Gauge, GAUGE_TEMP, &Raw);
+         WdfWaitLockRelease(Dev->Lock);
+         if (!NT_SUCCESS(Status)) {
+             return Status;
+@@ -772,6 +774,11 @@ NTSTATUS SwBatQueryStatus(PVOID Context, ULONG BatteryTag, PBATTERY_STATUS Batte
+         return STATUS_NO_SUCH_DEVICE;
+     }
+     WdfWaitLockAcquire(Dev->Lock, NULL);
++    if (Dev->Stopping) {
++        *BatteryStatus = Dev->Last;
++        WdfWaitLockRelease(Dev->Lock);
++        return STATUS_SUCCESS;
++    }
+     Status = SwBatReadStatus(Dev, BatteryStatus);
+     if (NT_SUCCESS(Status)) {
+         Dev->Last = *BatteryStatus;
+@@ -954,28 +961,35 @@ NTSTATUS SwBatEvtSelfManagedIoInit(WDFDEVICE Device)
+             }
+         }
+     }
++    Status = SwDisplayIdleStart(&Dev->DisplayIdle);
++    SwBatTrace(L"DisplayIdleStatus", (ULONG)Status);
+     return SwBatEvtSelfManagedIoRestart(Device);
+ }
+ 
+ NTSTATUS SwBatEvtSelfManagedIoRestart(WDFDEVICE Device)
+ {
+     PSWBAT_DEVICE Dev = SwBatGetDevice(Device);
++    BOOLEAN RefreshedLimit = FALSE;
+     WdfWaitLockAcquire(Dev->Lock, NULL);
+     /* Keep gauge reporting available if the optional charger is inaccessible;
+      * ChargePolicyStatus records the failure instead of claiming it applied.
+      */
+     (VOID)SwBatConfigureChargePolicy(Dev);
+     Dev->Stopping = FALSE;
+-    if (Dev->Timer != NULL) WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(POLL_MS));
++    if (Dev->Timer != NULL) WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(500));
+     if (Dev->Pd != NULL && Dev->UsbcTimer != NULL) {
+         NTSTATUS Status = SwBatConfigurePd(Device, Dev);
+         Dev->PdConfigured = NT_SUCCESS(Status);
+         SwBatTrace(L"UsbcSetupStatus", (ULONG)Status);
+         if (Dev->PdConfigured) {
+             SwBatUsbcStart(Dev);
++            RefreshedLimit = TRUE;
+             WdfTimerStart(Dev->UsbcTimer, WDF_REL_TIMEOUT_IN_MS(USBC_POLL_MS));
+         }
+     }
++    if (!RefreshedLimit && Dev->ChargeLimit != SWBAT_CHARGE_LIMIT_OFF) {
++        (VOID)SwBatRefreshChargeLimit(Dev);
++    }
+     WdfWaitLockRelease(Dev->Lock);
+     return STATUS_SUCCESS;
+ }
+@@ -1011,6 +1025,8 @@ NTSTATUS SwBatEvtSelfManagedIoSuspend(WDFDEVICE Device)
+ VOID SwBatEvtSelfManagedIoCleanup(WDFDEVICE Device)
+ {
+     PSWBAT_DEVICE Dev = SwBatGetDevice(Device);
++    SwDisplayIdleStop(&Dev->DisplayIdle);
++    (VOID)SwBatEvtSelfManagedIoSuspend(Device);
+     WdfWaitLockAcquire(Dev->ClassLock, NULL);
+     if (Dev->ClassHandle != NULL) {
+         (VOID)BatteryClassUnload(Dev->ClassHandle);
+@@ -1024,8 +1040,18 @@ VOID SwBatEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBu
+     WDFDEVICE Device = WdfIoQueueGetDevice(Queue);
+     PSWBAT_DEVICE Dev = SwBatGetDevice(Device);
+     ULONG_PTR Bytes = 0;
++    BOOLEAN PowerHeld = FALSE;
+     NTSTATUS Status;
+ 
++    if (IoControlCode == IOCTL_SWBAT_GET_CHARGE_LIMIT || IoControlCode == IOCTL_SWBAT_SET_CHARGE_LIMIT) {
++        Status = WdfDeviceStopIdle(Device, TRUE);
++        if (!NT_SUCCESS(Status)) {
++            WdfRequestCompleteWithInformation(Request, Status, 0);
++            return;
++        }
++        PowerHeld = TRUE;
++    }
++
+     switch (IoControlCode) {
+     case IOCTL_SWBAT_GET_CHARGE_LIMIT: {
+         SWBAT_CHARGE_LIMIT_STATUS *Out = NULL;
+@@ -1082,6 +1108,9 @@ VOID SwBatEvtIoDeviceControl(WDFQUEUE Queue, WDFREQUEST Request, size_t OutputBu
+         Status = STATUS_INVALID_DEVICE_REQUEST;
+         break;
+     }
++    if (PowerHeld) {
++        WdfDeviceResumeIdle(Device);
++    }
+     WdfRequestCompleteWithInformation(Request, Status, Bytes);
+ }
+ 
+@@ -1138,6 +1167,10 @@ NTSTATUS SwBatEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
+         return Status;
+     }
+     Dev = SwBatGetDevice(Device);
++    Status = SwDisplayIdleConfigureTimeout(Device, &Dev->DisplayIdle, 2000);
++    if (!NT_SUCCESS(Status)) {
++        return Status;
++    }
+     WDF_OBJECT_ATTRIBUTES_INIT(&Attributes);
+     Attributes.ParentObject = Device;
+     Status = WdfWaitLockCreate(&Attributes, &Dev->Lock);
+@@ -1171,7 +1204,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+         RtlCopyMemory(&SwBatParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
+         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwBatParamsPath);
+     }
+-    SwBatTrace(L"DriverVersion", 12);
++    SwBatTrace(L"DriverVersion", 13);
+ 
+     WDF_DRIVER_CONFIG_INIT(&Config, SwBatEvtDeviceAdd);
+     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
+diff --git a/drivers/SwitchBattery/switchbattery.inf b/drivers/SwitchBattery/switchbattery.inf
+index 6aa2d3d..952055c 100644
+--- a/drivers/SwitchBattery/switchbattery.inf
++++ b/drivers/SwitchBattery/switchbattery.inf
+@@ -8,7 +8,7 @@ Class       = Battery
+ ClassGuid   = {72631e54-78a4-11d0-bcf7-00aa00b7b32a}
+ Provider    = %Mfg%
+ CatalogFile = switchbattery.cat
+-DriverVer   = 11/14/2026,1.0.0.12
++DriverVer   = 11/14/2026,1.0.0.13
+ PnpLockdown = 1
+ 
+ [DestinationDirs]
+diff --git a/drivers/SwitchBattery/tests/test-charge-policy.py b/drivers/SwitchBattery/tests/test-charge-policy.py
+index 21c624d..0e8d35d 100644
+--- a/drivers/SwitchBattery/tests/test-charge-policy.py
++++ b/drivers/SwitchBattery/tests/test-charge-policy.py
+@@ -23,6 +23,7 @@ harness = r'''
+ #include <string.h>
+ #include <wchar.h>
+ typedef uint8_t UCHAR;
++typedef uint8_t BOOLEAN;
+ typedef uint32_t ULONG;
+ typedef int32_t NTSTATUS;
+ #define NT_SUCCESS(s) ((s) >= 0)
+@@ -33,14 +34,16 @@ typedef int32_t NTSTATUS;
+ #define IO_ERROR ((NTSTATUS)0xc0000185)
+ #define MAXULONG UINT32_MAX
+ #define FALSE 0
++#define TRUE 1
++#define SWBAT_CHARGE_LIMIT_OFF 0
+ #define POLL_MS 10000
+ #define USBC_POLL_MS 500
+ #define WDF_REL_TIMEOUT_IN_MS(x) (x)
+ #define VOID void
+-struct device { void *Charger, *Pd, *Timer, *UsbcTimer; unsigned Lock, Stopping, PdConfigured; };
++struct device { void *Charger, *Pd, *Timer, *UsbcTimer; unsigned Lock, Stopping, PdConfigured, ChargeLimit; };
+ typedef struct device *PSWBAT_DEVICE, *WDFDEVICE;
+ static uint8_t regs[256], before[256];
+-static unsigned ops, writes, fail_at, corrupt, timers, pd_calls;
++static unsigned ops, writes, fail_at, corrupt, timers, pd_calls, limit_refreshes;
+ static uint32_t trace_before, trace_after, trace_status;
+ static void SwBatTrace(const wchar_t *n, ULONG v) {
+     if (!wcscmp(n,L"ChargeTimerBefore")) trace_before=v;
+@@ -65,10 +68,11 @@ static void WdfWaitLockRelease(unsigned lock){assert(lock==1);}
+ static void WdfTimerStart(void *t,unsigned ms){assert(t && ms);++timers;}
+ static NTSTATUS SwBatConfigurePd(WDFDEVICE d,PSWBAT_DEVICE p){assert(d==p);++pd_calls;return 0;}
+ static void SwBatUsbcStart(PSWBAT_DEVICE d){assert(d->Pd && (regs[5]&0xbe)==0x8a);}
++static NTSTATUS SwBatRefreshChargeLimit(PSWBAT_DEVICE d){assert(d->Charger);++limit_refreshes;return 0;}
+ static void reset(unsigned timer) {
+     memset(regs,0x55,sizeof(regs));regs[10]=0x2f;regs[2]=0x48;regs[5]=timer;
+     memcpy(before,regs,sizeof(regs));
+-    ops=writes=fail_at=corrupt=timers=pd_calls=0;
++    ops=writes=fail_at=corrupt=timers=pd_calls=limit_refreshes=0;
+     trace_before=trace_after=trace_status=UINT32_MAX;
+ }
+ '''
+@@ -101,10 +105,13 @@ int main(void) {
+     assert(SwBatConfigureChargePolicy(&d)==STATUS_DEVICE_NOT_READY && !ops);
+     d.Charger=&d;
+     reset(2);assert(SwBatEvtSelfManagedIoRestart(&d)==0);
+-    assert(regs[5]==0x8a && !d.Stopping && timers==1 && !pd_calls);
++    assert(regs[5]==0x8a && !d.Stopping && timers==1 && !pd_calls && !limit_refreshes);
++    d.ChargeLimit=85;
++    reset(2);assert(SwBatEvtSelfManagedIoRestart(&d)==0);
++    assert(regs[5]==0x8a && !d.Stopping && timers==1 && !pd_calls && limit_refreshes==1);
+     reset(2);d.Pd=d.UsbcTimer=&d;
+     assert(SwBatEvtSelfManagedIoRestart(&d)==0);
+-    assert(regs[5]==0x8a && timers==2 && pd_calls==1 && d.PdConfigured);
++    assert(regs[5]==0x8a && timers==2 && pd_calls==1 && d.PdConfigured && !limit_refreshes);
+     puts("Battery charge policy: bounded REG05 writes, preserved limits, I2C errors and PD-independent restart passed");
+ }
+ '''

@@ -1,0 +1,786 @@
+diff --git a/drivers/SwitchRtc/src/switchrtc.c b/drivers/SwitchRtc/src/switchrtc.c
+index 6abbe1c..73bc582 100644
+--- a/drivers/SwitchRtc/src/switchrtc.c
++++ b/drivers/SwitchRtc/src/switchrtc.c
+@@ -19,6 +19,7 @@
+ #include <ntstrsafe.h>
+ #include <wdf.h>
+ #include <spb.h>
++#include "../../common/display_idle.h"
+ 
+ #define RTC_CONTROL      0x03
+ #define RTC_UPDATE0      0x04
+@@ -39,6 +40,16 @@ typedef struct _SWRTC_DEVICE {
+     PCALLBACK_OBJECT TimeCallbackObject;
+     PVOID TimeCallback;
+     LONG Learns;
++    LONG Suspended;
++    LONG SuppressTimeCallback;
++    LONG PendingLearn;
++    BOOLEAN SuspendSnapshotValid;
++    BOOLEAN SuspendRtcValid;
++    BOOLEAN SuspendSystemSleep;
++    LARGE_INTEGER SuspendRtc;
++    LARGE_INTEGER SuspendSystemTime;
++    ULONGLONG SuspendUnbiased;
++    SW_DISPLAY_IDLE DisplayIdle;
+ } SWRTC_DEVICE, *PSWRTC_DEVICE;
+ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(SWRTC_DEVICE, SwRtcGetDevice)
+ 
+@@ -51,6 +62,8 @@ DRIVER_INITIALIZE DriverEntry;
+ EVT_WDF_DRIVER_DEVICE_ADD SwRtcEvtDeviceAdd;
+ EVT_WDF_DEVICE_PREPARE_HARDWARE SwRtcEvtPrepareHardware;
+ EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT SwRtcEvtSelfManagedIoInit;
++EVT_WDF_DEVICE_SELF_MANAGED_IO_SUSPEND SwRtcEvtSuspend;
++EVT_WDF_DEVICE_SELF_MANAGED_IO_RESTART SwRtcEvtRestart;
+ EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP SwRtcEvtSelfManagedIoCleanup;
+ EVT_WDF_WORKITEM SwRtcEvtLearnWork;
+ CALLBACK_FUNCTION SwRtcTimeChanged;
+@@ -226,49 +239,73 @@ static NTSTATUS SwRtcReadTime(PSWRTC_DEVICE Dev, PLARGE_INTEGER Time)
+ 
+ /* ------------------------------------------------------- offset handling */
+ 
++static LONGLONG SwRtcRoundSeconds(LONGLONG Ticks)
++{
++    return (Ticks >= 0) ? ((Ticks + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND)
++                        : ((Ticks - TICKS_PER_SECOND / 2) / TICKS_PER_SECOND);
++}
++
++static BOOLEAN SwRtcIsSystemSleepAction(POWER_ACTION Action)
++{
++    return (BOOLEAN)(Action == PowerActionSleep || Action == PowerActionHibernate);
++}
++
++static VOID SwRtcStoreOffset(PSWRTC_DEVICE Dev, LONGLONG Offset)
++{
++    SwRtcTrace64(L"OffsetSeconds", Offset);
++    SwRtcTrace(L"OffsetFormat", OFFSET_FORMAT);
++    SwRtcTrace(L"Learns", (ULONG)InterlockedIncrement(&Dev->Learns));
++}
++
+ /* Learn OffsetSeconds = system time - RTC after the system time was set. */
+ VOID SwRtcEvtLearnWork(WDFWORKITEM WorkItem)
+ {
+     PSWRTC_DEVICE Dev = SwRtcGetDevice(SwRtcGetWork(WorkItem)->Device);
+     LARGE_INTEGER Rtc, Now;
+-    LONGLONG Offset;
+     NTSTATUS Status;
+ 
++    if (InterlockedCompareExchange(&Dev->Suspended, 0, 0) != 0) {
++        InterlockedExchange(&Dev->PendingLearn, 1);
++        return;
++    }
++    if (Dev->I2c == NULL) {
++        return;
++    }
+     Status = SwRtcReadTime(Dev, &Rtc);
+     SwRtcTrace(L"LastLearnStatus", (ULONG)Status);
+     if (!NT_SUCCESS(Status)) {
+         return;
+     }
+     KeQuerySystemTime(&Now);
+-    Offset = (Now.QuadPart - Rtc.QuadPart + TICKS_PER_SECOND / 2) / TICKS_PER_SECOND;
+-    SwRtcTrace64(L"OffsetSeconds", Offset);
+-    SwRtcTrace(L"OffsetFormat", OFFSET_FORMAT);
+-    SwRtcTrace(L"Learns", (ULONG)InterlockedIncrement(&Dev->Learns));
++    SwRtcStoreOffset(Dev, SwRtcRoundSeconds(Now.QuadPart - Rtc.QuadPart));
+ }
+ 
+-/* \Callback\SetSystemTime: any IRQL the caller had, so only queue the work. */
++/* \Callback\SetSystemTime: any IRQL the caller had, so queue work while active
++ * or record a pending learn while suspended in D3. */
+ VOID SwRtcTimeChanged(PVOID Context, PVOID Argument1, PVOID Argument2)
+ {
+     PSWRTC_DEVICE Dev = (PSWRTC_DEVICE)Context;
+     UNREFERENCED_PARAMETER(Argument1);
+     UNREFERENCED_PARAMETER(Argument2);
++    if (InterlockedCompareExchange(&Dev->SuppressTimeCallback, 0, 0) != 0) {
++        return;
++    }
++    if (InterlockedCompareExchange(&Dev->Suspended, 0, 0) != 0) {
++        InterlockedExchange(&Dev->PendingLearn, 1);
++        return;
++    }
+     if (Dev->LearnWork != NULL) {
+         WdfWorkItemEnqueue(Dev->LearnWork);
+     }
+ }
+ 
+-/* At start: system time = RTC + OffsetSeconds, when an offset was learned. */
+-static VOID SwRtcRestoreTime(PSWRTC_DEVICE Dev)
++/* Apply system time = Rtc + OffsetSeconds when an offset was learned. */
++static VOID SwRtcApplyRtcTime(PSWRTC_DEVICE Dev, LARGE_INTEGER Rtc)
+ {
+-    LARGE_INTEGER Rtc, Now, NewTime;
++    LARGE_INTEGER Now, NewTime;
+     LONGLONG Offset, Diff;
+     NTSTATUS Status;
+ 
+-    Status = SwRtcReadTime(Dev, &Rtc);
+-    SwRtcTrace(L"FirstReadStatus", (ULONG)Status);
+-    if (!NT_SUCCESS(Status)) {
+-        return;
+-    }
+     if (!SwRtcReadOffset(&Offset)) {
+         SwRtcTrace(L"RestoreResult", 1);    /* no offset yet: wait for the first time sync */
+         return;
+@@ -281,10 +318,26 @@ static VOID SwRtcRestoreTime(PSWRTC_DEVICE Dev)
+         SwRtcTrace(L"RestoreResult", 2);    /* already right */
+         return;
+     }
++    InterlockedExchange(&Dev->SuppressTimeCallback, 1);
+     Status = ZwSetSystemTime(&NewTime, NULL);
++    InterlockedExchange(&Dev->SuppressTimeCallback, 0);
+     SwRtcTrace(L"RestoreResult", NT_SUCCESS(Status) ? 3 : (ULONG)Status);
+ }
+ 
++/* At start: system time = RTC + OffsetSeconds, when an offset was learned. */
++static VOID SwRtcRestoreTime(PSWRTC_DEVICE Dev)
++{
++    LARGE_INTEGER Rtc;
++    NTSTATUS Status;
++
++    Status = SwRtcReadTime(Dev, &Rtc);
++    SwRtcTrace(L"FirstReadStatus", (ULONG)Status);
++    if (!NT_SUCCESS(Status)) {
++        return;
++    }
++    SwRtcApplyRtcTime(Dev, Rtc);
++}
++
+ /* ------------------------------------------------------------------- PnP */
+ 
+ NTSTATUS SwRtcEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIST Translated)
+@@ -306,13 +359,46 @@ NTSTATUS SwRtcEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESLIS
+     return STATUS_DEVICE_CONFIGURATION_ERROR;
+ }
+ 
+-NTSTATUS SwRtcEvtSelfManagedIoInit(WDFDEVICE Device)
++static VOID SwRtcRegisterCallback(PSWRTC_DEVICE Dev)
+ {
+-    PSWRTC_DEVICE Dev = SwRtcGetDevice(Device);
+     UNICODE_STRING Name;
+     OBJECT_ATTRIBUTES Attributes;
+     NTSTATUS Status;
+ 
++    if (Dev->TimeCallback != NULL) {
++        return;
++    }
++    RtlInitUnicodeString(&Name, L"\\Callback\\SetSystemTime");
++    InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
++    Status = ExCreateCallback(&Dev->TimeCallbackObject, &Attributes, FALSE, TRUE);
++    SwRtcTrace(L"CallbackOpenStatus", (ULONG)Status);
++    if (NT_SUCCESS(Status)) {
++        Dev->TimeCallback = ExRegisterCallback(Dev->TimeCallbackObject, SwRtcTimeChanged, Dev);
++        if (Dev->TimeCallback == NULL) {
++            ObDereferenceObject(Dev->TimeCallbackObject);
++            Dev->TimeCallbackObject = NULL;
++        }
++    }
++    SwRtcTrace(L"CallbackRegistered", Dev->TimeCallback != NULL);
++}
++
++static VOID SwRtcUnregisterCallback(PSWRTC_DEVICE Dev)
++{
++    if (Dev->TimeCallback != NULL) {
++        ExUnregisterCallback(Dev->TimeCallback);
++        Dev->TimeCallback = NULL;
++    }
++    if (Dev->TimeCallbackObject != NULL) {
++        ObDereferenceObject(Dev->TimeCallbackObject);
++        Dev->TimeCallbackObject = NULL;
++    }
++}
++
++NTSTATUS SwRtcEvtSelfManagedIoInit(WDFDEVICE Device)
++{
++    PSWRTC_DEVICE Dev = SwRtcGetDevice(Device);
++    NTSTATUS Status;
++
+     if (Dev->I2c == NULL) {
+         Status = SwRtcOpenTarget(Device, Dev->I2cId, &Dev->I2c);
+         SwRtcTrace(L"OpenI2cStatus", (ULONG)Status);
+@@ -320,21 +406,108 @@ NTSTATUS SwRtcEvtSelfManagedIoInit(WDFDEVICE Device)
+             return Status;
+         }
+     }
++    InterlockedExchange(&Dev->Suspended, 0);
++    InterlockedExchange(&Dev->SuppressTimeCallback, 0);
++    InterlockedExchange(&Dev->PendingLearn, 0);
++    Dev->SuspendSnapshotValid = FALSE;
++    Dev->SuspendRtcValid = FALSE;
++    Dev->SuspendSystemSleep = FALSE;
+     SwRtcRestoreTime(Dev);
++    SwRtcRegisterCallback(Dev);
++    Status = SwDisplayIdleStart(&Dev->DisplayIdle);
++    SwRtcTrace(L"DisplayIdleStatus", (ULONG)Status);
++    return STATUS_SUCCESS;
++}
+ 
+-    if (Dev->TimeCallback == NULL) {
+-        RtlInitUnicodeString(&Name, L"\\Callback\\SetSystemTime");
+-        InitializeObjectAttributes(&Attributes, &Name, OBJ_CASE_INSENSITIVE | OBJ_KERNEL_HANDLE, NULL, NULL);
+-        Status = ExCreateCallback(&Dev->TimeCallbackObject, &Attributes, FALSE, TRUE);
+-        SwRtcTrace(L"CallbackOpenStatus", (ULONG)Status);
++NTSTATUS SwRtcEvtSuspend(WDFDEVICE Device)
++{
++    PSWRTC_DEVICE Dev = SwRtcGetDevice(Device);
++
++    if (Dev->LearnWork != NULL) {
++        WdfWorkItemFlush(Dev->LearnWork);
++    }
++    InterlockedExchange(&Dev->Suspended, 1);
++    if (Dev->LearnWork != NULL) {
++        WdfWorkItemFlush(Dev->LearnWork);
++    }
++    Dev->SuspendSystemSleep = SwRtcIsSystemSleepAction(WdfDeviceGetSystemPowerAction(Device));
++    Dev->SuspendRtcValid = (BOOLEAN)(Dev->I2c != NULL && NT_SUCCESS(SwRtcReadTime(Dev, &Dev->SuspendRtc)));
++    Dev->SuspendUnbiased = KeQueryUnbiasedInterruptTime();
++    KeQuerySystemTime(&Dev->SuspendSystemTime);
++    Dev->SuspendSnapshotValid = TRUE;
++    return STATUS_SUCCESS;
++}
++
++NTSTATUS SwRtcEvtRestart(WDFDEVICE Device)
++{
++    PSWRTC_DEVICE Dev = SwRtcGetDevice(Device);
++    LARGE_INTEGER Rtc, NowSys;
++    ULONGLONG NowUnbiased;
++    BOOLEAN TimeChangedWhileSuspended;
++    BOOLEAN SystemSleep;
++    BOOLEAN ConfirmedResume = FALSE;
++    LONGLONG DeltaUnbiasedTicks = 0;
++    LONGLONG SleepGapTicks = 0;
++    LONGLONG WallShiftTicks = 0;
++    NTSTATUS Status;
++
++    SwRtcRegisterCallback(Dev);
++    TimeChangedWhileSuspended = (BOOLEAN)(InterlockedExchange(&Dev->PendingLearn, 0) != 0);
++    SystemSleep = (BOOLEAN)(Dev->SuspendSystemSleep ||
++                            SwRtcIsSystemSleepAction(WdfDeviceGetSystemPowerAction(Device)));
++
++    if (Dev->I2c != NULL) {
++        Status = SwRtcReadTime(Dev, &Rtc);
++        SwRtcTrace(L"FirstReadStatus", (ULONG)Status);
+         if (NT_SUCCESS(Status)) {
+-            Dev->TimeCallback = ExRegisterCallback(Dev->TimeCallbackObject, SwRtcTimeChanged, Dev);
+-            if (Dev->TimeCallback == NULL) {
+-                ObDereferenceObject(Dev->TimeCallbackObject);
+-                Dev->TimeCallbackObject = NULL;
++            NowUnbiased = KeQueryUnbiasedInterruptTime();
++            KeQuerySystemTime(&NowSys);
++
++            if (Dev->SuspendSnapshotValid && NowUnbiased >= Dev->SuspendUnbiased &&
++                (NowUnbiased - Dev->SuspendUnbiased) <= 0x7FFFFFFFFFFFFFFFULL) {
++                DeltaUnbiasedTicks = (LONGLONG)(NowUnbiased - Dev->SuspendUnbiased);
++                WallShiftTicks = (NowSys.QuadPart - Dev->SuspendSystemTime.QuadPart) - DeltaUnbiasedTicks;
++                if (Dev->SuspendRtcValid && Rtc.QuadPart >= Dev->SuspendRtc.QuadPart) {
++                    SleepGapTicks = (Rtc.QuadPart - Dev->SuspendRtc.QuadPart) - DeltaUnbiasedTicks;
++                } else if (!TimeChangedWhileSuspended) {
++                    LONGLONG Offset = 0;
++                    if (SwRtcReadOffset(&Offset)) {
++                        SleepGapTicks = (Rtc.QuadPart + Offset * TICKS_PER_SECOND -
++                                         Dev->SuspendSystemTime.QuadPart) - DeltaUnbiasedTicks;
++                    }
++                }
++            }
++
++            if (SystemSleep || SleepGapTicks > 2 * TICKS_PER_SECOND) {
++                ConfirmedResume = TRUE;
++            }
++
++            if (ConfirmedResume) {
++                if (!SystemSleep && TimeChangedWhileSuspended &&
++                    Dev->SuspendSnapshotValid && Dev->SuspendRtcValid &&
++                    NowUnbiased >= Dev->SuspendUnbiased &&
++                    (NowUnbiased - Dev->SuspendUnbiased) <= 0x7FFFFFFFFFFFFFFFULL) {
++                    LONGLONG PreSleepRtcTicks = Dev->SuspendRtc.QuadPart + DeltaUnbiasedTicks;
++                    SwRtcStoreOffset(Dev, SwRtcRoundSeconds(NowSys.QuadPart - PreSleepRtcTicks));
++                }
++                SwRtcApplyRtcTime(Dev, Rtc);
++            } else {
++                if (TimeChangedWhileSuspended ||
++                    WallShiftTicks > 2 * TICKS_PER_SECOND ||
++                    WallShiftTicks < -2 * TICKS_PER_SECOND) {
++                    SwRtcStoreOffset(Dev, SwRtcRoundSeconds(NowSys.QuadPart - Rtc.QuadPart));
++                }
++                SwRtcTrace(L"RestoreResult", 4);
+             }
+         }
+-        SwRtcTrace(L"CallbackRegistered", Dev->TimeCallback != NULL);
++    }
++
++    Dev->SuspendSnapshotValid = FALSE;
++    Dev->SuspendRtcValid = FALSE;
++    Dev->SuspendSystemSleep = FALSE;
++    InterlockedExchange(&Dev->Suspended, 0);
++    if (InterlockedExchange(&Dev->PendingLearn, 0) != 0 && Dev->LearnWork != NULL) {
++        WdfWorkItemEnqueue(Dev->LearnWork);
+     }
+     return STATUS_SUCCESS;
+ }
+@@ -342,14 +515,9 @@ NTSTATUS SwRtcEvtSelfManagedIoInit(WDFDEVICE Device)
+ VOID SwRtcEvtSelfManagedIoCleanup(WDFDEVICE Device)
+ {
+     PSWRTC_DEVICE Dev = SwRtcGetDevice(Device);
+-    if (Dev->TimeCallback != NULL) {
+-        ExUnregisterCallback(Dev->TimeCallback);
+-        Dev->TimeCallback = NULL;
+-    }
+-    if (Dev->TimeCallbackObject != NULL) {
+-        ObDereferenceObject(Dev->TimeCallbackObject);
+-        Dev->TimeCallbackObject = NULL;
+-    }
++    SwDisplayIdleStop(&Dev->DisplayIdle);
++    InterlockedExchange(&Dev->Suspended, 1);
++    SwRtcUnregisterCallback(Dev);
+     if (Dev->LearnWork != NULL) {
+         WdfWorkItemFlush(Dev->LearnWork);
+     }
+@@ -372,6 +540,8 @@ NTSTATUS SwRtcEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
+     WDF_PNPPOWER_EVENT_CALLBACKS_INIT(&Pnp);
+     Pnp.EvtDevicePrepareHardware = SwRtcEvtPrepareHardware;
+     Pnp.EvtDeviceSelfManagedIoInit = SwRtcEvtSelfManagedIoInit;
++    Pnp.EvtDeviceSelfManagedIoSuspend = SwRtcEvtSuspend;
++    Pnp.EvtDeviceSelfManagedIoRestart = SwRtcEvtRestart;
+     Pnp.EvtDeviceSelfManagedIoCleanup = SwRtcEvtSelfManagedIoCleanup;
+     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &Pnp);
+     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&Attributes, SWRTC_DEVICE);
+@@ -379,6 +549,10 @@ NTSTATUS SwRtcEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
+     if (!NT_SUCCESS(Status)) {
+         return Status;
+     }
++    Status = SwDisplayIdleConfigure(Device, &SwRtcGetDevice(Device)->DisplayIdle);
++    if (!NT_SUCCESS(Status)) {
++        return Status;
++    }
+     WDF_WORKITEM_CONFIG_INIT(&WorkConfig, SwRtcEvtLearnWork);
+     WorkConfig.AutomaticSerialization = FALSE;
+     WDF_OBJECT_ATTRIBUTES_INIT_CONTEXT_TYPE(&Attributes, SWRTC_WORK);
+@@ -400,7 +574,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
+         RtlCopyMemory(&SwRtcParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
+         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwRtcParamsPath);
+     }
+-    SwRtcTrace(L"DriverVersion", 2);
++    SwRtcTrace(L"DriverVersion", 3);
+     WDF_DRIVER_CONFIG_INIT(&Config, SwRtcEvtDeviceAdd);
+     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);
+ }
+diff --git a/drivers/SwitchRtc/switchrtc.inf b/drivers/SwitchRtc/switchrtc.inf
+index d8039a4..62abb8b 100644
+--- a/drivers/SwitchRtc/switchrtc.inf
++++ b/drivers/SwitchRtc/switchrtc.inf
+@@ -8,7 +8,7 @@ Class       = System
+ ClassGuid   = {4d36e97d-e325-11ce-bfc1-08002be10318}
+ Provider    = %Mfg%
+ CatalogFile = switchrtc.cat
+-DriverVer   = 10/26/2026,1.0.0.2
++DriverVer   = 11/14/2026,1.0.0.3
+ PnpLockdown = 1
+ 
+ [DestinationDirs]
+diff --git a/drivers/SwitchRtc/tests/test-suspend.py b/drivers/SwitchRtc/tests/test-suspend.py
+new file mode 100755
+index 0000000..dd24cf5
+--- /dev/null
++++ b/drivers/SwitchRtc/tests/test-suspend.py
+@@ -0,0 +1,399 @@
++#!/usr/bin/env python3
++"""Exercise SwitchRtc boot restore, S0 idle preservation, confirmed resume resync, and cleanup."""
++from pathlib import Path
++import os
++import re
++import subprocess
++import tempfile
++
++source = (Path(__file__).resolve().parents[1] / "src/switchrtc.c").read_text()
++
++def function(name):
++    m = re.search(r"^(?:static\s+)?(?:VOID|UCHAR|BOOLEAN|LONGLONG|NTSTATUS)\s+" + re.escape(name) + r"\([^;]*?\)\s*\{", source, re.M)
++    assert m, f"missing {name}"
++    end = source.index("{", m.start()) + 1
++    depth = 1
++    while depth:
++        depth += (source[end] == "{") - (source[end] == "}")
++        end += 1
++    return source[m.start():end] + "\n"
++
++defines = "\n".join(re.findall(r"^#define (?:RTC_|TICKS_PER_SECOND|OFFSET_FORMAT)[^\n]+", source, re.M))
++
++prefix = r'''
++#include <assert.h>
++#include <stdbool.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <wchar.h>
++
++typedef uint32_t ULONG;
++typedef uint8_t UCHAR, BOOLEAN;
++typedef int16_t CSHORT;
++typedef int32_t LONG, NTSTATUS;
++typedef int64_t LONGLONG;
++typedef uint64_t ULONGLONG;
++typedef void VOID, *PVOID, *WDFIOTARGET, *WDFWORKITEM, *WDFDEVICE, *PCALLBACK_OBJECT;
++typedef union { int64_t QuadPart; struct { uint32_t LowPart; int32_t HighPart; }; } LARGE_INTEGER, *PLARGE_INTEGER;
++typedef struct { const wchar_t *Buffer; } UNICODE_STRING;
++typedef struct { int unused; } OBJECT_ATTRIBUTES;
++typedef struct { CSHORT Year, Month, Day, Hour, Minute, Second, Milliseconds, Weekday; } TIME_FIELDS;
++typedef struct { int dummy; } SW_DISPLAY_IDLE;
++typedef enum {
++    PowerActionNone = 0,
++    PowerActionReserved,
++    PowerActionSleep,
++    PowerActionHibernate,
++    PowerActionShutdown,
++    PowerActionShutdownReset,
++    PowerActionShutdownOff,
++    PowerActionWarmEject,
++    PowerActionDisplayOff
++} POWER_ACTION;
++
++#define TRUE 1
++#define FALSE 0
++#define NT_SUCCESS(s) ((s) >= 0)
++#define STATUS_SUCCESS 0
++#define STATUS_INVALID_PARAMETER -1
++#define STATUS_IO_TIMEOUT -2
++#define KernelMode 0
++#define OBJ_CASE_INSENSITIVE 1
++#define OBJ_KERNEL_HANDLE 2
++#define UNREFERENCED_PARAMETER(x) ((void)(x))
++#define RtlZeroMemory(p, n) memset((p), 0, (n))
++#define RtlInitUnicodeString(u, s) ((u)->Buffer = (s))
++#define InitializeObjectAttributes(a, n, f, r, s) ((void)(a), (void)(n), (void)(f), (void)(r), (void)(s))
++''' + defines + r'''
++
++typedef struct _SWRTC_DEVICE {
++    LARGE_INTEGER I2cId;
++    WDFIOTARGET I2c;
++    WDFWORKITEM LearnWork;
++    PCALLBACK_OBJECT TimeCallbackObject;
++    PVOID TimeCallback;
++    LONG Learns;
++    LONG Suspended;
++    LONG SuppressTimeCallback;
++    LONG PendingLearn;
++    BOOLEAN SuspendSnapshotValid;
++    BOOLEAN SuspendRtcValid;
++    BOOLEAN SuspendSystemSleep;
++    LARGE_INTEGER SuspendRtc;
++    LARGE_INTEGER SuspendSystemTime;
++    ULONGLONG SuspendUnbiased;
++    SW_DISPLAY_IDLE DisplayIdle;
++} SWRTC_DEVICE, *PSWRTC_DEVICE;
++
++typedef struct { WDFDEVICE Device; } SWRTC_WORK, *PSWRTC_WORK;
++
++static SWRTC_WORK work_ctx;
++static PSWRTC_DEVICE SwRtcGetDevice(WDFDEVICE d) { return (PSWRTC_DEVICE)d; }
++static PSWRTC_WORK SwRtcGetWork(WDFWORKITEM w) { (void)w; return &work_ctx; }
++static LONG InterlockedIncrement(volatile LONG *p) { return ++(*p); }
++static LONG InterlockedExchange(volatile LONG *p, LONG v) { LONG o = *p; *p = v; return o; }
++static LONG InterlockedCompareExchange(volatile LONG *p, LONG ex, LONG cmp) {
++    LONG o = *p;
++    if (o == cmp) *p = ex;
++    return o;
++}
++
++static LONGLONG rtc_seconds = 1000000;
++static LONGLONG sys_seconds = 1000000;
++static ULONGLONG unbiased_seconds = 1000;
++static LONGLONG saved_offset = 0;
++static bool has_offset = false, fail_i2c = false, in_d3 = false;
++static POWER_ACTION power_action = PowerActionNone;
++static void (*registered_cb)(PVOID, PVOID, PVOID) = NULL;
++static PVOID registered_ctx = NULL;
++static unsigned work_queued = 0, work_flushed = 0, set_time_calls = 0;
++static unsigned display_idle_stops = 0, i2c_closes = 0, obj_deletes = 0;
++static ULONG last_restore_result = 0;
++
++static void SwRtcTrace(const wchar_t *n, ULONG v) {
++    if (!wcscmp(n, L"RestoreResult")) last_restore_result = v;
++}
++static void SwRtcTrace64(const wchar_t *n, LONGLONG v) {
++    if (!wcscmp(n, L"OffsetSeconds")) { saved_offset = v; has_offset = true; }
++}
++static BOOLEAN SwRtcReadOffset(LONGLONG *out) {
++    if (!has_offset) return FALSE;
++    *out = saved_offset;
++    return TRUE;
++}
++static NTSTATUS SwRtcWrite(WDFIOTARGET t, UCHAR reg, UCHAR val) {
++    assert(t != NULL && !in_d3 && reg == RTC_UPDATE0 && val == RTC_READ_UPDATE);
++    return fail_i2c ? STATUS_IO_TIMEOUT : STATUS_SUCCESS;
++}
++static NTSTATUS SwRtcRead(WDFIOTARGET t, UCHAR reg, UCHAR *buf, ULONG len) {
++    assert(t != NULL && !in_d3);
++    if (fail_i2c) return STATUS_IO_TIMEOUT;
++    if (reg == RTC_CONTROL && len == 1) {
++        *buf = RTC_24H; /* binary 24h mode */
++        return STATUS_SUCCESS;
++    }
++    assert(reg == RTC_SEC && len == 7);
++    LONGLONG s = rtc_seconds;
++    buf[0] = (UCHAR)(s % 60); s /= 60;
++    buf[1] = (UCHAR)(s % 60); s /= 60;
++    buf[2] = (UCHAR)(s % 24); s /= 24;
++    buf[3] = 1;
++    buf[4] = 11;
++    buf[5] = 26;
++    buf[6] = (UCHAR)(1 + (s % 28));
++    return STATUS_SUCCESS;
++}
++static BOOLEAN RtlTimeFieldsToTime(TIME_FIELDS *f, PLARGE_INTEGER out) {
++    LONGLONG total = (((LONGLONG)(f->Day - 1) * 24 + f->Hour) * 60 + f->Minute) * 60 + f->Second;
++    out->QuadPart = total * TICKS_PER_SECOND;
++    return TRUE;
++}
++static void KeDelayExecutionThread(int m, BOOLEAN a, PLARGE_INTEGER d) { (void)m; (void)a; (void)d; }
++static void KeQuerySystemTime(PLARGE_INTEGER now) { now->QuadPart = sys_seconds * TICKS_PER_SECOND; }
++static NTSTATUS ZwSetSystemTime(PLARGE_INTEGER new_time, PLARGE_INTEGER old_time) {
++    (void)old_time;
++    sys_seconds = new_time->QuadPart / TICKS_PER_SECOND;
++    set_time_calls++;
++    /* Windows fires \Callback\SetSystemTime synchronously inside ZwSetSystemTime! */
++    if (registered_cb != NULL) registered_cb(registered_ctx, NULL, NULL);
++    return STATUS_SUCCESS;
++}
++static void WdfWorkItemEnqueue(WDFWORKITEM w) { (void)w; work_queued++; }
++static void WdfWorkItemFlush(WDFWORKITEM w) {
++    work_flushed++;
++    if (work_queued) {
++        work_queued = 0;
++        void SwRtcEvtLearnWork(WDFWORKITEM);
++        SwRtcEvtLearnWork(w);
++    }
++}
++static NTSTATUS ExCreateCallback(PCALLBACK_OBJECT *obj, OBJECT_ATTRIBUTES *a, BOOLEAN c, BOOLEAN m) {
++    (void)a; (void)c; (void)m; *obj = (PCALLBACK_OBJECT)1; return STATUS_SUCCESS;
++}
++static PVOID ExRegisterCallback(PCALLBACK_OBJECT obj, void (*fn)(PVOID, PVOID, PVOID), PVOID ctx) {
++    assert(obj != NULL && registered_cb == NULL);
++    registered_cb = fn; registered_ctx = ctx;
++    return (PVOID)1;
++}
++static void ExUnregisterCallback(PVOID cb) { assert(cb == (PVOID)1 && registered_cb != NULL); registered_cb = NULL; }
++static void ObDereferenceObject(PVOID o) { assert(o == (PCALLBACK_OBJECT)1); }
++static ULONGLONG KeQueryUnbiasedInterruptTime(void) { return unbiased_seconds * (ULONGLONG)TICKS_PER_SECOND; }
++static POWER_ACTION WdfDeviceGetSystemPowerAction(WDFDEVICE d) { (void)d; return power_action; }
++static void SwDisplayIdleStop(SW_DISPLAY_IDLE *idle) { (void)idle; display_idle_stops++; }
++static void WdfIoTargetClose(WDFIOTARGET t) { assert(t != NULL); i2c_closes++; }
++static void WdfObjectDelete(PVOID o) { assert(o != NULL); obj_deletes++; }
++'''
++
++funcs = "".join(function(n) for n in [
++    "SwRtcBcd",
++    "SwRtcReadTime",
++    "SwRtcRoundSeconds",
++    "SwRtcIsSystemSleepAction",
++    "SwRtcStoreOffset",
++    "SwRtcEvtLearnWork",
++    "SwRtcTimeChanged",
++    "SwRtcApplyRtcTime",
++    "SwRtcRestoreTime",
++    "SwRtcRegisterCallback",
++    "SwRtcUnregisterCallback",
++    "SwRtcEvtSuspend",
++    "SwRtcEvtRestart",
++    "SwRtcEvtSelfManagedIoCleanup",
++])
++
++tests = r'''
++int main(void) {
++    SWRTC_DEVICE d;
++    memset(&d, 0, sizeof(d));
++    d.I2c = (WDFIOTARGET)1;
++    d.LearnWork = (WDFWORKITEM)1;
++    work_ctx.Device = &d;
++
++    /* 1. Boot with no offset skips restore; initial sync learns +3600s; boot restore corrects stale UEFI time. */
++    rtc_seconds = 10 * 3600;
++    sys_seconds = 11 * 3600;
++    unbiased_seconds = 1000;
++    SwRtcRestoreTime(&d);
++    assert(last_restore_result == 1 && set_time_calls == 0);
++
++    SwRtcRegisterCallback(&d);
++    assert(registered_cb != NULL);
++    registered_cb(registered_ctx, NULL, NULL);
++    assert(work_queued == 1);
++    SwRtcEvtLearnWork(d.LearnWork);
++    work_queued = 0;
++    assert(has_offset && saved_offset == 3600 && d.Learns == 1);
++
++    sys_seconds = 1000;
++    LONG learns_before = d.Learns;
++    SwRtcRestoreTime(&d);
++    assert(set_time_calls == 1 && last_restore_result == 3 && sys_seconds == rtc_seconds + 3600);
++    assert(work_queued == 0 && d.PendingLearn == 0 && d.Learns == learns_before);
++
++    /* 2. Ordinary S0 screen-off idle (with 1s RTC quantization jitter) must NOT overwrite system time. */
++    unsigned sets_before = set_time_calls;
++    learns_before = d.Learns;
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS);
++    assert(d.Suspended == 1 && registered_cb != NULL && d.SuspendSnapshotValid && d.SuspendRtcValid && !d.SuspendSystemSleep);
++    in_d3 = true;
++    rtc_seconds += 121;
++    sys_seconds += 120;
++    unbiased_seconds += 120;
++    in_d3 = false;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before && last_restore_result == 4);
++    assert(sys_seconds == 11 * 3600 + 120 && saved_offset == 3600 && d.Learns == learns_before);
++    assert(!d.Suspended && !d.SuspendSnapshotValid);
++
++    /* 3. Ordinary S0 idle with NTP/user wall-clock update preserves the update, avoids I2C in D3, and learns offset.
++     *    PowerActionDisplayOff must still be treated as S0 idle, not system sleep. */
++    power_action = PowerActionDisplayOff;
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS && !d.SuspendSystemSleep);
++    in_d3 = true;
++    rtc_seconds += 30;
++    unbiased_seconds += 30;
++    sys_seconds += 30 + 180;
++    registered_cb(registered_ctx, NULL, NULL);
++    assert(d.PendingLearn == 1 && work_queued == 0);
++    /* Late LearnWork arriving while suspended must defer without touching I2C. */
++    SwRtcEvtLearnWork(d.LearnWork);
++    assert(d.PendingLearn == 1);
++    in_d3 = false;
++    sets_before = set_time_calls;
++    learns_before = d.Learns;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before && last_restore_result == 4);
++    assert(sys_seconds == 11 * 3600 + 330 && saved_offset == sys_seconds - rtc_seconds);
++    assert(d.Learns == learns_before + 1 && d.PendingLearn == 0 && !d.Suspended);
++    power_action = PowerActionNone;
++
++    /* Wall-clock shift during S0 idle without callback firing still preserves wall clock and updates offset. */
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS);
++    in_d3 = true;
++    rtc_seconds += 20;
++    unbiased_seconds += 20;
++    sys_seconds += 20 - 50;
++    in_d3 = false;
++    sets_before = set_time_calls;
++    learns_before = d.Learns;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before && last_restore_result == 4);
++    assert(saved_offset == sys_seconds - rtc_seconds && d.Learns == learns_before + 1);
++
++    /* 4. Repeated confirmed low-power pause cycles (PowerActionNone, unbiased time frozen while RTC advances +900s). */
++    saved_offset = 3600;
++    sys_seconds = rtc_seconds + 3600;
++    for (unsigned cycle = 0; cycle < 4; ++cycle) {
++        /* Queue a pending learn before suspend to prove Flush drains it in D0 before entering D3. */
++        registered_cb(registered_ctx, NULL, NULL);
++        unsigned flushes_before = work_flushed;
++        assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS);
++        assert(d.Suspended == 1 && work_queued == 0 && work_flushed == flushes_before + 2);
++
++        in_d3 = true;
++        rtc_seconds += 900;
++        in_d3 = false;
++        learns_before = d.Learns;
++        sets_before = set_time_calls;
++
++        assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++        assert(set_time_calls == sets_before + 1 && last_restore_result == 3);
++        assert(sys_seconds == rtc_seconds + 3600);
++        /* ZwSetSystemTime during resume must not self-trigger LearnWork or PendingLearn. */
++        assert(work_queued == 0 && d.PendingLearn == 0 && d.Learns == learns_before);
++        assert(!d.Suspended && registered_cb != NULL && d.TimeCallback != NULL);
++    }
++
++    /* 5. Mixed S0 idle (60s + NTP +120s) followed by confirmed low-power pause (900s) preserves both updates. */
++    LONGLONG expected_offset = saved_offset + 120;
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS);
++    in_d3 = true;
++    rtc_seconds += 60;
++    unbiased_seconds += 60;
++    sys_seconds += 60 + 120;
++    registered_cb(registered_ctx, NULL, NULL);
++    assert(d.PendingLearn == 1 && work_queued == 0);
++    rtc_seconds += 900;
++    in_d3 = false;
++    sets_before = set_time_calls;
++    learns_before = d.Learns;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before + 1 && last_restore_result == 3);
++    assert(saved_offset == expected_offset && sys_seconds == rtc_seconds + expected_offset);
++    assert(d.Learns == learns_before + 1 && work_queued == 0 && d.PendingLearn == 0);
++
++    /* 6. Confirmed legacy system sleep (PowerActionSleep) restores from RTC even if HAL clobbered system time
++     *    and skips ZwSetSystemTime when drift <= 2s. */
++    power_action = PowerActionSleep;
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS && d.SuspendSystemSleep);
++    in_d3 = true;
++    rtc_seconds += 10;
++    sys_seconds = 500;
++    registered_cb(registered_ctx, NULL, NULL);
++    in_d3 = false;
++    sets_before = set_time_calls;
++    learns_before = d.Learns;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before + 1 && last_restore_result == 3);
++    assert(saved_offset == expected_offset && sys_seconds == rtc_seconds + expected_offset);
++    assert(d.Learns == learns_before && d.PendingLearn == 0);
++
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS);
++    in_d3 = true;
++    rtc_seconds += 1;
++    in_d3 = false;
++    sets_before = set_time_calls;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before && last_restore_result == 2);
++    power_action = PowerActionNone;
++
++    /* 7. Generic D0 restart without a suspend snapshot or system sleep action does not assert SC7. */
++    sys_seconds = rtc_seconds + expected_offset;
++    LONGLONG expected_sys = sys_seconds + 300;
++    sys_seconds = expected_sys;
++    sets_before = set_time_calls;
++    assert(!d.SuspendSnapshotValid && SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before && last_restore_result == 4 && sys_seconds == expected_sys);
++
++    /* 8. I2C fault during restart preserves offset; I2C fault during suspend still recovers across confirmed pause. */
++    sys_seconds = rtc_seconds + expected_offset;
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS);
++    in_d3 = true;
++    rtc_seconds += 600;
++    in_d3 = false;
++    fail_i2c = true;
++    sets_before = set_time_calls;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before && saved_offset == expected_offset && !d.Suspended);
++    fail_i2c = false;
++
++    sys_seconds = rtc_seconds + expected_offset;
++    fail_i2c = true;
++    assert(SwRtcEvtSuspend(&d) == STATUS_SUCCESS && d.SuspendSnapshotValid && !d.SuspendRtcValid);
++    fail_i2c = false;
++    in_d3 = true;
++    rtc_seconds += 600;
++    in_d3 = false;
++    sets_before = set_time_calls;
++    assert(SwRtcEvtRestart(&d) == STATUS_SUCCESS);
++    assert(set_time_calls == sets_before + 1 && last_restore_result == 3 && sys_seconds == rtc_seconds + expected_offset);
++
++    /* 9. Self-managed I/O cleanup unregisters callback, drains work, stops display idle, and closes I2C target. */
++    SwRtcEvtSelfManagedIoCleanup(&d);
++    assert(display_idle_stops == 1 && d.Suspended == 1);
++    assert(registered_cb == NULL && d.TimeCallback == NULL && d.TimeCallbackObject == NULL);
++    assert(d.I2c == NULL && i2c_closes == 1 && obj_deletes == 1);
++
++    puts("PASS: SwitchRtc boot restore, S0 idle wall-clock preservation, confirmed resume resync, I2C fault handling and cleanup");
++    return 0;
++}
++'''
++
++with tempfile.TemporaryDirectory(prefix="swrtc-sc7-") as tmp:
++    c = Path(tmp) / "test.c"
++    exe = Path(tmp) / "test"
++    c.write_text(prefix + funcs + tests)
++    subprocess.run([os.environ.get("CC", "clang"), "-std=c11", "-Wall", "-Wextra", "-Werror",
++                    "-fsanitize=address,undefined", str(c), "-o", str(exe)], check=True)
++    subprocess.run([str(exe)], check=True)

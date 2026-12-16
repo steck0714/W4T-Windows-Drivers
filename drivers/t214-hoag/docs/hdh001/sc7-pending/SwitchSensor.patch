@@ -1,0 +1,101 @@
+diff --git a/drivers/SwitchSensor/README.md b/drivers/SwitchSensor/README.md
+index 4bd2f37..1882e6d 100644
+--- a/drivers/SwitchSensor/README.md
++++ b/drivers/SwitchSensor/README.md
+@@ -20,4 +20,4 @@ Capture releases held desktop keys and mouse buttons. Press them again after res
+ 
+ Use the ARM64 package with the existing Lite SIO firmware (`SWITCH_LITE_SIO=1`, `ACPI\SWOA0902`). To update the controller alone, use `Install-LiteSystem.cmd online input` in an elevated command prompt or `Install-LiteSystem.cmd offline W:\ input` from Windows PE. [Shared installer and signing](../TegraXusb/README.md#package-and-install)
+ 
+-Windows enumerated the gamepad and mouse and received SIO input on this Lite. Version 0.2.2.0 with the Plus shortcut was installed on the test card. The 0.2.3.0 wheel, middle button and D-pad keyboard mappings passed host report tests and were built for ARM64. Physical desktop navigation and in-game input await confirmation.
++Windows enumerated the gamepad and mouse and received SIO input on this Lite. Version 0.2.2.0 with the Plus shortcut was installed on the test card. Version 0.2.4.0 adds display-off S0 D3 idle coordination (`SPWR(0)` on screen-off, `SPWR(1)` + UART/STM32 re-handshake on screen-on) so UART-C and the Joy-Con MCU can power down before SC7 entry. Physical desktop navigation, in-game input, and SC7 wake re-enumeration await confirmation.
+diff --git a/drivers/SwitchSensor/src/switchsio.c b/drivers/SwitchSensor/src/switchsio.c
+index 31a68a3..d5fd7d5 100644
+--- a/drivers/SwitchSensor/src/switchsio.c
++++ b/drivers/SwitchSensor/src/switchsio.c
+@@ -7,6 +7,7 @@
+ #include <vhf.h>
+ #include "sensor_status.h"
+ #include "sio_protocol.h"
++#include "../../common/display_idle.h"
+ 
+ enum { Data = 0, Ier, Fifo, Lcr, Mcr, Lsr, Msr, Scratch, Irda };
+ enum { RxCapacity = 1024, PollMs = 8, ResponseMs = 300 };
+@@ -68,6 +69,7 @@ typedef struct {
+     SIO_POINTER_STATE Pointer;
+     UCHAR MouseButtons;  /* last state accepted by VHF */
+     ULONG ReportedState;
++    SW_DISPLAY_IDLE DisplayIdle;
+ } SIO_DEVICE;
+ WDF_DECLARE_CONTEXT_TYPE_WITH_NAME(SIO_DEVICE, SioDevice)
+ 
+@@ -79,6 +81,9 @@ static EVT_WDF_DEVICE_D0_ENTRY EnterD0;
+ static EVT_WDF_DEVICE_D0_ENTRY_POST_INTERRUPTS_ENABLED Start;
+ static EVT_WDF_DEVICE_D0_EXIT_PRE_INTERRUPTS_DISABLED Stop;
+ static EVT_WDF_DEVICE_D0_EXIT ExitD0;
++static EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT InitIo;
++static EVT_WDF_DEVICE_SELF_MANAGED_IO_RESTART RestartIo;
++static EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP CleanupIo;
+ static EVT_WDF_INTERRUPT_ISR Receive;
+ static EVT_WDF_INTERRUPT_ENABLE Enable;
+ static EVT_WDF_INTERRUPT_DISABLE Disable;
+@@ -428,10 +433,28 @@ static NTSTATUS ExitD0(WDFDEVICE Device, WDF_POWER_DEVICE_STATE Target)
+     return BoardPower(Device, 0);
+ }
+ 
++static NTSTATUS InitIo(WDFDEVICE Device)
++{
++    (VOID)SwDisplayIdleStart(&SioDevice(Device)->DisplayIdle);
++    return STATUS_SUCCESS;
++}
++
++static NTSTATUS RestartIo(WDFDEVICE Device)
++{
++    (VOID)SwDisplayIdleStart(&SioDevice(Device)->DisplayIdle);
++    return STATUS_SUCCESS;
++}
++
++static VOID CleanupIo(WDFDEVICE Device)
++{
++    SwDisplayIdleStop(&SioDevice(Device)->DisplayIdle);
++}
++
+ static NTSTATUS Release(WDFDEVICE Device, WDFCMRESLIST Translated)
+ {
+     SIO_DEVICE *D = SioDevice(Device);
+     UNREFERENCED_PARAMETER(Translated);
++    SwDisplayIdleStop(&D->DisplayIdle);
+     if (D->Vhf) { VhfDelete(D->Vhf, TRUE); D->Vhf = NULL; }
+     if (D->Home) { WdfObjectDelete(D->Home); D->Home = NULL; }
+     if (D->Uart) { MmUnmapIoSpace((PVOID)D->Uart, 0x40); D->Uart = NULL; }
+@@ -493,6 +516,9 @@ static NTSTATUS Add(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
+     Pnp.EvtDeviceD0EntryPostInterruptsEnabled = Start;
+     Pnp.EvtDeviceD0ExitPreInterruptsDisabled = Stop;
+     Pnp.EvtDeviceD0Exit = ExitD0;
++    Pnp.EvtDeviceSelfManagedIoInit = InitIo;
++    Pnp.EvtDeviceSelfManagedIoRestart = RestartIo;
++    Pnp.EvtDeviceSelfManagedIoCleanup = CleanupIo;
+     WdfDeviceInitSetPnpPowerEventCallbacks(Init, &Pnp);
+     NTSTATUS Status = WdfDeviceInitAssignName(Init, &Name);
+     if (!NT_SUCCESS(Status)) return Status;
+@@ -501,6 +527,8 @@ static NTSTATUS Add(WDFDRIVER Driver, PWDFDEVICE_INIT Init)
+     if (!NT_SUCCESS(Status)) return Status;
+     SIO_DEVICE *D = SioDevice(Device);
+     D->Device = Device;
++    Status = SwDisplayIdleConfigure(Device, &D->DisplayIdle);
++    if (!NT_SUCCESS(Status)) return Status;
+     KeInitializeSpinLock(&D->TimerLock);
+     WDF_OBJECT_ATTRIBUTES_INIT(&A);
+     A.ParentObject = Device;
+diff --git a/drivers/SwitchSensor/switchsio.inf b/drivers/SwitchSensor/switchsio.inf
+index 40ab50e..30e7f2e 100644
+--- a/drivers/SwitchSensor/switchsio.inf
++++ b/drivers/SwitchSensor/switchsio.inf
+@@ -4,7 +4,7 @@ Class=HIDClass
+ ClassGuid={745a17a0-74d3-11d0-b6fe-00a0c90f57da}
+ Provider=%Provider%
+ CatalogFile=switchsio.cat
+-DriverVer=11/06/2026,0.2.3.0
++DriverVer=11/14/2026,0.2.4.0
+ PnpLockdown=1
+ 
+ [Manufacturer]
