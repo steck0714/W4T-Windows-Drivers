@@ -166,6 +166,24 @@ def rerun():
     check(sd_file(img, off, "/bootloader/ini/L4T-ubuntu.ini.bak") == orig, "backup is still the original, not the fixed file")
     check("Nothing to change" in log, "second run says nothing to change")
 
+@sc
+def two_fats():
+    # Regression: the plan was made from the first FAT with bootloader/ but written to the last one.
+    print("two FAT partitions with bootloader/: only the one that was analysed is written")
+    img = tmp / "sd.img"; off = build_sd(img, "mbr", [(4, "SWR-UBU")])
+    st2, sz2 = 100 * MB, 48 * MB
+    sh("sfdisk", "--append", img, input=f"start={st2}, size={sz2}, type=c\n".encode())
+    sh("mkfs.fat", "-F", "32", "--offset", str(st2), img, str(sz2 // 2))
+    off2 = st2 * 512
+    other = b"[Other card layout]\nl4t=1\nid=SOMETHING-ELSE\nrootdev=mmcblk0p9\n"
+    sh("mmd", "-i", f"{img}@@{off2}", "::/bootloader", "::/bootloader/ini")
+    (tmp / "other.ini").write_bytes(other)
+    sh("mcopy", "-i", f"{img}@@{off2}", tmp / "other.ini", "::/bootloader/ini/L4T-ubuntu.ini")
+    log = run_qemu(img, "y")
+    check(sd_file(img, off, "/bootloader/ini/L4T-ubuntu.ini") == UBU.replace(b"mmcblk0p2", b"mmcblk0p4"), "the analysed ini got the fix")
+    check(sd_file(img, off2, "/bootloader/ini/L4T-ubuntu.ini") == other, "the ini on the other FAT is untouched")
+    check(not sd_has(img, off2, "/bootloader/ini/L4T-ubuntu.ini.bak"), "no backup appeared on the other FAT")
+
 names = sys.argv[2:] or list(SCEN)
 for n in names: SCEN[n]()
 print("ALL PASSED" if not fails else f"{fails} FAILED"); sys.exit(1 if fails else 0)

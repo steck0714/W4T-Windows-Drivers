@@ -152,6 +152,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
 {
   EFI_HANDLE *hs; UINTN nh, i, j; int fatidx, total_fix = 0, nchg = 0, errors = 0;
   static Change chg[16];
+  EFI_FILE_PROTOCOL *sdroot = NULL;   /* the volume that was analysed; the only one we write to */
   static IxExt ext[32]; int next = 0;
   (void)image; ST = st; BS = st->BootServices;
 
@@ -188,6 +189,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
     for (j = 0; j < (UINTN)ndisks; j++)
       if (dpsize(diskdp[j]) == parts[i].prefix + 4 && !memcmp(diskdp[j], parts[i].dp, parts[i].prefix)) dsk = diskbio[j];
     if (!dsk) { say("Cannot find the disk that holds the FAT partition.\n"); errors++; continue; }
+    sdroot = parts[i].root;
 
     next = 0;
     for (j = 0; j < (UINTN)nparts; j++) {
@@ -249,8 +251,7 @@ EFI_STATUS EFIAPI EfiMain(EFI_HANDLE image, EFI_SYSTEM_TABLE *st)
   if (!key_confirm()) { say("\nCancelled. Nothing was changed.\n"); key_any(); return EFI_ABORTED; }
 
   for (i = 0; i < (UINTN)nchg; i++) {
-    EFI_FILE_PROTOCOL *root = NULL, *probe; CHAR16 bak[72]; UINTN l = 0; char *chk; UINTN clen = 0; int ok = 0;
-    for (j = 0; j < (UINTN)nparts; j++) if (parts[j].root) root = parts[j].root;
+    EFI_FILE_PROTOCOL *root = sdroot, *probe; CHAR16 bak[72]; UINTN l = 0; char *chk; UINTN clen = 0; int ok = 0;
     while (chg[i].path[l]) { bak[l] = chg[i].path[l]; l++; }
     bak[l++] = L'.'; bak[l++] = L'b'; bak[l++] = L'a'; bak[l++] = L'k'; bak[l] = 0;
     if (root->Open(root, &probe, bak, EFI_FILE_MODE_READ, 0) == 0) { probe->Close(probe); say("  backup already exists, kept: "); }

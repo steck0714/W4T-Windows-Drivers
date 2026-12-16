@@ -28,7 +28,7 @@ python3 clean/l4t-inifix/test_qemu.py out/L4tIniFix.efi   # 実イメージで U
 必要: clang, lld, qemu-system-arm, qemu-efi-aarch64, efi-shell-aa64, mtools, dosfstools, e2fsprogs, fdisk, gdisk, python3-pexpect。
 EDK2 は MdePkg のヘッダだけを使い、ライブラリはリンクしません（`memcpy` などは自前）。
 
-QEMU のテストでは次を確認しています: MBR（ext4 が 4 番）、GPT（エントリ 6 番、2〜5 は空）、論理区画（5 番）、確認キーを押さない、ラベルが合わない、同じラベルが 2 つ、すでに正しい、2 回実行しても 2 回目は何もしない・バックアップは最初のまま。どのケースでも `android.ini` と `hekate_ipl.ini` は変わりません。
+QEMU のテストでは次を確認しています: MBR（ext4 が 4 番）、GPT（エントリ 6 番、2〜5 は空）、論理区画（5 番）、確認キーを押さない、ラベルが合わない、同じラベルが 2 つ、すでに正しい、`\bootloader` を持つ FAT が 2 つ、2 回実行しても 2 回目は何もしない・バックアップは最初のまま。どのケースでも `android.ini` と `hekate_ipl.ini` は変わりません。
 
 ## 実機でまだ確認していないこと
 - bl33 の起動メニューからの起動と、ボタンでの Y/Enter 入力（メニュー項目はまだ入れていません）。
@@ -36,7 +36,6 @@ QEMU のテストでは次を確認しています: MBR（ext4 が 4 番）、GP
 - hekate が `.bak` を読み飛ばすこと（`.ini` で終わるファイルだけ読む想定で、名前を `.ini.bak` にしています）。
 
 ## 既知の制限
-- 解析は、`\bootloader` を持つ最初の FAT 区画だけを対象にします(SD は 1 枚の想定)。書き込みは、`\bootloader` を持つ FAT 区画のうち**最後**に見つけたものに行うため、
-  `\bootloader` を持つ FAT 区画が 2 つ以上ある SD では、解析した区画と書き込む区画がずれる可能性があります。そのような構成では使わないでください(通常の hekate の SD は 1 つです)。
+- 対象は、`\bootloader` を持つ最初の FAT 区画だけです(SD は 1 枚の想定)。解析も書き込みもその区画に対して行い、ほかの FAT 区画は触りません(QEMU テスト `two_fats`)。
 - 実機に載せたバイナリは、CI(`l4t-inifix` ワークフロー)の成果物 `L4tIniFix.efi` と `.sha256` を使ってください。リポジトリには `.efi` を入れていません。
 
