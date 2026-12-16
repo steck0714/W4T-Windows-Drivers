@@ -22,3 +22,12 @@
 - 制限: `\bootloader` を持つ FAT 区画が複数ある SD では、解析と書き込みの区画がずれる可能性がある(`clean/l4t-inifix/README.md`)。
 - 提供されたビルド済みの `L4tIniFix.efi`(sha256 4358260c…)は QEMU テストを通ったが、手元の再ビルド(bdc5adb2…)とはバイト一致しない。
   リポジトリには入れず、CI の成果物を使う。
+
+## パッチ 0027: Lite 用 PEP0 ノード（既定オフ）
+- ruje0504-2/winx `codex/sc7-neon-fixes` を確認。DSDT の `SWITCH_LITE_PROCESSOR_IDLE`（PEP0、HID `SWOA0E01`）だけを
+  `#ifdef` で囲んだまま取り込みました。マクロを定義しない限り DSDT は変わりません（steck0714/winx 2a081e2 と
+  ruje0504-2/winx hdh001-hekate-sd の両方に `git apply --check` 済み。iasl での DSDT コンパイルと実機は未確認）。
+- 取り込まなかったもの: `patches/atf/0007-0010`（Mariko 専用の BPMP/SC7 準備。Erista の SC7 は hekate の sc7entry/sc7exit に依存するため使えません）、
+  `SWITCH_LITE_SLEEP` の PWRB `_DEP/_S0W`/PMU_EXT 割り込み 118（B01 専用、対応するドライバ側が test ブランチで保留中）、`Tools/sc7-package`。
+- Erista 側の対応物は test ブランチの `Tegra210Power` + `acpi/t210/pep.asl.inc`（`SWOA1001`、既定オフ）。
+
