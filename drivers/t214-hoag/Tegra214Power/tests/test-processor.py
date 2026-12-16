@@ -11,6 +11,7 @@ body = source[source.index("#define CPU_COUNT"):]
 
 header = r'''
 #define _DARWIN_C_SOURCE 1
+#define _GNU_SOURCE  /* wcsncasecmp is POSIX; -std=c11 hides it */
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>

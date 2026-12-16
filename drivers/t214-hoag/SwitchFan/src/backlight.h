@@ -24,7 +24,8 @@ static ULONG SwBacklightCsr(ULONG Current, ULONG Duty)
     return (Current & ~0x7FFF0000u) | 0x80000000u | (Duty << 16);
 }
 
-static ULONG SwBacklightCsrWithFallback(ULONG Current, ULONG BootCsr, ULONG Duty)
+/* __inline: the SC7 caller is still parked in docs/hdh001/sc7-pending/, and clang-cl builds with /WX. */
+static __inline ULONG SwBacklightCsrWithFallback(ULONG Current, ULONG BootCsr, ULONG Duty)
 {
     if ((Current & 0x1FFFu) == 0 && (BootCsr & 0x1FFFu) != 0)
         Current = (Current & ~0x1FFFu) | (BootCsr & 0x1FFFu);
