@@ -38,3 +38,8 @@
 - ruje0504-2/windows-switch `29146ae`(ブランチ `fix/tsunami-oled-integration-20261201`、どちらの main にも未収録):
   `drivers/nvk/oled-step-log-opt-in.patch`、`drivers/nvk/prepare_oled_trace.sh`、`drivers/nvk/build_desktop.sh` の `OLED_STEP_LOG_FIX=1`、
   `docs/tsunami-oled-desktop-20261201.md`。上流の `README.md` の変更は入れていない。
+
+## 2026-12-18 の追随
+
+- DanilKhmyrov/windows-switch `7aa72c7`(#4): `drivers/swbatt/swbatt.c` を更新(`upstream-src/` の無改変コピー)。W4T の SwitchBattery(クレジットブロックを除く)は既にこの版と一致していたため、`layout.json` の `w4t_modified_*` を外した。`tests/test_bridge.py` は W4T の `windows-switch/swbatt/tests/` と一致。
+

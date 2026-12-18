@@ -15,8 +15,10 @@
 - ruje0504-2/winx: 未マージは `sc7-test` `codex/sc7-neon-fixes` のみ(取り込まない)。ruje0504-2/mesa-switch-woa: 12-05 から変化なし。
 - DanilKhmyrov/windows-switch: main `7aa72c7` のみ(上の 1 件)。
 
-## 未実施(記録の追随)
-- `drivers/t214-aula/upstream-src/drivers/swbatt/swbatt.c` を `7aa72c7` の版に更新し、`layout.json` の SwitchBattery の `upstream_sha256` を `fb841328…a62553` にして `w4t_modified_*` を外す作業。W4T の版と上流が一致したための整理で、挙動は変わらない。ファイルが 66 KB あり、今回は書き込めなかった。
+## 記録の追随(実施)
+- `drivers/t214-aula/upstream-src/drivers/swbatt/swbatt.c` を `7aa72c7` の版に更新。
+- `drivers/t214-aula/layout.json`: SwitchBattery の `upstream_sha256` を `fb841328…a62553` にし、「上流と意図して違う」記録(`w4t_modified_*`)を外した(W4T の版と上流が一致したため)。
+- `tools/aula_layout.py --check`、`tools/check_aula_audit.py`、`tools/check_no_proprietary.py` を実行(いずれも 0 問題)。
 
 ## 未確認
 WDK / ARM64 でのビルドと実機(取り込んだコードは無い)。
