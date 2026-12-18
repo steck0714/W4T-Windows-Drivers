@@ -9,7 +9,7 @@ Class       = Display
 ClassGuid   = {4d36e968-e325-11ce-bfc1-08002be10318}
 Provider    = %Mfg%
 CatalogFile = switchdisplay.cat
-DriverVer   = 12/16/2026,1.11.5.102
+DriverVer   = 12/18/2026,1.11.5.103
 PnpLockdown = 1
 
 [DestinationDirs]
