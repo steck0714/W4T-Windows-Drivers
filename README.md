@@ -60,6 +60,7 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 | `--fast-init` | UsbPowerAudit の開始を 10 秒 → 0.5 秒、青画面抑止（`--woa` 必須、patch 0014/0015） | 実機未確認 |
 | `--sd-fast` | SdMmc 50 MHz ハイスピード + 25 MHz への自動フォールバック。低速で読めた後、同じデータを高速で再検証できれば高速へ復帰。読み取り要求は最大256 KiB（patch 0016/0022/0023/0024） | 実機未確認 |
 | `--erista-gpu` | T210/Icosa ボードプロファイルを選び、DSDT に `ACPI\SWOA0F02`（Erista GPU）を追加 | iasl のみ確認 |
+| `--winx-rev=<40桁sha>` | steck0714/winx をそのコミットで取得（パッチ取り込み前の基点は `2a081e25012cacfa6194238d30c089770a7bebda`）。`--ruje-uefi` 系ではマージする側のコミット | 確認済み（既定・`--woa --erista-gpu`・`--winx-rev=2a081e2…` のビルドと静的検証） |
 | `--ruje-uefi` | ruje0504-2/winx に steck をマージしたものを土台にする | 静的検証のみ |
 | `--erista-dock` | 純正ドック表示（`--ruje-uefi --woa --erista-gpu` を含む） | 実機未確認 |
 | `--erista-wifi` | 内蔵 Wi‑Fi 引き継ぎ（`--erista-dock` と併用可） | 実機未確認 |

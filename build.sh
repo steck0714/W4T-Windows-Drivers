@@ -16,6 +16,7 @@
 #   --erista-dock  : Erista + genuine dock display. Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
 #   --joycon       : detachable Joy-Con ACPI profile (SWITCH_JOYCON, fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
+#   --winx-rev=SHA : fetch steck0714/winx at exactly this full commit (with --ruje-uefi: the commit that is merged into the ruje tree; default 2a081e2).
 #   --skip-patch=NNNN : bisect helper, skip patch NNNN (repeatable).
 #   --woa   : TianoCore XhciDxeTegra + UsbPowerAuditDxe; on xHCI failure it logs and starts EhciDxeTegra.
 #             Needs \tegra21x_xusb_firmware on the ESP; also copies out/XhciDxeTegra.efi.
@@ -23,13 +24,15 @@ set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P)
 WORK="$HERE/work"; OUT="$HERE/out"
 EDK2_TAG=edk2-stable202611
+RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merge #14, the last commit before the patches were folded in
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0
+SKIP_PATCHES=""; WINX_REV=""; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
+    --winx-rev=*) WINX_REV="${a#--winx-rev=}" ;;   # pin steck0714/winx to a full commit sha (e.g. the pre-patch base 2a081e2... for --skip-patch bisecting)
     --skip-patch=*) SKIP_PATCHES="$SKIP_PATCHES ${a#--skip-patch=}" ;;   # bisect: e.g. --skip-patch=0001
     --woa)      WOA=1 ;;
     --ruje-uefi)  RUJE_UEFI=1 ;;
@@ -75,9 +78,17 @@ python3 -m venv venv >/dev/null && . venv/bin/activate     # tools use only the 
 echo "== fetch (always fresh) =="
 if [ $RUJE_UEFI = 1 ]; then
   git clone -q --depth 300 https://github.com/steck0714/winx NintendoSwitchPkg
+  # steck0714/winx 53fd107 (2026-12-18) already carries patches 0001-0028 and conflicts with the ruje tree (NintendoSwitch.fdf).
+  # The ruje profile therefore merges the pre-patch base; patches/ are applied on top below, as before.
+  git -C NintendoSwitchPkg checkout -q "${WINX_REV:-$RUJE_STECK_BASE}"
   git clone -q --depth 300 https://github.com/ruje0504-2/winx ref_ruje
 else
-  git clone -q --depth 1 https://github.com/steck0714/winx NintendoSwitchPkg
+  if [ -n "$WINX_REV" ]; then
+    mkdir NintendoSwitchPkg && git -C NintendoSwitchPkg init -q && git -C NintendoSwitchPkg fetch -q --depth 1 https://github.com/steck0714/winx "$WINX_REV" && git -C NintendoSwitchPkg checkout -q FETCH_HEAD
+    [ "$(git -C NintendoSwitchPkg rev-parse HEAD)" = "$WINX_REV" ] || { echo "--winx-rev must be a full 40-char commit sha" >&2; exit 1; }
+  else
+    git clone -q --depth 1 https://github.com/steck0714/winx NintendoSwitchPkg
+  fi
   git clone -q --depth 1 https://github.com/ruje0504-2/winx ref_ruje
 fi
 git clone -q --depth 1 https://github.com/hayato41200/Windows-for-Switch ref_hayato
@@ -116,12 +127,32 @@ if [ $FSDRV = 1 ]; then
     && mkdir -p include/grub && ln -s arm64 include/grub/cpu )
 fi
 
+# steck0714/winx 53fd107 (2026-12-18) already contains patches 0001-0028. Applying them again fails on every hunk,
+# so: if ALL patches reverse-apply cleanly (newest first) on a scratch copy, the fetched tree already has them.
+patches_already_in_tree() {
+  local t rc=0; t=$(mktemp -d); cp -a NintendoSwitchPkg/. "$t"/
+  ( cd "$t" && git init -q . 2>/dev/null
+    for p in $(ls "$HERE"/patches/*.patch | sort -r); do
+      git apply -R --check "$p" 2>/dev/null && git apply -R "$p" 2>/dev/null || exit 1
+    done ) || rc=1
+  rm -rf "$t"; return $rc
+}
+
 echo "== patches (conflict = failure) =="
+if patches_already_in_tree; then
+  if [ -n "$SKIP_PATCHES" ]; then
+    echo "--skip-patch cannot work: the fetched NintendoSwitchPkg already contains all patches/*.patch (steck0714/winx 53fd107 or later)." >&2
+    echo "Bisect against the old base instead: --winx-rev=2a081e25012cacfa6194238d30c089770a7bebda (pre-patch base)." >&2
+    exit 1
+  fi
+  echo "already in upstream: patches/0001..$(ls "$HERE"/patches/*.patch | tail -1 | xargs basename | cut -c1-4) are part of the fetched NintendoSwitchPkg; not applying again"
+else
 for p in "$HERE"/patches/*.patch; do
   skip=0; for k in $SKIP_PATCHES; do case "$(basename "$p")" in "$k"*) skip=1 ;; esac; done
   if [ $skip = 1 ]; then echo "SKIPPED $(basename "$p")"; continue; fi
   ( cd NintendoSwitchPkg && git init -q . 2>/dev/null; git apply --check "$p" && git apply "$p" && echo "applied $(basename "$p")" )
 done
+fi
 rm -rf NintendoSwitchPkg/.git
 
 if [ $ERISTA_GPU = 1 ]; then
