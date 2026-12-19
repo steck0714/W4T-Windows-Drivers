@@ -17,10 +17,11 @@ typedef struct {
     int ring;           /* set once the enumerate command was written */
     int gr_started, iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
     uint32_t timer;     /* PTIMER model: advances on every read */
+    int lenient;        /* survey: unknown register blocks read as 0 */
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, lenient */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -76,6 +77,7 @@ static uint32_t rd(void *c, uint32_t a)
             return 0;
         }
         if (a < 0x400) return 0;
+        if (m->lenient) return 0;
     }
     assert(!"unexpected read");
     return 0;
@@ -236,9 +238,9 @@ int main(void)
            m.s41a800 == 0x24681357u && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden); n++;
     m = initial; m.secure_block = 1;
     assert(run(&m, GP_MMIO, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
-    m = initial;
+    m = initial; m.lenient = 1;
     assert(run(&m, GP_SURVEY, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started); n++;
-    m = initial; m.boot0 = 0x13000000u;
+    m = initial; m.boot0 = 0x13000000u; m.lenient = 1;
     assert(run(&m, GP_SURVEY, &b) == GP_OK && !m.ring && same_state(&m)); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;

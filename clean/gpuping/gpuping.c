@@ -315,12 +315,37 @@ static void scan_block(const gp_io *io, const char *name, uint32_t base, uint32_
     SAY("error reads in block", errors);
 }
 
+/* What survey() scans. To look at another region, add one line: { name, offset from BOOT_0, length, PMC_ENABLE bits to set }.
+ * Keep unsure or possibly gated blocks at the END: a hang loses everything after it, and the log shows which block it was.
+ * All reads; nothing here writes except the PMC_ENABLE bits in the last column (restored afterwards). */
+typedef struct { const char *name; uint32_t base, len, enable; } survey_block;
+static const survey_block survey_blocks[] = {
+    { "scan PRI ring",                0x120000, 0x100, 0 },
+    { "scan PRI ring (gpc/fbp)",      0x122000, 0x100, 0 },
+    { "scan PBUS",                    0x001000, 0x400, 0 },
+    { "scan PFB / MC",                0x100000, 0x400, 0 },
+    { "scan LTC",                     0x17e000, 0x100, 0 },
+    { "scan PTHERM",                  0x020000, 0x200, 0 },
+    { "scan PFUSE (read only)",       0x021000, 0x200, 0 },
+    { "scan PCLOCK / PLLs",           0x137000, 0x400, 0 },
+    { "scan PFIFO (engine disabled)", 0x002000, 0x400, 0 },
+    { "scan PBDMA",                   0x040000, 0x200, 0 },
+    { "scan PFIFO (engine enabled)",  0x002000, 0x400, PMC_ENABLE_PFIFO },
+    { "scan PRAMIN window",           0x700000, 0x100, PMC_ENABLE_PFIFO },
+    { "scan PGRAPH",                  0x400000, 0x400, PMC_ENABLE_GR },
+    { "scan GPC broadcast",           0x418000, 0x400, PMC_ENABLE_GR },
+    { "scan GPC0",                    0x500000, 0x400, PMC_ENABLE_GR },
+    { "scan GPC0 TPC0",               0x504000, 0x400, PMC_ENABLE_GR },
+    { "scan copy engine 0",           0x104000, 0x400, 0 },      /* enable bit not confirmed: last on purpose */
+    { "scan FBPA",                    0x9a0000, 0x200, 0 },      /* likewise */
+};
+
 /* Read only. The PRI ring has been started by the caller. Order: always-on units first, then units that need an
  * engine enable bit; PGRAPH and the cluster come last and only while PMC_ENABLE has the graphics bit, so that
  * a hang loses nothing above it. PMC_ENABLE is put back at the end. */
 static void survey(const gp_io *io)
 {
-    uint32_t enable0 = RD(PMC_ENABLE), t0, t1, u0, u1;
+    uint32_t enable0 = RD(PMC_ENABLE), t0, t1, u0, u1, last = 0, i;
 
     SAY("survey: PMC_ENABLE", enable0);
     SAY("survey: PRI ring status", RD(PRIRING_STATUS));
@@ -341,21 +366,14 @@ static void survey(const gp_io *io)
     SAY("survey: PTIMER TIME_1 after 1 ms", u1);
     SAY("survey: PTIMER TIME_0 delta", u0 - t0);
 
-    scan_block(io, "scan PRI ring", BAR0 + 0x120000u, 0x100);
-    scan_block(io, "scan PRI ring (gpc/fbp)", BAR0 + 0x122000u, 0x100);
-    scan_block(io, "scan PBUS", BAR0 + 0x001000u, 0x400);
-    scan_block(io, "scan PFB / MC", BAR0 + 0x100000u, 0x400);
-    scan_block(io, "scan LTC", BAR0 + 0x17e000u, 0x100);
-    scan_block(io, "scan PFIFO (engine disabled)", BAR0 + 0x002000u, 0x400);
-    scan_block(io, "scan PBDMA", BAR0 + 0x040000u, 0x200);
-
-    WR(PMC_ENABLE, enable0 | PMC_ENABLE_PFIFO);
-    US(100);
-    scan_block(io, "scan PFIFO (engine enabled)", BAR0 + 0x002000u, 0x400);
-    WR(PMC_ENABLE, enable0 | PMC_ENABLE_GR);
-    US(100);
-    scan_block(io, "scan PGRAPH", BAR0 + 0x400000u, 0x400);
-    scan_block(io, "scan GPC0", BAR0 + 0x500000u, 0x400);
+    for (i = 0; i < sizeof(survey_blocks) / sizeof(survey_blocks[0]); i++) {
+        if (survey_blocks[i].enable != last) {           /* PMC_ENABLE bits this block needs, on top of the saved value */
+            WR(PMC_ENABLE, enable0 | survey_blocks[i].enable);
+            US(100);
+            last = survey_blocks[i].enable;
+        }
+        scan_block(io, survey_blocks[i].name, BAR0 + survey_blocks[i].base, survey_blocks[i].len);
+    }
     WR(PMC_ENABLE, enable0);
     SAY("survey: PMC_ENABLE restored", RD(PMC_ENABLE));
 }
