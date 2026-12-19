@@ -20,8 +20,8 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 
 | 引数 | 何をするか | 書き込み（電源操作以外） | 実機結果 |
 |---|---|---|---|
-| `survey` | ring の後、`survey_blocks[]` の領域を読み取りで走査。PTIMER を 1 ms 空けて 2 回読む | PMC_ENABLE の PFIFO / GR ビット（終了時に復元） | **未実行**（0.9 で追加） |
-| `mmio` | ring の後、FECS / GPCCS の自作プログラム（`falcon_mmio.asm`）に GPU レジスタを読み書きさせ、CPU の直接読み値と並べて記録 | CC_SCRATCH（`0x409800` `0x502800` `0x41a800`）のみ | **未実行**（0.8 で実装、0.9 で読み取り先を追加） |
+| `survey` | ring の後、`survey_blocks[]` の領域を読み取りで走査。PTIMER を 1 ms 空けて 2 回読む | PMC_ENABLE の PFIFO / GR ビット（終了時に復元） | OK（2026-12-19、0.9） |
+| `mmio` | ring の後、FECS / GPCCS の自作プログラム（`falcon_mmio.asm`）に GPU レジスタを読み書きさせ、CPU の直接読み値と並べて記録 | CC_SCRATCH（`0x409800` `0x502800` `0x41a800`）のみ | OK（2026-12-19、0.9） |
 | `ring` | PRI リング初期化 → `fecs` と同じ | リング関連（`privring.c`） | OK（12/13, 12/19） |
 | `fecs` | info の後、FECS と GPCCS で自作プログラム（加算して停止、20 バイト） | GR ビット（復元）、各 Falcon の IMEM / DMEM | FECS 動作・GPCCS は届かず（`FALCON_DID_NOT_RUN`） |
 | `dump` | falcon の後、PMC / PMU / FECS / GPCCS のレジスタを記録（プログラムメモリは読まない。数十秒かかる） | PMU ビット（復元） | OK |
@@ -87,8 +87,8 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 - [x] 未実装 / 無効の読み出しはバスを止めずにエラー値で返る（dump）
 
 ### 未確認（次に実機で取るもの）
-- [ ] `mmio`: FECS / GPCCS から GR レジスタを読み書きできるか（拒否されるなら、ファームなしの 3D はそこで止まる）
-- [ ] `survey`: PTIMER が進むか、PGRAPH / GPC0 が読めるか、PFIFO を有効にすると読めるか、追加ブロックが固まらないか
+- [x] `mmio`: FECS / GPCCS から GR レジスタを読み書きできる（GR の外は Falcon 経由だと `0xBADF1100`）
+- [x] `survey`: PTIMER は進む、PGRAPH / GPC0 / TPC0 は読める、PFIFO は有効にすると一部読める、固まらない。PFB / MC / CE / FBPA は `0xBADF1100` のまま
 - [ ] 同じ手順の繰り返し実行（2 回目以降も `restore` が通るか）、電源・充電状態を変えた場合
 - [ ] 電圧スロット（1.0 V / 1.1 V が環境で異なったという記録がある）の違いでの結果
 - [ ] Mariko（T210B01）と Lite（T214）: 今は `WRONG_SOC` で拒否される前提。実機未確認
