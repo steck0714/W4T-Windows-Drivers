@@ -147,6 +147,7 @@ typedef struct {
   UINTN     ErrCount;
   UINT64    CurSize;
   UINT64    CurDone;
+  BOOLEAN   SameDir;                   // the item being copied is pasted into the folder it came from
   BOOLEAN   Verifying;
   CHAR16    Cur[MAX_PATH_CHARS];
   CHAR16    Err[MAX_ERR][ERR_LEN];
@@ -184,6 +185,9 @@ STATIC BUTTON      mButtons[12];
 STATIC UINTN       mButtonCount;
 
 STATIC XFER        mX;
+STATIC UINTN       mDepth;                 // folder nesting while copying/scanning (guards loops and the stack)
+
+#define MAX_DEPTH  40
 
 //
 // ---------------------------------------------------------------------------------------------------------------
@@ -1551,10 +1555,12 @@ VOID
 UniqueName (
   EFI_FILE_PROTOCOL  *Dir,
   CONST CHAR16       *Name,
+  CONST CHAR16       *Suffix,
   CHAR16             *Out,
   UINTN              OutChars
   )
 {
+  CHAR16  Test[340];
   UINTN   Dot = 0;
   UINTN   L = StrLen (Name);
   UINTN   I;
@@ -1569,11 +1575,12 @@ UniqueName (
   }
   for (N = 1; N < 1000; N++) {
     if (Dot != 0) {
-      UnicodeSPrint (Out, OutChars * sizeof (CHAR16), L"%.*s (%u)%s", (UINT32)Dot, Name, (UINT32)N, Name + Dot);
+      UnicodeSPrint (Out, OutChars * sizeof (CHAR16), L"%.*s (%u)%s", (UINTN)Dot, Name, (UINT32)N, Name + Dot);
     } else {
       UnicodeSPrint (Out, OutChars * sizeof (CHAR16), L"%s (%u)", Name, (UINT32)N);
     }
-    if (!ExistsIn (Dir, Out, &IsDir)) {
+    UnicodeSPrint (Test, sizeof (Test), L"%s%s", Out, Suffix);
+    if (!ExistsIn (Dir, Test, &IsDir)) {
       return;
     }
   }
@@ -1635,6 +1642,21 @@ XferWritePart (
   UINT64             Done = 0;
 
   *Written = 0;
+  {
+    //
+    // EFI_FILE_MODE_CREATE on an existing name opens it without truncating, which would leave the old tail behind.
+    // Whether replacing is allowed was decided earlier (conflict prompt), so remove the old file first.
+    //
+    EFI_FILE_PROTOCOL  *Old = NULL;
+    if (!EFI_ERROR (DstDir->Open (DstDir, &Old, (CHAR16 *)DstName, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) &&
+        Old != NULL) {
+      Status = Old->Delete (Old);
+      if (Status != EFI_SUCCESS) {            // EFI_WARN_DELETE_FAILURE (e.g. read-only file) is not an EFI_ERROR
+        ErrorAdd (L"replace %s: %r", DstName, (Status == EFI_WARN_DELETE_FAILURE) ? EFI_ACCESS_DENIED : Status);
+        return EFI_ACCESS_DENIED;
+      }
+    }
+  }
   Status = DstDir->Open (DstDir, &Dst, (CHAR16 *)DstName, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0);
   if (EFI_ERROR (Status) || Dst == NULL) {
     ErrorAdd (L"create %s: %r", DstName, Status);
@@ -1754,12 +1776,15 @@ XferCopyFile (
   UINT64             Size;
   CHAR16             Final[300];
   CHAR16             PartName[320];
+  CHAR16             ConflictName[320];
   BOOLEAN            IsDir;
   UINTN              Parts = 1;
   UINTN              P;
   BOOLEAN            NeedSplit;
   UINT64             Remaining;
+  BOOLEAN            SameDir = mX.SameDir;
 
+  mX.SameDir = FALSE;
   StrnCpyS (mX.Cur, ARRAY_SIZE (mX.Cur), Display, ARRAY_SIZE (mX.Cur) - 1);
   Status = SrcDir->Open (SrcDir, &Src, (CHAR16 *)SrcName, EFI_FILE_MODE_READ, 0);
   if (EFI_ERROR (Status) || Src == NULL) {
@@ -1784,7 +1809,20 @@ XferCopyFile (
     goto Out;
   }
 
-  if (ExistsIn (DstDir, Final, &IsDir)) {
+  if (NeedSplit) {
+    UnicodeSPrint (ConflictName, sizeof (ConflictName), L"%s.001", Final);   // the first part is what would clash
+  } else {
+    StrnCpyS (ConflictName, ARRAY_SIZE (ConflictName), Final, ARRAY_SIZE (ConflictName) - 1);
+  }
+
+  if (SameDir) {
+    //
+    // Pasting into the folder the file came from: it would "replace" itself (the source is deleted first, the
+    // copy then reads nothing). Always take a new name instead.
+    //
+    UniqueName (DstDir, Final, NeedSplit ? L".001" : L"", PartName, ARRAY_SIZE (PartName));
+    StrnCpyS (Final, ARRAY_SIZE (Final), PartName, ARRAY_SIZE (Final) - 1);
+  } else if (ExistsIn (DstDir, ConflictName, &IsDir)) {
     CONFLICT  Action = mX.Policy;
 
     if (IsDir) {
@@ -1804,7 +1842,7 @@ XferCopyFile (
       Items[3] = L"Overwrite all";
       Items[4] = L"Skip all";
       Items[5] = L"Cancel transfer";
-      UnicodeSPrint (Title, sizeof (Title), L"Exists: %s", Final);
+      UnicodeSPrint (Title, sizeof (Title), L"Exists: %s", ConflictName);
       Sel = UiMenu (Title, Items, 6, 2);
       UiClear ();
       XferDraw (TRUE);
@@ -1816,7 +1854,7 @@ XferCopyFile (
           Action = ConflictSkipAll;
           break;
         case 2:
-          UniqueName (DstDir, Final, PartName, ARRAY_SIZE (PartName));
+          UniqueName (DstDir, Final, NeedSplit ? L".001" : L"", PartName, ARRAY_SIZE (PartName));
           StrnCpyS (Final, ARRAY_SIZE (Final), PartName, ARRAY_SIZE (Final) - 1);
           Action = (CONFLICT)99;      // handled: new name, no existing file
           break;
@@ -1839,11 +1877,14 @@ XferCopyFile (
       mX.DoneWork += Size * (mX.Verify ? 2 : 1);
       goto Out;
     }
-    if (Action == ConflictOverwriteAll) {
+    if (Action == ConflictOverwriteAll && !NeedSplit) {    // split parts are replaced one by one in XferWritePart
       EFI_FILE_PROTOCOL  *Old = NULL;
       Status = DstDir->Open (DstDir, &Old, (CHAR16 *)Final, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
       if (!EFI_ERROR (Status) && Old != NULL) {
         Status = Old->Delete (Old);
+        if (Status == EFI_WARN_DELETE_FAILURE) {           // a warning, not an EFI_ERROR: e.g. read-only file
+          Status = EFI_ACCESS_DENIED;
+        }
       }
       if (EFI_ERROR (Status)) {
         ErrorAdd (L"overwrite %s: %r", Final, Status);
@@ -1902,9 +1943,12 @@ Out:
   Src->Close (Src);
 }
 
+STATIC VOID XferScanDir (EFI_FILE_PROTOCOL *Dir);
+STATIC VOID XferCopyDir (EFI_FILE_PROTOCOL *SrcDir, EFI_FILE_PROTOCOL *DstParent, CONST CHAR16 *Name, CONST CHAR16 *Display);
+
 STATIC
 VOID
-XferScanDir (
+XferScanDirBody (
   EFI_FILE_PROTOCOL  *Dir
   )
 {
@@ -1958,7 +2002,7 @@ XferScanDir (
 
 STATIC
 VOID
-XferCopyDir (
+XferCopyDirBody (
   EFI_FILE_PROTOCOL  *SrcDir,
   EFI_FILE_PROTOCOL  *DstParent,
   CONST CHAR16       *Name,
@@ -1970,11 +2014,18 @@ XferCopyDir (
   UINTN              BufSize = 2048;
   UINT8              *Buf;
   CHAR16             Final[300];
+  CHAR16             Alt[320];
   BOOLEAN            IsDir;
+  BOOLEAN            SameDir = mX.SameDir;
 
+  mX.SameDir = FALSE;
   StrnCpyS (Final, ARRAY_SIZE (Final), Name, ARRAY_SIZE (Final) - 1);
   if (mX.DstFat) {
     SanitizeFatName (Final);
+  }
+  if (SameDir) {                     // pasting a folder into its own parent: make "name (1)" instead of merging into itself
+    UniqueName (DstParent, Final, L"", Alt, ARRAY_SIZE (Alt));
+    StrnCpyS (Final, ARRAY_SIZE (Final), Alt, ARRAY_SIZE (Final) - 1);
   }
   if (ExistsIn (DstParent, Final, &IsDir) && !IsDir) {
     ErrorAdd (L"%s: a file with that name exists at the destination", Final);
@@ -2036,6 +2087,40 @@ XferCopyDir (
   Dst->Close (Dst);
 }
 
+STATIC
+VOID
+XferScanDir (
+  EFI_FILE_PROTOCOL  *Dir
+  )
+{
+  if (mDepth >= MAX_DEPTH) {
+    ErrorAdd (L"folders nested too deep (loop?), skipped");
+    return;
+  }
+  mDepth++;
+  XferScanDirBody (Dir);
+  mDepth--;
+}
+
+STATIC
+VOID
+XferCopyDir (
+  EFI_FILE_PROTOCOL  *SrcDir,
+  EFI_FILE_PROTOCOL  *DstParent,
+  CONST CHAR16       *Name,
+  CONST CHAR16       *Display
+  )
+{
+  if (mDepth >= MAX_DEPTH) {
+    mX.SameDir = FALSE;
+    ErrorAdd (L"%s: folders nested too deep (loop?), skipped", Display);
+    return;
+  }
+  mDepth++;
+  XferCopyDirBody (SrcDir, DstParent, Name, Display);
+  mDepth--;
+}
+
 /** Run the whole clipboard into DstVol:DstPath. */
 STATIC
 VOID
@@ -2056,6 +2141,7 @@ XferRun (
   UINT64             Speed;
 
   ZeroMem (&mX, sizeof (mX));
+  mDepth = 0;
   mX.Verify = mVerify;
   mX.Split  = mSplit;
   mX.DstFat = FsIsFat (DstVol->Kind) || DstVol->Kind == FsUnknown;
@@ -2132,6 +2218,7 @@ XferRun (
       continue;
     }
     PathJoin (Disp, ARRAY_SIZE (Disp), mClip[I].Parent, mClip[I].Name);
+    mX.SameDir = (BOOLEAN)(SV == DstVol && StriCmp (mClip[I].Parent, DstPath) == 0);
     if (EFI_ERROR (OpenDirPath (SV, mClip[I].Parent, EFI_FILE_MODE_READ, &Par)) || Par == NULL) {
       ErrorAdd (L"%s: cannot open the source folder", mClip[I].Parent);
       continue;
@@ -2360,6 +2447,10 @@ ViewFile (
           if (C == '\n') {
             continue;
           }
+          if (Row >= Rows) {          // page is full: this character belongs to the next page, don't consume it
+            Consumed = Pos - 1;
+            break;
+          }
         }
         if (C == '\t') {
           UINTN  Stop = (Col + 8) & ~7U;
@@ -2517,6 +2608,7 @@ ShowCrc (
   CHAR16             *L[2];
 
   ZeroMem (&mX, sizeof (mX));
+  mDepth = 0;
   mX.BufSize = COPY_BUF_BYTES;
   while (mX.BufSize >= 16 * 1024 && (mX.Buf = AllocatePool (mX.BufSize)) == NULL) {
     mX.BufSize /= 2;
@@ -2871,7 +2963,7 @@ BrowserRun (
         } else {
           FmtSize (E->Size, Sz, ARRAY_SIZE (Sz));
         }
-        UnicodeSPrint (Line, sizeof (Line), L" %s  %-*s %10s  %04u-%02u-%02u %02u:%02u", E->Marked ? L"[x]" : L"[ ]", (UINT32)NameW,
+        UnicodeSPrint (Line, sizeof (Line), L" %s  %-*s %10s  %04u-%02u-%02u %02u:%02u", E->Marked ? L"[x]" : L"[ ]", (UINTN)NameW,
                        Nm, Sz, E->Mod.Year, E->Mod.Month, E->Mod.Day, E->Mod.Hour, E->Mod.Minute);
         Attr = E->IsDir ? ATTR_DIR : ATTR_NORMAL;
         if (E->Marked) {
