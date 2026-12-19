@@ -15,7 +15,7 @@ on:
         type: boolean
         default: false
       skip_patch0001:
-        description: "Bisect: do NOT apply patches/0001 (touch / screenshot / OS auto-detect)"
+        description: "Bisect (Erista): build on the pre-patch winx base 2a081e2 without patches/0001"
         type: boolean
         default: false
       erista_gpu:
@@ -28,8 +28,20 @@ permissions:
 
 jobs:
   bl33:
+    name: bl33 (${{ matrix.board }})
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Erista (T210): the dispatch inputs above apply to this entry only
+          - board: erista
+            opts: ""
+          # Switch Lite (HDH-001, T214): compile check with a placeholder card header. The image matches no SD card and must not be flashed.
+          # A real Lite image needs YOUR card's winarm-target.h: ./build.sh --lite --lite-target=/path/winarm-target.h
+          - board: lite
+            opts: "--lite --lite-unbound"
     steps:
       - uses: actions/checkout@v4
 
@@ -42,19 +54,22 @@ jobs:
       - name: Build bl33.bin
         run: |
           chmod +x build.sh
-          OPTS=""
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then OPTS="$OPTS --no-fsdrv"; fi
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.woa == true }}" = "true" ]; then OPTS="$OPTS --woa"; fi
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.erista_gpu == true }}" = "true" ]; then OPTS="$OPTS --erista-gpu"; fi
-          if [ "${{ github.event_name == 'workflow_dispatch' && inputs.skip_patch0001 == true }}" = "true" ]; then OPTS="$OPTS --skip-patch=0001"; fi
+          OPTS="${{ matrix.opts }}"
+          if [ "${{ matrix.board }}" = "erista" ]; then
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then OPTS="$OPTS --no-fsdrv"; fi
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.woa == true }}" = "true" ]; then OPTS="$OPTS --woa"; fi
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.erista_gpu == true }}" = "true" ]; then OPTS="$OPTS --erista-gpu"; fi
+            # patches 0001-0028 are already in steck0714/winx 53fd107; bisecting needs the pre-patch base
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.skip_patch0001 == true }}" = "true" ]; then OPTS="$OPTS --winx-rev=2a081e25012cacfa6194238d30c089770a7bebda --skip-patch=0001"; fi
+          fi
           ./build.sh $OPTS
 
       - name: Summary
         run: |
           {
-            echo '### bl33.bin'
+            echo '### bl33 (${{ matrix.board }})'
             echo '```'
-            cat out/bl33.bin.sha256
+            cat out/bl33*.sha256; cat out/DO-NOT-FLASH.txt 2>/dev/null || true
             echo '```'
             echo '### Fetched commits'
             echo '```'
@@ -64,23 +79,24 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: bl33
+          name: bl33-${{ matrix.board }}
           path: |
-            out/bl33.bin
-            out/bl33.bin.sha256
+            out/bl33*.bin
+            out/bl33*.sha256
+            out/DO-NOT-FLASH.txt
             out/sources.txt
             out/StorageXfer.efi
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:
-          name: winpe-installer
+          name: winpe-installer-${{ matrix.board }}
           path: out/winpe-installer
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: build-log
+          name: build-log-${{ matrix.board }}
           path: out/build.log
           if-no-files-found: ignore
