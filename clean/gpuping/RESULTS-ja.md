@@ -32,3 +32,26 @@
 ## 次の確認候補（未実装）
 FECS / GPCCS の自作プログラムから、GR の内部レジスタを読み書きできるかを 1 個ずつ記録する。
 読めれば自前のコンテキスト切り替えコードを検討でき、拒否されればファームなしの 3D はそこで止まります。
+
+## 2026-12-19 の再取得（GpuPing 0.8、同じ Erista 機体）
+生ログは `logs/20261219-erista/`（12/13 とは別日の記録として残しています）。7 モード（dry / go / info / falcon / dump / fecs / ring）を実行。
+- RESULT、`BOOT_0 = 0x12B000A1`、PTOP の 6 項目、PMC_ENABLE、各 Falcon の CAPS / SCTL / UC_CTRL、`OUR PROGRAM RAN`（D[4] = `0x68456543`）は 12/13 と同じ。
+- fecs は GPCCS が `0xBADF3000`、ring ではリング初期化後に GPCCS も動く、という違いも同じ再現。
+- dump の差は PMU Falcon の一部レジスタ（`+0x02c` `+0x030` `+0x5c8` `+0xe30` `+0xe38` `+0xeb0` `+0xeb8`）のみ。
+- この日の分で **mmio は未取得**（ログにある `mmio` は dry の案内文だけ）。
+- dump の読み取りで分かること: PMC ブロックは存在するレジスタ以外が `0xBAD00200`（未実装）で、広く読んでもバスは固まらない。
+  FECS / GPCCS ブロックが `0xBADF1200` / `0xBADF3000` なのは、dump が PMC_ENABLE を戻した後（GR 無効）に読むため。
+
+## GpuPing 0.9 で足したもの（実機は未実行）
+既存のモードは変えていません。
+- `mmio` の読み取り対象を追加: PTIMER（`0x009400` / `0x009410`）、PMC_ENABLE（`0x000200`）、PGRAPH の `0x400100` / `0x400500`、GPCCS 側にも PTIMER。
+  書き込みは従来どおり CC_SCRATCH のみ。
+- 新モード `survey`（読み取りのみ）: リング初期化の後、次を記録する。各 256 バイトの先頭アドレスを先にログに出すので、固まった場合は場所が分かる。
+  - CAR（RST_X / CLK_ENB_X / PLLP_OUT5）、PMC のクランプ、MC フラッシュ制御の現在値
+  - **PTIMER を 1 ms 空けて 2 回**読み、`TIME_0 delta` が 0 でなければ GPU 側のクロックが動いている
+  - PRI リング（`0x120000` / `0x122000`）、PBUS、PFB / MC、LTC、PFIFO（エンジン無効 → 有効の両方）、PBDMA
+  - グラフィックスを有効にした状態の PGRAPH（`0x400000`）と GPC0（`0x500000`）
+  - `PMC_ENABLE` は最後に元へ戻す
+- ホストテストは 47 ケース PASS（模擬ハードのため、実機の挙動の証明ではない）。
+
+次に実機で取るもの: `mmio`、`survey`（見たいのは `PTIMER delta`、PGRAPH / GPC0 が `0xBADF` のままか、PFIFO 有効化で読めるか）。

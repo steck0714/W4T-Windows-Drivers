@@ -35,7 +35,8 @@ enum { GP_DRY = 0,       /* checks only */
        GP_DUMP = 4,      /* GP_FALCON plus log the hardware registers of the Falcons (no code memory) */
        GP_FECS = 5,      /* GP_INFO plus run our program on the graphics Falcons (FECS, GPCCS) */
        GP_RING = 6,      /* GP_FECS after initialising the GPU's internal register ring (privring.c) */
-       GP_MMIO = 7 };    /* ring init, then let FECS / GPCCS read and write GPU registers and record the results */
+       GP_MMIO = 7,      /* ring init, then let FECS / GPCCS read and write GPU registers and record the results */
+       GP_SURVEY = 8 };  /* ring init, then read-only survey of PTIMER, PRI ring, PBUS, PFB, LTC, PFIFO, PBDMA, PGRAPH, GPC0 */
 
 void gp_privring_init(const gp_io *io);
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0);

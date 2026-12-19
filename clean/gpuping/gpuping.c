@@ -84,12 +84,23 @@ static const mmio_op fecs_ops[] = {
     { 0x400700, 0 },                                                    /* graphics status */
     { 0x502608, 0 },                                                    /* cluster 0 core count */
     { 0x502800 | MMIO_WRITE, 0x13572468 }, { 0x502800, 0 },             /* cluster 0 GPCCS scratch */
+    { 0x009400, 0 }, { 0x009410, 0 },                                   /* PTIMER TIME_0 / TIME_1: outside graphics, should count */
+    { 0x000200, 0 },                                                    /* PMC_ENABLE seen from inside */
+    { 0x400100, 0 }, { 0x400500, 0 },                                   /* PGRAPH interrupt / FIFO control, read only */
 };
 static const mmio_op gpccs_ops[] = {
     { 0x000000, 0 },
     { 0x41a800 | MMIO_WRITE, 0x24681357 }, { 0x41a800, 0 },             /* GPCCS scratch, address as nouveau uses it */
     { 0x502800, 0 }, { 0x502608, 0 },
+    { 0x009400, 0 },                                                    /* PTIMER from the per-cluster Falcon */
 };
+
+#define PTIMER_TIME_0   (BAR0 + 0x009400u)    /* free running ns counter, low word */
+#define PTIMER_TIME_1   (BAR0 + 0x009410u)    /* high word */
+#define PRIRING_STATUS  (BAR0 + 0x120058u)    /* ring start status, 0 after privring.c */
+#define PMC_ENABLE_PFIFO (1u << 8)
+#define MC_FLUSH_CTRL   0x70019970u           /* memory controller flush, as GpuProbe logs it */
+#define MC_FLUSH_STATUS 0x70019974u
 
 #define SAY(s, v) io->log(io->ctx, (s), (v))
 #define RD(a)     io->read32(io->ctx, (a))
@@ -284,6 +295,71 @@ static void dump(const gp_io *io)
     dump_block(io, "dump GPCCS falcon", BAR0 + 0x41a000u, 0x400);
 }
 
+/* Like dump_block, but for ordinary register blocks: no offsets are skipped (those are Falcon code/data ports) and
+ * every non-zero, non-0xbadf value is logged. The start of each 256 bytes is logged first, so a hang is located. */
+static void scan_block(const gp_io *io, const char *name, uint32_t base, uint32_t len)
+{
+    static const char hex[] = "0123456789abcdef";
+    char line[] = "reg 00000000";
+    uint32_t off, v, a, i, errors = 0;
+
+    for (off = 0; off < len; off += 4) {
+        if ((off & 0xff) == 0) SAY(name, base + off);
+        a = base + off;
+        v = RD(a);
+        if ((v >> 16) == 0xbadfu || (v >> 16) == 0xbad0u) { if (!errors++) SAY("first error value", v); continue; }
+        if (!v) continue;
+        for (i = 0; i < 8; i++) line[4 + i] = hex[(a >> (28 - 4 * i)) & 0xf];
+        SAY(line, v);
+    }
+    SAY("error reads in block", errors);
+}
+
+/* Read only. The PRI ring has been started by the caller. Order: always-on units first, then units that need an
+ * engine enable bit; PGRAPH and the cluster come last and only while PMC_ENABLE has the graphics bit, so that
+ * a hang loses nothing above it. PMC_ENABLE is put back at the end. */
+static void survey(const gp_io *io)
+{
+    uint32_t enable0 = RD(PMC_ENABLE), t0, t1, u0, u1;
+
+    SAY("survey: PMC_ENABLE", enable0);
+    SAY("survey: PRI ring status", RD(PRIRING_STATUS));
+    SAY("survey: CAR RST_X", RD(RST_X));
+    SAY("survey: CAR CLK_ENB_X", RD(CLK_ENB_X));
+    SAY("survey: CAR PLLP_OUT5", RD(PLLP_OUT5));
+    SAY("survey: PMC GPU_RG_CNTRL (clamp)", RD(GPU_RG_CNTRL));
+    SAY("survey: MC flush ctrl", RD(MC_FLUSH_CTRL));
+    SAY("survey: MC flush status", RD(MC_FLUSH_STATUS));
+
+    /* PTIMER: two reads 1 ms apart; a changing value shows the GPU clock domain is running */
+    t0 = RD(PTIMER_TIME_0); t1 = RD(PTIMER_TIME_1);
+    US(1000);
+    u0 = RD(PTIMER_TIME_0); u1 = RD(PTIMER_TIME_1);
+    SAY("survey: PTIMER TIME_0 first", t0);
+    SAY("survey: PTIMER TIME_1 first", t1);
+    SAY("survey: PTIMER TIME_0 after 1 ms", u0);
+    SAY("survey: PTIMER TIME_1 after 1 ms", u1);
+    SAY("survey: PTIMER TIME_0 delta", u0 - t0);
+
+    scan_block(io, "scan PRI ring", BAR0 + 0x120000u, 0x100);
+    scan_block(io, "scan PRI ring (gpc/fbp)", BAR0 + 0x122000u, 0x100);
+    scan_block(io, "scan PBUS", BAR0 + 0x001000u, 0x400);
+    scan_block(io, "scan PFB / MC", BAR0 + 0x100000u, 0x400);
+    scan_block(io, "scan LTC", BAR0 + 0x17e000u, 0x100);
+    scan_block(io, "scan PFIFO (engine disabled)", BAR0 + 0x002000u, 0x400);
+    scan_block(io, "scan PBDMA", BAR0 + 0x040000u, 0x200);
+
+    WR(PMC_ENABLE, enable0 | PMC_ENABLE_PFIFO);
+    US(100);
+    scan_block(io, "scan PFIFO (engine enabled)", BAR0 + 0x002000u, 0x400);
+    WR(PMC_ENABLE, enable0 | PMC_ENABLE_GR);
+    US(100);
+    scan_block(io, "scan PGRAPH", BAR0 + 0x400000u, 0x400);
+    scan_block(io, "scan GPC0", BAR0 + 0x500000u, 0x400);
+    WR(PMC_ENABLE, enable0);
+    SAY("survey: PMC_ENABLE restored", RD(PMC_ENABLE));
+}
+
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
 {
     uint8_t id, vout, dvs, ctrl1, ctrl2, gpio, ame;
@@ -368,7 +444,8 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         else {
             inventory(io);
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
-            if (mode == GP_RING || mode == GP_MMIO) gp_privring_init(io);
+            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY) gp_privring_init(io);
+            if (mode == GP_SURVEY) survey(io);
             if (mode == GP_MMIO) {
                 if (falcon_mmio(io, FECS, fecs_ops, sizeof(fecs_ops) / sizeof(fecs_ops[0]))) r = GP_FALCON_NO_RUN;
                 if (falcon_mmio(io, GPCCS, gpccs_ops, sizeof(gpccs_ops) / sizeof(gpccs_ops[0]))) r = GP_FALCON_NO_RUN;

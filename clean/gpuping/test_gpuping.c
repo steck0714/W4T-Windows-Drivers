@@ -16,10 +16,11 @@ typedef struct {
     uint32_t s409800, s41a800, s502800;   /* GPU scratch registers */
     int ring;           /* set once the enumerate command was written */
     int gr_started, iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
+    uint32_t timer;     /* PTIMER model: advances on every read */
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -37,6 +38,7 @@ static uint32_t rd(void *c, uint32_t a)
     case 0x6000628c: return m->rst_x;
     case 0x6000667c: return m->pllp;
     case 0x7000e6d4: return m->clamp;
+    case 0x70019970: case 0x70019974: return 0;
     case 0x57000000:   /* touching the GPU unpowered / clamped / in reset would hang a real console */
         if (!powered(m) || m->clamp || (m->rst_x & (1u << 24)) || !(m->clk_x & (1u << 24))) m->forbidden++;
         return m->boot0;
@@ -48,6 +50,14 @@ static uint32_t rd(void *c, uint32_t a)
         if (a == 0x137250 || a == 0x122204 || a == 0x120058) return 0;
         if (scratch(m, a)) return *scratch(m, a);
         if (a == 0x400700 || a == 0x502608) return 0;
+        if (a >= 0x9400 && a < 0x9420) return a == 0x9410 ? 0 : (m->timer += 1000);   /* PTIMER */
+        if ((a >= 0x400000 && a < 0x401000) || (a >= 0x500000 && a < 0x501000)) {      /* needs the graphics enable */
+            if (!(m->pmc_en & (1u << 12))) { m->forbidden++; return 0xbadf1100u; }
+            return a == 0x400100 ? 0 : 0;
+        }
+        if ((a >= 0x1000 && a < 0x1400) || (a >= 0x2000 && a < 0x2400) || (a >= 0x40000 && a < 0x40200) ||
+            (a >= 0x100000 && a < 0x100400) || (a >= 0x17e000 && a < 0x17e100) || (a >= 0x120000 && a < 0x120100) ||
+            (a >= 0x122000 && a < 0x122100)) return a == 0x2200 ? 0xbad00200u : 0;
         if (a >= 0x41a000 && a < 0x41b000 && !m->ring) return 0xbadf3000u;
         if (a >= 0x22700 && a < 0x22800) return a == 0x22700 ? 0x80000001u : 0;
         if ((a >= 0x409000 && a < 0x40a000) || (a >= 0x41a000 && a < 0x41b000)) {
@@ -226,6 +236,10 @@ int main(void)
            m.s41a800 == 0x24681357u && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden); n++;
     m = initial; m.secure_block = 1;
     assert(run(&m, GP_MMIO, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
+    m = initial;
+    assert(run(&m, GP_SURVEY, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started); n++;
+    m = initial; m.boot0 = 0x13000000u;
+    assert(run(&m, GP_SURVEY, &b) == GP_OK && !m.ring && same_state(&m)); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }
