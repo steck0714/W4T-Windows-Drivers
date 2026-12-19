@@ -61,6 +61,7 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 | `--sd-fast` | SdMmc 50 MHz ハイスピード + 25 MHz への自動フォールバック。低速で読めた後、同じデータを高速で再検証できれば高速へ復帰。読み取り要求は最大256 KiB（patch 0016/0022/0023/0024） | 実機未確認 |
 | `--erista-gpu` | T210/Icosa ボードプロファイルを選び、DSDT に `ACPI\SWOA0F02`（Erista GPU）を追加 | iasl のみ確認 |
 | `--winx-rev=<40桁sha>` | steck0714/winx をそのコミットで取得（パッチ取り込み前の基点は `2a081e25012cacfa6194238d30c089770a7bebda`）。`--ruje-uefi` 系ではマージする側のコミット | 確認済み（既定・`--woa --erista-gpu`・`--winx-rev=2a081e2…` のビルドと静的検証） |
+| `--lite` | Switch Lite(HDH-001 / T214)用。ruje0504-2/winx の Lite プロファイル(`SWITCH_LITE_*`)。`--ruje-uefi` を含む。`--lite-target=<winarm-target.h>`(自分のSDから `configure-target.py` で作る)か、確認用の `--lite-unbound` が必須。`--erista-*` `--joycon` `--woa` とは併用不可。NTFS-3G UEFI 1.9 を sha256 確認つきで取得 | `--lite-unbound` は静的検証のみ(`out/bl33-lite-UNBOUND.bin`、どのSDにも合わず書き込み不可)。実機未確認 |
 | `--ruje-uefi` | ruje0504-2/winx に steck をマージしたものを土台にする | 静的検証のみ |
 | `--erista-dock` | 純正ドック表示（`--ruje-uefi --woa --erista-gpu` を含む） | 実機未確認 |
 | `--erista-wifi` | 内蔵 Wi‑Fi 引き継ぎ（`--erista-dock` と併用可） | 実機未確認 |

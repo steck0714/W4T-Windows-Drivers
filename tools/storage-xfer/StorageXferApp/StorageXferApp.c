@@ -148,6 +148,7 @@ typedef struct {
   UINT64    CurSize;
   UINT64    CurDone;
   BOOLEAN   SameDir;                   // the item being copied is pasted into the folder it came from
+  BOOLEAN   SrcSameVol;                // the item being copied lives on the destination volume (a "replace" could hit the source itself)
   BOOLEAN   Verifying;
   CHAR16    Cur[MAX_PATH_CHARS];
   CHAR16    Err[MAX_ERR][ERR_LEN];
@@ -274,6 +275,40 @@ StriCmp (
     B++;
   }
   return (INTN)Fold (*A) - (INTN)Fold (*B);
+}
+
+//
+// Same folder? Case-insensitive, '/' equals '\\', repeated and trailing separators ignored, so "\\A\\B", "\\a\\b\\" and
+// "/A//B" are one folder. A plain string compare missed these, and pasting a file over itself deletes the source.
+//
+STATIC
+BOOLEAN
+PathSame (
+  CONST CHAR16  *A,
+  CONST CHAR16  *B
+  )
+{
+  for ( ; ;) {
+    while (*A == L'\\' || *A == L'/') {
+      A++;
+    }
+    while (*B == L'\\' || *B == L'/') {
+      B++;
+    }
+    if ((*A == 0) || (*B == 0)) {
+      return (BOOLEAN)(*A == 0 && *B == 0);
+    }
+    while (*A != 0 && *A != L'\\' && *A != L'/' && *B != 0 && *B != L'\\' && *B != L'/') {
+      if (Fold (*A) != Fold (*B)) {
+        return FALSE;
+      }
+      A++;
+      B++;
+    }
+    if (!((*A == 0 || *A == L'\\' || *A == L'/') && (*B == 0 || *B == L'\\' || *B == L'/'))) {
+      return FALSE;
+    }
+  }
 }
 
 STATIC
@@ -1625,6 +1660,37 @@ ReadWholeFileCrc (
 /**
   Copy Len bytes (or until EOF when Len == MAX_UINT64) from Src's current position into a new file DstName.
 **/
+//
+// Last line of defence before an existing destination file is deleted: on the SAME volume, a file with the source's name,
+// size, creation and modification time (copies keep the times) is taken to be the source itself, reached through a path
+// that PathSame did not match. Replacing it would delete the only copy. Not replacing an identical file loses nothing.
+//
+STATIC
+BOOLEAN
+LooksLikeSource (
+  EFI_FILE_PROTOCOL  *Old,
+  EFI_FILE_INFO      *SrcInfo
+  )
+{
+  EFI_FILE_INFO  *O;
+  BOOLEAN        R = FALSE;
+
+  if (!mX.SrcSameVol || (SrcInfo == NULL)) {
+    return FALSE;
+  }
+  O = GetFileInfo (Old);
+  if (O == NULL) {
+    return TRUE;                     // cannot tell: keep the file
+  }
+  if (StriCmp (O->FileName, SrcInfo->FileName) == 0 && O->FileSize == SrcInfo->FileSize &&
+      CompareMem (&O->ModificationTime, &SrcInfo->ModificationTime, sizeof (EFI_TIME)) == 0 &&
+      CompareMem (&O->CreateTime, &SrcInfo->CreateTime, sizeof (EFI_TIME)) == 0) {
+    R = TRUE;
+  }
+  FreePool (O);
+  return R;
+}
+
 STATIC
 EFI_STATUS
 XferWritePart (
@@ -1650,6 +1716,11 @@ XferWritePart (
     EFI_FILE_PROTOCOL  *Old = NULL;
     if (!EFI_ERROR (DstDir->Open (DstDir, &Old, (CHAR16 *)DstName, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0)) &&
         Old != NULL) {
+      if (LooksLikeSource (Old, SrcInfo)) {
+        Old->Close (Old);
+        ErrorAdd (L"%s: same file on the same volume, not replaced", DstName);
+        return EFI_ACCESS_DENIED;
+      }
       Status = Old->Delete (Old);
       if (Status != EFI_SUCCESS) {            // EFI_WARN_DELETE_FAILURE (e.g. read-only file) is not an EFI_ERROR
         ErrorAdd (L"replace %s: %r", DstName, (Status == EFI_WARN_DELETE_FAILURE) ? EFI_ACCESS_DENIED : Status);
@@ -1881,6 +1952,13 @@ XferCopyFile (
       EFI_FILE_PROTOCOL  *Old = NULL;
       Status = DstDir->Open (DstDir, &Old, (CHAR16 *)Final, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0);
       if (!EFI_ERROR (Status) && Old != NULL) {
+        if (LooksLikeSource (Old, Info)) {
+          Old->Close (Old);
+          ErrorAdd (L"%s: same file on the same volume, not replaced", Final);
+          mX.DoneWork += Size * (mX.Verify ? 2 : 1);
+          mX.DoneFiles++;
+          goto Out;
+        }
         Status = Old->Delete (Old);
         if (Status == EFI_WARN_DELETE_FAILURE) {           // a warning, not an EFI_ERROR: e.g. read-only file
           Status = EFI_ACCESS_DENIED;
@@ -2218,7 +2296,8 @@ XferRun (
       continue;
     }
     PathJoin (Disp, ARRAY_SIZE (Disp), mClip[I].Parent, mClip[I].Name);
-    mX.SameDir = (BOOLEAN)(SV == DstVol && StriCmp (mClip[I].Parent, DstPath) == 0);
+    mX.SrcSameVol = (BOOLEAN)(SV == DstVol);
+    mX.SameDir    = (BOOLEAN)(SV == DstVol && PathSame (mClip[I].Parent, DstPath));
     if (EFI_ERROR (OpenDirPath (SV, mClip[I].Parent, EFI_FILE_MODE_READ, &Par)) || Par == NULL) {
       ErrorAdd (L"%s: cannot open the source folder", mClip[I].Parent);
       continue;

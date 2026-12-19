@@ -17,6 +17,11 @@
 #   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
 #   --joycon       : detachable Joy-Con ACPI profile (SWITCH_JOYCON, fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --winx-rev=SHA : fetch steck0714/winx at exactly this full commit (with --ruje-uefi: the commit that is merged into the ruje tree; default 2a081e2).
+#   --lite         : Switch Lite (HDH-001 / T214 Hoag) firmware: the ruje0504-2/winx Lite profile (SWITCH_LITE_* flags, no EHCI/xHCI/BIGFD).
+#                    Implies --ruje-uefi. Needs the SD card's winarm-target.h: --lite-target=/path/to/winarm-target.h (generated from YOUR card with
+#                    WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/winarm/configure-target.py), or --lite-unbound for a COMPILE CHECK ONLY
+#                    (output is out/bl33-lite-UNBOUND.bin, matches no card, do not flash). Not combinable with --erista-*, --joycon, --woa.
+#                    Downloads the NTFS-3G UEFI 1.9 read-only driver (sha256-checked). bl31.bin and the hekate ini are not built here. Untested on hardware.
 #   --skip-patch=NNNN : bisect helper, skip patch NNNN (repeatable).
 #   --woa   : TianoCore XhciDxeTegra + UsbPowerAuditDxe; on xHCI failure it logs and starts EhciDxeTegra.
 #             Needs \tegra21x_xusb_firmware on the ESP; also copies out/XhciDxeTegra.efi.
@@ -28,10 +33,13 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
+    --lite)       LITE=1; RUJE_UEFI=1 ;;
+    --lite-target=*) LITE_TARGET="${a#--lite-target=}" ;;
+    --lite-unbound)  LITE_UNBOUND=1 ;;
     --winx-rev=*) WINX_REV="${a#--winx-rev=}" ;;   # pin steck0714/winx to a full commit sha (e.g. the pre-patch base 2a081e2... for --skip-patch bisecting)
     --skip-patch=*) SKIP_PATCHES="$SKIP_PATCHES ${a#--skip-patch=}" ;;   # bisect: e.g. --skip-patch=0001
     --woa)      WOA=1 ;;
@@ -49,6 +57,21 @@ for a in "$@"; do
   esac
 done
 
+if [ "$LITE" = 1 ]; then
+  if [ "$ERISTA_BOARD" = 1 ] || [ "$WOA" = 1 ] || [ "$JOYCON" = 1 ] || [ "$ERISTA_DOCK" = 1 ] || [ "$ERISTA_WIFI" = 1 ] || [ "$FAST_INIT" = 1 ]; then
+    echo "--lite cannot be combined with --erista-*, --joycon, --woa or --fast-init (build the Erista and Lite images separately)" >&2; exit 1
+  fi
+  if [ -n "$LITE_TARGET" ] && [ "$LITE_UNBOUND" = 1 ]; then echo "use either --lite-target=FILE or --lite-unbound, not both" >&2; exit 1; fi
+  if [ -z "$LITE_TARGET" ] && [ "$LITE_UNBOUND" != 1 ]; then
+    echo "--lite needs the card header: --lite-target=/path/to/winarm-target.h (generate it from your SD card with configure-target.py), or --lite-unbound for a compile check only" >&2; exit 1
+  fi
+  if [ -n "$LITE_TARGET" ] && [ ! -f "$LITE_TARGET" ]; then echo "--lite-target: no such file: $LITE_TARGET" >&2; exit 1; fi
+  [ -z "$LITE_TARGET" ] || LITE_TARGET=$(cd "$(dirname "$LITE_TARGET")" && pwd -P)/$(basename "$LITE_TARGET")
+  [ -z "$LITE_TARGET" ] || python3 -I "$HERE/tools/lite_target.py" check "$LITE_TARGET"
+  FSDRV=0
+elif [ -n "$LITE_TARGET" ] || [ "$LITE_UNBOUND" = 1 ]; then
+  echo "--lite-target / --lite-unbound only make sense with --lite" >&2; exit 1
+fi
 if [ "$FAST_INIT" = 1 ] && [ "$WOA" != 1 ]; then
   echo "--fast-init requires --woa (UsbPowerAuditDxe is not in the EHCI profile)" >&2
   exit 1
@@ -150,10 +173,23 @@ else
 for p in "$HERE"/patches/*.patch; do
   skip=0; for k in $SKIP_PATCHES; do case "$(basename "$p")" in "$k"*) skip=1 ;; esac; done
   if [ $skip = 1 ]; then echo "SKIPPED $(basename "$p")"; continue; fi
-  ( cd NintendoSwitchPkg && git init -q . 2>/dev/null; git apply --check "$p" && git apply "$p" && echo "applied $(basename "$p")" )
+  # ruje profile: patches/ruje/<same name> replaces a patch whose context differs in the ruje tree (same change, re-based)
+  q="$p"; [ $RUJE_UEFI = 1 ] && [ -f "$HERE/patches/ruje/$(basename "$p")" ] && q="$HERE/patches/ruje/$(basename "$p")"
+  ( cd NintendoSwitchPkg && git init -q . 2>/dev/null; git apply --check "$q" && git apply "$q" && echo "applied $(basename "$q")$([ "$q" != "$p" ] && echo " (ruje variant)")" )
 done
 fi
 rm -rf NintendoSwitchPkg/.git
+
+if [ $LITE = 1 ]; then
+  echo "== Switch Lite (HDH-001): card header + NTFS driver =="
+  HDR=NintendoSwitchPkg/WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/src/winarm-target.h
+  mkdir -p "$(dirname "$HDR")"
+  if [ -n "$LITE_TARGET" ]; then cp "$LITE_TARGET" "$HDR"
+  else python3 -I "$HERE/tools/lite_target.py" unbound ref_ruje "$HDR"; fi
+  NTFS=NintendoSwitchPkg/LiteSdTest/ntfs_aa64_ro.efi
+  curl -fsSL --retry 3 -o "$NTFS" https://github.com/pbatard/ntfs-3g/releases/download/1.9/ntfs_aa64_ro.efi
+  echo "c04d008d79b4add54a2a770fb904b0df89ae7b1ea63d2d7e5d273145f4106a45  $NTFS" | sha256sum -c - >/dev/null || { echo "ntfs_aa64_ro.efi sha256 mismatch" >&2; exit 1; }
+fi
 
 if [ $ERISTA_GPU = 1 ]; then
   echo "== Erista GPU node (SWOA0F02) =="
@@ -173,12 +209,18 @@ python3 -I "$HERE/tools/storage_xfer.py" NintendoSwitchPkg   # StorageXfer.efi: 
 echo "== migrate DSC/FDF to $EDK2_TAG =="
 python3 -I "$HERE/tools/prepare_xhci_tegra.py" edk2 NintendoSwitchPkg
 python3 -I "$HERE/tools/migrate_edk2_202611.py" NintendoSwitchPkg edk2
-python3 -I "$HERE/tools/check_refs.py" "$WORK"
+python3 -I "$HERE/tools/check_refs.py" "$WORK" $([ $FSDRV = 1 ] || echo "--skip SWITCH_FSDRV")
 
 echo "== build =="
 export WORKSPACE=$WORK PACKAGES_PATH=$WORK/edk2:$WORK GCC_AARCH64_PREFIX=aarch64-linux-gnu-
 ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_ACPI_SD_NVTSDHC=1)
-if [ $WOA = 1 ]; then
+if [ $LITE = 1 ]; then
+  # same flag set as docs/hdh001-home/README.md "Compile the Lite profile" (ruje0504-2/winx)
+  ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_EXCFB=1 -D SWITCH_ACPI_SD_NVTSDHC=1 -D SWITCH_LITE_TOUCH=1
+        -D SWITCH_LITE_POWER=1 -D SWITCH_LITE_FAN=1 -D SWITCH_FAN_DUTY=76 -D SWITCH_LITE_RESET=1 -D SWITCH_LITE_PERFORMANCE=1
+        -D SWITCH_LITE_SYSTEM=1 -D SWITCH_LITE_AUDIO=1 -D SWITCH_LITE_BLUETOOTH=1 -D SWITCH_LITE_BACKLIGHT=1
+        -D SWITCH_LITE_BOOT_SD=1 -D SWITCH_WIFI_RUNTIME=1 -D SWITCH_LITE_XUSB=1 -D SWITCH_LITE_SIO=1)
+elif [ $WOA = 1 ]; then
   ARGS+=(-D SWITCH_WOA=1 -D SWITCH_ACPI_XHCI=1)                      # xHCI stack (XUSB firmware from the ESP)
 else
   ARGS+=(-D SWITCH_USB=1 -D SWITCH_ACPI_SWOA=1 -D SWITCH_ACPI_EHCI=1) # EHCI stack: EhciDxeTegra, no xHCI
@@ -215,6 +257,11 @@ if bytes.fromhex('3e6a0f5a4c2d1b4c9e517b3f168a0c42') in d: sys.exit('XUSB firmwa
 print('xusb firmware absent: ok')
 PY
 ( cd "$OUT" && sha256sum bl33.bin | tee bl33.bin.sha256 )
+if [ $LITE = 1 ] && [ $LITE_UNBOUND = 1 ]; then   # a placeholder card header must never be mistaken for a real image
+  mv "$OUT/bl33.bin" "$OUT/bl33-lite-UNBOUND.bin"; mv "$OUT/bl33.bin.sha256" "$OUT/bl33-lite-UNBOUND.bin.sha256"
+  sed -i 's/ bl33.bin$/ bl33-lite-UNBOUND.bin/' "$OUT/bl33-lite-UNBOUND.bin.sha256"
+  echo "COMPILE CHECK ONLY: out/bl33-lite-UNBOUND.bin has a placeholder card header and matches no SD card. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
+fi
 # manual WinPE installer kit (unchanged upstream-style files; nothing installs automatically)
 cp -r "$HERE/extras" "$OUT/winpe-installer"
-echo "done: $OUT/bl33.bin  (+ $OUT/winpe-installer)"
+echo "done: $(ls "$OUT"/bl33*.bin | head -1)  (+ $OUT/winpe-installer)"
