@@ -168,6 +168,7 @@ fi
 
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 if [ $GPU_PROBE = 1 ]; then python3 -I "$HERE/tools/gpu_probe.py" NintendoSwitchPkg; fi
+python3 -I "$HERE/tools/storage_xfer.py" NintendoSwitchPkg   # StorageXfer.efi: pick/copy files between SD/USB/HDD/SSD volumes
 
 echo "== migrate DSC/FDF to $EDK2_TAG =="
 python3 -I "$HERE/tools/prepare_xhci_tegra.py" edk2 NintendoSwitchPkg
@@ -200,6 +201,7 @@ FV=$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/FV
 [ $GPU_PROBE = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/GpuProbeApp.efi" "$OUT/GpuProbe.efi"
 [ $GPU_PROBE = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/XusbProbeApp.efi" "$OUT/XusbProbe.efi"
 cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/WinxRemapDxe.efi" "$OUT/WinxRemapDxe.efi"
+cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/StorageXferApp.efi" "$OUT/StorageXfer.efi"
 [ $WOA = 1 ] && cp "$WORK/Build/NintendoSwitch-AARCH64/RELEASE_GCC/AARCH64/XhciDxeTegra.efi" "$OUT/XhciDxeTegra.efi"
 cd "$WORK"
 

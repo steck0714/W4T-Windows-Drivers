@@ -148,3 +148,26 @@ Nintendo、Nintendo Switch は任天堂の商標。このプロジェクトは�
 on the volume it was started from) HIDREV, whether the MAX77621 GPU rail answers on I2C5 (Erista-style), PMC power-gate state of 3D/NVDEC/NVJPG,
 the CAR clock/reset bits and source registers for NVDEC/NVJPG/Host1x, and a few PMIC registers. It only reads. Send the text back to
 confirm the NVDEC/GPU assumptions in the W4T TegraGpu notes (cold power-up needed or not, rail present or not). Not hardware-tested by the author.
+
+## StorageXfer.efi (pick files on external storage and copy / view them, in UEFI)
+
+Every `./build.sh` also builds `out/StorageXfer.efi` (a stand-alone UEFI application, **not** in the firmware volume, so it costs no flash space).
+Run it from the UEFI Shell (`fsN:\StorageXfer.efi`) or from any boot menu that can start an `.efi`. Source: `tools/storage-xfer/`.
+
+* It lists every volume the firmware can see: the SD card, USB sticks and HDD/SSD in USB enclosures. The bundled EfiFs drivers (`SWITCH_FSDRV`, on by default)
+  make NTFS / exFAT (Windows), ext2/3/4 / XFS / Btrfs (Linux) and F2FS / ext4 / EROFS (Android) readable.
+  The volume list shows bus, file system, RW/RO, size, free space and label.
+* Browse folders, **mark** files/folders (single, all, none), **Copy** to a clipboard, open the destination folder and **Paste**. Folders are copied recursively.
+* **Writes go to FAT volumes only** (SD card, FAT32 USB stick): the EfiFs drivers are read-only, so NTFS/ext4/... volumes are *sources*.
+  Names that FAT cannot store (`: * ? " < > |`) are replaced by `_`. Files over 4 GiB are split into `NAME.001`, `NAME.002`, ... (menu toggle; rejoin with
+  `copy /b a.001+a.002 a` on Windows or `cat a.0* > a` on Linux). A split set that fails half way is removed again.
+* After every file the copy is read back and compared by CRC32 (menu toggle "Verify"); a bad copy is deleted. A failed or cancelled file never stays behind half written.
+  Existing names ask: overwrite / skip / keep both / overwrite all / skip all / cancel.
+* Extra: text/hex viewer, file info, CRC32 of a file, new folder (on FAT), run another `.efi`.
+* Input: Switch buttons (Vol+/Vol-/Power = Up/Down/Enter via SidebandButtonDxe), USB keyboard (`Space` mark, `A` all, `U` none, `C` copy, `P` paste, `V` view, `I` info,
+  `M` menu, `Tab` volume list, `R` rescan, `N` new folder, `Backspace`/`Esc` up, `Q` quit, `F1`/`?` help) and the touch screen (tap = select, tap again = open, tap the `[ ]` to mark, bottom buttons).
+  Everything is reachable with Up/Down/Enter alone.
+
+Tested in QEMU (AAVMF, USB mass-storage devices with ext4 / NTFS / FAT32): ext4->FAT and NTFS->FAT copies compare byte-for-byte, a 4.29 GiB file splits into
+`.001` (4294901760 B) + `.002` and the joined SHA-256 matches, a full destination is reported (`Volume Full`) and cleaned up. **Not yet tested on a Switch.**
+Not supported: writing to NTFS/ext4/... volumes, BitLocker/LUKS volumes, volumes whose partition the firmware has no driver for (e.g. LVM, ZFS).

@@ -1,0 +1,39 @@
+# StorageXferApp: pick files on any volume UEFI can see (SD card, USB sticks, HDD/SSD in USB enclosures; NTFS/exFAT from
+# Windows, ext2/3/4/XFS/Btrfs from Linux, F2FS/ext4/EROFS from Android via the EfiFs drivers) and copy / view them.
+# Writes go to FAT volumes only (the EfiFs drivers are read-only). Works with the Switch volume/power buttons
+# (SidebandButtonDxe = Up/Down/Enter), a USB keyboard and the touch screen.
+[Defines]
+  INF_VERSION                    = 0x00010005
+  BASE_NAME                      = StorageXferApp
+  FILE_GUID                      = 53459ed8-1924-4dc0-a2b1-d99b2f152cbc
+  MODULE_TYPE                    = UEFI_APPLICATION
+  VERSION_STRING                 = 1.0
+  ENTRY_POINT                    = StorageXferMain
+
+[Sources]
+  StorageXferApp.c
+
+[Packages]
+  MdePkg/MdePkg.dec
+
+[LibraryClasses]
+  BaseLib
+  BaseMemoryLib
+  DebugLib
+  DevicePathLib
+  MemoryAllocationLib
+  PrintLib
+  UefiApplicationEntryPoint
+  UefiBootServicesTableLib
+  UefiLib
+  UefiRuntimeServicesTableLib
+
+[Protocols]
+  gEfiAbsolutePointerProtocolGuid
+  gEfiBlockIoProtocolGuid
+  gEfiDevicePathProtocolGuid
+  gEfiSimpleFileSystemProtocolGuid
+
+[Guids]
+  gEfiFileInfoGuid
+  gEfiFileSystemInfoGuid
