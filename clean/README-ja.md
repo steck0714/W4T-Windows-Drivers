@@ -17,6 +17,7 @@ XhciDxe（EDK2、BSD-2-Clause-Patent）自体はきれいですが、相手の�
 EHCI では USB 3 の速度は出ません（USB 2.0 まで）。
 
 ## GpuPing（実機手順）
+コマンド・出力・確認状況の詳細は `gpuping/USAGE-ja.md`。
 1. `GpuPing.efi` を FAT のドライブ直下に置き、UEFI Shell で実行（`fs0:` は置いたドライブに読み替え）。
 2. まず引数なし: `GpuPing.efi` … 条件確認だけで、何も書き換えない。`CHECKS_PASSED` なら次へ。
 3. `GpuPing.efi go` … GPU レールを入れ（電圧値は変えず、レールの CONTROL1/2 は既存ドライバと同じ値にする）、クロック・クランプ・リセットを操作して BOOT_0 を読み、全部戻す。

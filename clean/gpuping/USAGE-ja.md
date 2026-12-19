@@ -1,0 +1,107 @@
+# GpuPing 0.9 仕様書（コマンドと出力の読み方）
+
+Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
+実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
+**電源レールを操作します。** 実機の確認は Erista 1 台のみ。充電器をつないで、自己責任で実行してください。
+
+## 1. 起動
+UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:` は読み替え）。
+
+    fs0:\> GpuPing.efi            （引数なし = dry）
+    fs0:\> GpuPing.efi go
+    fs0:\> GpuPing.efi survey
+
+- 引数は空白区切りの単語。複数書いた場合は下の表で**上にあるモードが優先**されます。
+- ログは起動したボリュームの `\GpuPing.txt`。**実行のたびに消して作り直す**ので、次を実行する前に別名で控えること。1 行書くたびに flush するため、固まっても最後の行が残ります。
+- 画面にも同じ内容が出ます。出力形式は 1 行 `項目名 : 0x値`（値は 8 桁 16 進）。
+
+## 2. モード一覧
+優先順（上が強い）。「含む」は、そのモードがそれ以前の段階をすべて実行するという意味です。
+
+| 引数 | 何をするか | 書き込み（電源操作以外） | 実機結果 |
+|---|---|---|---|
+| `survey` | ring の後、`survey_blocks[]` の領域を読み取りで走査。PTIMER を 1 ms 空けて 2 回読む | PMC_ENABLE の PFIFO / GR ビット（終了時に復元） | **未実行**（0.9 で追加） |
+| `mmio` | ring の後、FECS / GPCCS の自作プログラム（`falcon_mmio.asm`）に GPU レジスタを読み書きさせ、CPU の直接読み値と並べて記録 | CC_SCRATCH（`0x409800` `0x502800` `0x41a800`）のみ | **未実行**（0.8 で実装、0.9 で読み取り先を追加） |
+| `ring` | PRI リング初期化 → `fecs` と同じ | リング関連（`privring.c`） | OK（12/13, 12/19） |
+| `fecs` | info の後、FECS と GPCCS で自作プログラム（加算して停止、20 バイト） | GR ビット（復元）、各 Falcon の IMEM / DMEM | FECS 動作・GPCCS は届かず（`FALCON_DID_NOT_RUN`） |
+| `dump` | falcon の後、PMC / PMU / FECS / GPCCS のレジスタを記録（プログラムメモリは読まない。数十秒かかる） | PMU ビット（復元） | OK |
+| `falcon` | info の後、PMU Falcon で自作プログラム | PMU ビット（復元）、PMU の IMEM / DMEM | OK |
+| `info` | go の後、PMC_ENABLE と PTOP（エンジン一覧）を読む | なし | OK |
+| `go` | 電源投入 → BOOT_0 読み出し → 全部戻す | なし | OK（`0x12B000A1`） |
+| (なし) | 条件確認のみ。何も書き換えない | なし | CHECKS_PASSED |
+
+## 3. 実行前の確認（満たさないと何も書き換えずに終了）
+| 条件 | 満たさない時の RESULT |
+|---|---|
+| HIDREV の `& 0xfff0` が `0x2110`（T210） | `WRONG_SOC` |
+| GPU がリセット中かつクランプ済み（他が使っていない） | `GPU_NOT_IDLE` |
+| I2C5 のクロックが有効 | `I2C5_CLOCK_OFF` |
+| MAX77621（`0x1c`）の ID1 が `0x12`、VOUT のイネーブルが切れていて電圧コードが 0.95〜1.00 V（`0x37`〜`0x3f`）、MAX77620 の AME_GPIO bit6 が 0、GPIO6 が出力 High ではない | `PMIC_MISMATCH` |
+
+## 4. 電源手順と復元（go 以降）
+手順 1〜8 は各行の「前」にログへ出ます（固まった場所の特定用）。
+
+1. レール CONTROL1/2 を既存ドライバと同じ値にする　2. 電圧スロット 2 つにイネーブルを立てる　3. GPIO6 を High にする
+4. PLLP_OUT5 を 204 MHz に　5. GPU クロックを入れる　6. リセットを掛けたままクランプを外す　7. ゲートクロックを止めてリセット解除
+8. BOOT_0（`0x57000000`）を読む（**ここで固まったら GPU が応答していない**）
+
+復元はクランプ → リセット → クロック → PLLP_OUT5 → GPIO6 → レール設定の順。各レジスタが**読み戻しで元の値**になったことだけを確認しています（外部測定ではない）。
+`restore from stage : 0x00000007` が出れば最後まで進んでいます。
+
+## 5. RESULT と終了コード
+| RESULT | 意味 | 終了 |
+|---|---|---|
+| `OK` | 指定したモードを最後まで実行 | 成功 |
+| `CHECKS_PASSED (dry run)` | dry で条件を満たした | 成功 |
+| `WRONG_SOC` / `GPU_NOT_IDLE` / `I2C5_CLOCK_OFF` / `PMIC_MISMATCH` | 3 章の条件を満たさず、書き込みなしで終了 | エラー |
+| `WRITE_FAILED` | 書いた値が読み戻せない（その後復元） | エラー |
+| `NO_ANSWER` | BOOT_0 が `0` か `0xFFFFFFFF` | エラー |
+| `FALCON_DID_NOT_RUN` | 電源と BOOT_0 は成功、自作プログラムが答えを出さなかった | エラー |
+| `RESTORE_FAILED (power off now)` | 復元できなかった。**すぐ本体の電源を切る** | エラー |
+
+固まった場合は、ログの最後の行がその場所です。電源ボタン長押しで落とします。
+
+## 6. ログの読み方
+- BOOT_0 `0x12B000A1` = GM20B、リビジョン A1。
+- `PTOP index/value` は PTOP のうち 0 以外の項目。
+- `falcon CAPS` から IMEM / DMEM の容量が出る（bits 8:0 と 17:9、256 バイト単位）。PMU 24/24 KiB、FECS 24/4 KiB、GPCCS 14/3 KiB（0.7 / 0.8 の実機値）。
+- `OUR PROGRAM RAN : 0x68456543` = 自作プログラムが `0x11112222 + 0x57344321` を計算して書き戻した。
+- 読み出し値の `0xBAD00200`（PMC の未実装）、`0xBADF1200`（FECS）、`0xBADF3000`（GPCCS / GPC 側）は、読み出しがエラーで返った印。
+  意味は実機の挙動と nouveau の記述からの**推測**（未実装 / エンジン無効 / 経路未初期化）。`error reads in block` はそのブロックのエラー数。
+- `mmio` の 1 レジスタぶんの出力: `mmio read register` / `mmio WRITE register`、`falcon got`（Falcon 経由の値）、`MMIO_CTRL after`（窓の最終状態）、`host now reads`（CPU の直接読み値）。
+  Falcon 経由と直接読みが一致するか、`MMIO_CTRL` の bit31（保留）が残らないか、で判断する。末尾の `CAPS read by the program` と `by the host` の一致が窓のアドレッシング自己確認。
+- `survey` は各ブロックの先頭アドレスを `scan ...` の行で先に出す。`PTIMER TIME_0 delta` が 0 以外なら GPU 側のクロックが動いている。
+
+## 7. 領域を足すには（`survey` / `mmio`）
+- `survey`: `gpuping.c` の `survey_blocks[]` に 1 行（`{ 名前, BOOT_0 からのオフセット, 長さ, 必要な PMC_ENABLE ビット }`）。固まる可能性があるものは末尾へ。
+- `mmio`: `fecs_ops[]` / `gpccs_ops[]` に `{ オフセット, 0 }`（書き込みは `| MMIO_WRITE` と値。CC_SCRATCH 以外には書かないこと）。
+- 足したらホストテスト `clean/gpuping/build.sh`（または `gcc ... test_gpuping.c`）を通す。テストのモデルは未知の領域を拒否するので、`lenient` の扱いも確認する。
+
+## 8. 確認状況チェックリスト
+実機は Erista 1 台、各モード 1 本ずつ。ホストテストは模擬ハードで、実機の挙動の証明ではありません。
+
+### 確認済み（12/13 と 12/19 で再現）
+- [x] go: 電源投入、BOOT_0 = `0x12B000A1`、復元（読み戻しベース）
+- [x] info: PTOP が読める、PMC_ENABLE = `0xC0012020`
+- [x] PMU / FECS / GPCCS で自作コードが走る（GPCCS はリング初期化後）
+- [x] 未実装 / 無効の読み出しはバスを止めずにエラー値で返る（dump）
+
+### 未確認（次に実機で取るもの）
+- [ ] `mmio`: FECS / GPCCS から GR レジスタを読み書きできるか（拒否されるなら、ファームなしの 3D はそこで止まる）
+- [ ] `survey`: PTIMER が進むか、PGRAPH / GPC0 が読めるか、PFIFO を有効にすると読めるか、追加ブロックが固まらないか
+- [ ] 同じ手順の繰り返し実行（2 回目以降も `restore` が通るか）、電源・充電状態を変えた場合
+- [ ] 電圧スロット（1.0 V / 1.1 V が環境で異なったという記録がある）の違いでの結果
+- [ ] Mariko（T210B01）と Lite（T214）: 今は `WRONG_SOC` で拒否される前提。実機未確認
+- [ ] 復元後の電源レールを外部測定で確認（今は読み戻しだけ）
+- [ ] UEFI のフルビルドと QEMU の拒否確認（Actions の `build-gpuping`）。この環境では未実施
+
+### 次に調べたい候補（未実装・未試験）
+- [ ] SCTL = `0x00003000`（全 Falcon で同じ）の意味と、保護モード（署名付きファーム）に入れるか。観測だけで、解釈は未確認
+- [ ] PRAMIN / インスタンスブロックへの**書き込み**を伴う試験（今は読み取りのみ）。MMU、FIFO、DMA 経由の Falcon ロードの前提
+- [ ] 割り込み: GPU の IRQ 番号（Linux の gk20a は 2 本）と、ACPI の `SWITCH_ERISTA_GPU_IRQ`（現在 off、未試験）との整合
+- [ ] GPU クロック（PLLG）と DVFS、PTHERM の温度・保護の読み出し
+- [ ] クロック / 電源ゲートを切り替えながらの再入（スリープ復帰を想定）
+- [ ] Windows 起動後に GPU ドライバ（W4T）と GpuPing の観測値を突き合わせる
+
+## 9. 関連ファイル
+`RESULTS-ja.md`（実機結果）、`logs/`（生ログ、日付ごと）、`../PROVENANCE-ja.md`（由来）、`THIRD-PARTY.txt`、`falcon_ping.asm` / `falcon_mmio.asm`（Falcon プログラム）、`test_gpuping.c`（ホストテスト）。
