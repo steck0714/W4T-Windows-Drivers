@@ -402,14 +402,28 @@ static void survey(const gp_io *io)
 #define NO_PARTITION    0xffu
 typedef struct { const char *name; uint32_t base, len, partition, en_off, rst_off, bit; } soc_unit;
 static const soc_unit soc_units[] = {
-    { "soc: Host1x",                  0x50000000u, 0x100, NO_PARTITION, 0x10, 0x04, 28 },   /* CLK_OUT_ENB_L / RST_DEVICES_L bit 28 */
     { "soc: display controller A",    0x54200000u, 0x200, 18,           0x10, 0x04, 27 },   /* partition DIS, L bit 27 */
     { "soc: DSI",                     0x54300000u, 0x100, 18,           0x14, 0x08, 16 },   /* DIS, H bit 16 (DSIA) */
+    /* len 0 = log the state only. 12/20 (0.9.1): Host1x passed the power / clock / reset check, answered at +0x0 and +0x4,
+     * then the console froze somewhere in +0x8..+0xff. Do not scan it from the base again; look for the register apertures. */
+    { "soc: Host1x (state only)",     0x50000000u, 0,     NO_PARTITION, 0x10, 0x04, 28 },   /* CLK_OUT_ENB_L / RST_DEVICES_L bit 28 */
 };
 static const struct { const char *name; uint32_t enable, reset; } soc_car[] = {
     { "L", 0x10, 0x04 }, { "H", 0x14, 0x08 }, { "U", 0x18, 0x0c }, { "V", 0x360, 0x358 },
     { "W", 0x364, 0x35c }, { "X", 0x280, 0x28c }, { "Y", 0x298, 0x2a4 },
 };
+
+/* One register per log line BEFORE the read, so a hang names the exact address (scan_block skips zeros and logs only
+ * per 256 bytes; the 12/20 Host1x freeze could not be located that way). Slower, so only for soc units. */
+static void scan_careful(const gp_io *io, uint32_t base, uint32_t len)
+{
+    uint32_t off, v;
+    for (off = 0; off < len; off += 4) {
+        SAY("soc: reading", base + off);
+        v = RD(base + off);
+        if (v) SAY("soc: value", v);
+    }
+}
 
 static void soc_survey(const gp_io *io)
 {
@@ -437,9 +451,11 @@ static void soc_survey(const gp_io *io)
         rst = (RD(CAR_BASE_ADDR + u->rst_off) >> u->bit) & 1u;
         SAY(u->name, u->base);
         SAY("soc: unit power / clock / reset", (on << 8) | (clk << 4) | rst);
-        if (on && clk && !rst) scan_block(io, u->name, u->base, u->len);
+        if (on && clk && !rst && !u->len) SAY("soc: state only, not read", u->base);
+        else if (on && clk && !rst) scan_careful(io, u->base, u->len);
         else SAY("soc: skipped (not powered, not clocked or in reset)", u->base);
     }
+    SAY("soc: done", 0);
 }
 
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)

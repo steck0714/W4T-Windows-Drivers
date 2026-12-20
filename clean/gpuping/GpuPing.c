@@ -121,8 +121,8 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
   Mode = HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_SOC ? "GpuPing 0.9.1 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.1 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.1 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.1 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.1 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.1 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.1 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.1 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.9.1 (go)\r\n" : "GpuPing 0.9.1 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey' or 'soc')\r\n");
+  Emit(Mode == GP_SOC ? "GpuPing 0.9.2 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.2 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.2 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.2 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.2 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.2 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.2 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.2 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.9.2 (go)\r\n" : "GpuPing 0.9.2 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey' or 'soc')\r\n");
   R = gp_run(&Io, Mode, &Boot0);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);
