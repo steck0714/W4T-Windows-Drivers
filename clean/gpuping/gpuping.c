@@ -87,12 +87,14 @@ static const mmio_op fecs_ops[] = {
     { 0x009400, 0 }, { 0x009410, 0 },                                   /* PTIMER TIME_0 / TIME_1: outside graphics, should count */
     { 0x000200, 0 },                                                    /* PMC_ENABLE seen from inside */
     { 0x400100, 0 }, { 0x400500, 0 },                                   /* PGRAPH interrupt / FIFO control, read only */
+    { 0x400080, 0 }, { 0x400088, 0 }, { 0x504038, 0 },                  /* seen non-zero by the host in survey (12/20): window vs host */
 };
 static const mmio_op gpccs_ops[] = {
     { 0x000000, 0 },
     { 0x41a800 | MMIO_WRITE, 0x24681357 }, { 0x41a800, 0 },             /* GPCCS scratch, address as nouveau uses it */
     { 0x502800, 0 }, { 0x502608, 0 },
     { 0x009400, 0 },                                                    /* PTIMER from the per-cluster Falcon */
+    { 0x500380, 0 }, { 0x504038, 0 }, { 0x400080, 0 },                  /* GPC0 / TPC0 / PGRAPH, window vs host */
 };
 
 #define PTIMER_TIME_0   (BAR0 + 0x009400u)    /* free running ns counter, low word */
@@ -331,11 +333,19 @@ static const survey_block survey_blocks[] = {
     { "scan PFIFO (engine disabled)", 0x002000, 0x400, 0 },
     { "scan PBDMA",                   0x040000, 0x200, 0 },
     { "scan PFIFO (engine enabled)",  0x002000, 0x400, PMC_ENABLE_PFIFO },
+    { "scan PBDMA (PFIFO enabled)",   0x040000, 0x200, PMC_ENABLE_PFIFO },   /* 12/20: all errors while PFIFO was off */
     { "scan PRAMIN window",           0x700000, 0x100, PMC_ENABLE_PFIFO },
     { "scan PGRAPH",                  0x400000, 0x400, PMC_ENABLE_GR },
     { "scan GPC broadcast",           0x418000, 0x400, PMC_ENABLE_GR },
     { "scan GPC0",                    0x500000, 0x400, PMC_ENABLE_GR },
     { "scan GPC0 TPC0",               0x504000, 0x400, PMC_ENABLE_GR },
+    { "scan GPC0 TPC1",               0x504800, 0x400, PMC_ENABLE_GR },      /* TPC stride 0x800; GM20B reports 2 TPCs */
+    { "scan PGRAPH (cont.)",          0x400400, 0x400, PMC_ENABLE_GR },
+    { "scan PGRAPH front end",        0x404000, 0x400, PMC_ENABLE_GR },
+    { "scan PGRAPH 0x406000",         0x406000, 0x400, PMC_ENABLE_GR },
+    { "scan PGRAPH 0x407000",         0x407000, 0x400, PMC_ENABLE_GR },
+    { "scan PGRAPH 0x408000",         0x408000, 0x400, PMC_ENABLE_GR },
+    { "scan PFB MMU",                 0x100c00, 0x400, 0 },                  /* 0x100000-0x1003ff were all 0xBADF1100 */
     { "scan copy engine 0",           0x104000, 0x400, 0 },      /* enable bit not confirmed: last on purpose */
     { "scan FBPA",                    0x9a0000, 0x200, 0 },      /* likewise */
 };
@@ -365,6 +375,10 @@ static void survey(const gp_io *io)
     SAY("survey: PTIMER TIME_0 after 1 ms", u0);
     SAY("survey: PTIMER TIME_1 after 1 ms", u1);
     SAY("survey: PTIMER TIME_0 delta", u0 - t0);
+    t0 = RD(PTIMER_TIME_0); US(10000); u0 = RD(PTIMER_TIME_0);
+    SAY("survey: PTIMER TIME_0 delta over 10 ms", u0 - t0);
+    t0 = RD(PTIMER_TIME_0); US(100000); u0 = RD(PTIMER_TIME_0);
+    SAY("survey: PTIMER TIME_0 delta over 100 ms", u0 - t0);
 
     for (i = 0; i < sizeof(survey_blocks) / sizeof(survey_blocks[0]); i++) {
         if (survey_blocks[i].enable != last) {           /* PMC_ENABLE bits this block needs, on top of the saved value */

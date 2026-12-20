@@ -12,7 +12,7 @@ typedef struct {
     int writes, fail_at, forbidden;   /* fail_at: the Nth write is silently dropped */
     uint8_t dvs, ctrl1, ctrl2;
     int gated_release;   /* reset was released while the gate clock was stopped */
-    uint32_t pmc_en, imem[64], dmem[64];
+    uint32_t pmc_en, imem[64], dmem[256];
     uint32_t s409800, s41a800, s502800;   /* GPU scratch registers */
     int ring;           /* set once the enumerate command was written */
     int gr_started, iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
@@ -72,7 +72,7 @@ static uint32_t rd(void *c, uint32_t a)
             case 0x10c: return 0;
             case 0x12c: return (uint32_t)m->falcon_ver;
             case 0x240: return 0;
-            case 0x1c4: return m->dmem[m->dport++ & 63];
+            case 0x1c4: return m->dmem[m->dport++ & 255];
             }
             return 0;
         }
@@ -109,7 +109,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x5710a184: assert(m->iport < 64); m->imem[m->iport++] = v; break;
     case 0x5710a188: assert(v == 0); break;
     case 0x5710a1c0: m->dport = 0; break;
-    case 0x5710a1c4: m->dmem[m->dport++ & 63] = v; break;
+    case 0x5710a1c4: m->dmem[m->dport++ & 255] = v; break;
     case 0x5710a10c: case 0x5710a104: break;
     case 0x5710a100:
         assert(v == 2 && m->iport == 64);
@@ -233,10 +233,10 @@ int main(void)
     assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 1 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
     m = initial;
     assert(run(&m, GP_RING, &b) == GP_OK && m.ring && m.gr_started == 2 && same_state(&m) && !m.forbidden); n++;
-    m = initial;
+    m = initial; m.lenient = 1;
     assert(run(&m, GP_MMIO, &b) == GP_OK && m.s409800 == 0x57344321u && m.s502800 == 0x13572468u &&
            m.s41a800 == 0x24681357u && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden); n++;
-    m = initial; m.secure_block = 1;
+    m = initial; m.secure_block = 1; m.lenient = 1;
     assert(run(&m, GP_MMIO, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
     m = initial; m.lenient = 1;
     assert(run(&m, GP_SURVEY, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started); n++;
