@@ -1,4 +1,4 @@
-# GpuPing 0.9 仕様書（コマンドと出力の読み方）
+# GpuPing 0.9.1 仕様書（コマンドと出力の読み方）
 
 Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
 実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
@@ -87,6 +87,7 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 - [x] 未実装 / 無効の読み出しはバスを止めずにエラー値で返る（dump）
 
 ### 未確認（次に実機で取るもの）
+- [ ] 0.9.1 で足した項目: PTIMER の 10 / 100 ms 測定（tick 幅）、PFIFO 有効時の PBDMA、PFB MMU（`0x100c00`）、GPC0 TPC1、PGRAPH の続きとフロントエンド周辺、mmio の窓とホストの照合の追加分
 - [x] `mmio`: FECS / GPCCS から GR レジスタを読み書きできる（GR の外は Falcon 経由だと `0xBADF1100`）
 - [x] `survey`: PTIMER は進む、PGRAPH / GPC0 / TPC0 は読める、PFIFO は有効にすると一部読める、固まらない。PFB / MC / CE / FBPA は `0xBADF1100` のまま
 - [ ] 同じ手順の繰り返し実行（2 回目以降も `restore` が通るか）、電源・充電状態を変えた場合
@@ -96,6 +97,10 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 - [ ] UEFI のフルビルドと QEMU の拒否確認（Actions の `build-gpuping`）。この環境では未実施
 
 ### 次に調べたい候補（未実装・未試験）
+- [ ] PFB / コピーエンジン / FBPA が全て `0xBADF1100` の理由（有効化ビット、クロック、MC 側の設定）。フレームバッファ側が読めないままだと、メモリを使う段階に進めない
+- [ ] PRAMIN 窓（`0xFFFFFFFF`）の設定と書き込み → 読み戻し。**窓の向き先次第でシステムメモリを書き換えるので、窓の仕様確認が先**
+- [ ] 保護レジスタ（コンテキスト切り替え用）への書き込みが FECS / GPCCS から通るか（読み取りだけでは分からない）
+- [ ] PTIMER の tick 幅の校正（ARM の汎用タイマーとの比較）、PCLOCK（`0x137004` ほか）と GPU クロックの関係
 - [ ] SCTL = `0x00003000`（全 Falcon で同じ）の意味と、保護モード（署名付きファーム）に入れるか。観測だけで、解釈は未確認
 - [ ] PRAMIN / インスタンスブロックへの**書き込み**を伴う試験（今は読み取りのみ）。MMU、FIFO、DMA 経由の Falcon ロードの前提
 - [ ] 割り込み: GPU の IRQ 番号（Linux の gk20a は 2 本）と、ACPI の `SWITCH_ERISTA_GPU_IRQ`（現在 off、未試験）との整合
