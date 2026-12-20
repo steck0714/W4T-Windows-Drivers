@@ -392,6 +392,56 @@ static void survey(const gp_io *io)
     SAY("survey: PMC_ENABLE restored", RD(PMC_ENABLE));
 }
 
+/* ---- soc: the units around the GPU that rendering needs (display, Host1x, memory controller) ---------------------
+ * Read only, and the GPU is not powered. Registers of a unit are read only if its power partition is on, its clock is
+ * enabled and its reset is released; otherwise the state is logged and the unit is skipped (an unclocked Tegra unit
+ * can hang the CPU). Add a unit with one line of soc_units[]. Partition numbers follow Linux tegra powergate (T210);
+ * clock / reset bits follow Linux clk-tegra210. Neither table has been checked on this console before 0.9.1. */
+#define PMC_PWRGATE_STATUS 0x7000e438u
+#define CAR_BASE_ADDR   0x60006000u
+#define NO_PARTITION    0xffu
+typedef struct { const char *name; uint32_t base, len, partition, en_off, rst_off, bit; } soc_unit;
+static const soc_unit soc_units[] = {
+    { "soc: Host1x",                  0x50000000u, 0x100, NO_PARTITION, 0x10, 0x04, 28 },   /* CLK_OUT_ENB_L / RST_DEVICES_L bit 28 */
+    { "soc: display controller A",    0x54200000u, 0x200, 18,           0x10, 0x04, 27 },   /* partition DIS, L bit 27 */
+    { "soc: DSI",                     0x54300000u, 0x100, 18,           0x14, 0x08, 16 },   /* DIS, H bit 16 (DSIA) */
+};
+static const struct { const char *name; uint32_t enable, reset; } soc_car[] = {
+    { "L", 0x10, 0x04 }, { "H", 0x14, 0x08 }, { "U", 0x18, 0x0c }, { "V", 0x360, 0x358 },
+    { "W", 0x364, 0x35c }, { "X", 0x280, 0x28c }, { "Y", 0x298, 0x2a4 },
+};
+
+static void soc_survey(const gp_io *io)
+{
+    uint32_t pg = RD(PMC_PWRGATE_STATUS), i, on, clk, rst;
+
+    SAY("soc: PMC PWRGATE_STATUS (bit n = partition n on)", pg);
+    SAY("soc: partition 18 DIS (display)", (pg >> 18) & 1u);
+    SAY("soc: partition 19 DISB", (pg >> 19) & 1u);
+    SAY("soc: partition 17 SOR", (pg >> 17) & 1u);
+    SAY("soc: partition 23 VIC", (pg >> 23) & 1u);
+    SAY("soc: partition 25 NVDEC", (pg >> 25) & 1u);
+    SAY("soc: partition 26 NVJPG", (pg >> 26) & 1u);
+    SAY("soc: partition 2 VENC", (pg >> 2) & 1u);
+    SAY("soc: partition 1 3D (GPU)", (pg >> 1) & 1u);
+    for (i = 0; i < sizeof(soc_car) / sizeof(soc_car[0]); i++) {
+        SAY(soc_car[i].name, 0);                                     /* which CAR bank the next two lines are */
+        SAY("soc: CAR clock enable", RD(CAR_BASE_ADDR + soc_car[i].enable));
+        SAY("soc: CAR reset (1 = held)", RD(CAR_BASE_ADDR + soc_car[i].reset));
+    }
+    scan_block(io, "soc: memory controller", 0x70019000u, 0x200);
+    for (i = 0; i < sizeof(soc_units) / sizeof(soc_units[0]); i++) {
+        const soc_unit *u = &soc_units[i];
+        on = u->partition == NO_PARTITION ? 1u : (pg >> u->partition) & 1u;
+        clk = (RD(CAR_BASE_ADDR + u->en_off) >> u->bit) & 1u;
+        rst = (RD(CAR_BASE_ADDR + u->rst_off) >> u->bit) & 1u;
+        SAY(u->name, u->base);
+        SAY("soc: unit power / clock / reset", (on << 8) | (clk << 4) | rst);
+        if (on && clk && !rst) scan_block(io, u->name, u->base, u->len);
+        else SAY("soc: skipped (not powered, not clocked or in reset)", u->base);
+    }
+}
+
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
 {
     uint8_t id, vout, dvs, ctrl1, ctrl2, gpio, ame;
@@ -403,6 +453,7 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
     v = RD(HIDREV);
     SAY("HIDREV", v);
     if ((v & 0xfff0u) != 0x2110u) return GP_WRONG_SOC;
+    if (mode == GP_SOC) { soc_survey(io); return GP_OK; }   /* reads only, the GPU stays off */
     if (!(RD(RST_X) & GPU_RST) || !(RD(GPU_RG_CNTRL) & 1u)) return GP_NOT_IDLE;
     if (!(RD(CLK_ENB_H) & (1u << 15))) return GP_CLOCK_OFF;
     if (io->i2c_read(io->ctx, RAIL, RAIL_ID1, &id) || io->i2c_read(io->ctx, RAIL, RAIL_VOUT, &vout) ||

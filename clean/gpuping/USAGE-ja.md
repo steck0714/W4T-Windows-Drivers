@@ -20,6 +20,7 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 
 | 引数 | 何をするか | 書き込み（電源操作以外） | 実機結果 |
 |---|---|---|---|
+| `soc` | **GPU に電源を入れずに**、描画まわりの SoC 側（電源パーティション、CAR のクロック / リセット、メモリコントローラ、Host1x、表示コントローラ A、DSI）を読み取りだけで記録。電源・クロックが入っていない / リセット中のユニットは読まずに状態だけ記録する | なし（書き込みゼロ） | **未実行**（0.9.1 で追加） |
 | `survey` | ring の後、`survey_blocks[]` の領域を読み取りで走査。PTIMER を 1 ms 空けて 2 回読む | PMC_ENABLE の PFIFO / GR ビット（終了時に復元） | OK（2026-12-19、0.9） |
 | `mmio` | ring の後、FECS / GPCCS の自作プログラム（`falcon_mmio.asm`）に GPU レジスタを読み書きさせ、CPU の直接読み値と並べて記録 | CC_SCRATCH（`0x409800` `0x502800` `0x41a800`）のみ | OK（2026-12-19、0.9） |
 | `ring` | PRI リング初期化 → `fecs` と同じ | リング関連（`privring.c`） | OK（12/13, 12/19） |
@@ -72,7 +73,8 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
   Falcon 経由と直接読みが一致するか、`MMIO_CTRL` の bit31（保留）が残らないか、で判断する。末尾の `CAPS read by the program` と `by the host` の一致が窓のアドレッシング自己確認。
 - `survey` は各ブロックの先頭アドレスを `scan ...` の行で先に出す。`PTIMER TIME_0 delta` が 0 以外なら GPU 側のクロックが動いている。
 
-## 7. 領域を足すには（`survey` / `mmio`）
+## 7. 領域を足すには（`survey` / `mmio` / `soc`）
+- `soc`: `gpuping.c` の `soc_units[]` に 1 行（名前、ベースアドレス、長さ、電源パーティション番号、CAR のクロック / リセットのオフセットとビット）。表示の行は `soc: CAR bank` の見出し（L / H / U / V / W / X / Y）の次の 2 行がクロック有効とリセットの値。
 - `survey`: `gpuping.c` の `survey_blocks[]` に 1 行（`{ 名前, BOOT_0 からのオフセット, 長さ, 必要な PMC_ENABLE ビット }`）。固まる可能性があるものは末尾へ。
 - `mmio`: `fecs_ops[]` / `gpccs_ops[]` に `{ オフセット, 0 }`（書き込みは `| MMIO_WRITE` と値。CC_SCRATCH 以外には書かないこと）。
 - 足したらホストテスト `clean/gpuping/build.sh`（または `gcc ... test_gpuping.c`）を通す。テストのモデルは未知の領域を拒否するので、`lenient` の扱いも確認する。
@@ -87,6 +89,7 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 - [x] 未実装 / 無効の読み出しはバスを止めずにエラー値で返る（dump）
 
 ### 未確認（次に実機で取るもの）
+- [ ] `soc`（0.9.1 で追加）: 実機で固まらないか、電源 / クロック / リセットの表（`soc_units[]`、パーティション番号とビット位置は Linux の記述に基づく。この機体では未確認）が正しいか、UEFI が表示中の表示コントローラ A / DSI / Host1x が「動作中」と読めるか
 - [ ] 0.9.1 で足した項目: PTIMER の 10 / 100 ms 測定（tick 幅）、PFIFO 有効時の PBDMA、PFB MMU（`0x100c00`）、GPC0 TPC1、PGRAPH の続きとフロントエンド周辺、mmio の窓とホストの照合の追加分
 - [x] `mmio`: FECS / GPCCS から GR レジスタを読み書きできる（GR の外は Falcon 経由だと `0xBADF1100`）
 - [x] `survey`: PTIMER は進む、PGRAPH / GPC0 / TPC0 は読める、PFIFO は有効にすると一部読める、固まらない。PFB / MC / CE / FBPA は `0xBADF1100` のまま

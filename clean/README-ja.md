@@ -31,6 +31,7 @@ EHCI では USB 3 の速度は出ません（USB 2.0 まで）。
 9. `GpuPing.efi ring` … GPU 内部のレジスタ網を初期化してから `fecs` と同じことをする（GPCCS に届くかの確認）。
 10. `GpuPing.efi mmio` … リング初期化後、FECS と GPCCS の自作プログラム（`falcon_mmio.asm`）から GPU のレジスタを
     読み書きし、CPU から直接読んだ値と並べて記録する。書き込みは作業用の CC_SCRATCH だけ。
+12. `GpuPing.efi soc` … GPU に電源を入れず、描画まわりの SoC 側（電源パーティション、クロック / リセット、MC、Host1x、表示コントローラ A、DSI）を読み取りだけで記録する（0.9.1 で追加。実機は未実行）。
 11. `GpuPing.efi survey` … リング初期化後、PTIMER（1 ms 空けて 2 回）、PRI リング、PBUS、PFB、LTC、PFIFO、PBDMA、PGRAPH、GPC0 を
     読み取りだけで走査する（0.9 で追加。実機は未実行）。`PMC_ENABLE` は最後に戻す。
    実行のたびにログは上書きされるので、次を実行する前に `\GpuPing.txt` を別名で控える。

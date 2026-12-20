@@ -17,11 +17,12 @@ typedef struct {
     int ring;           /* set once the enumerate command was written */
     int gr_started, iport, dport, stopped, started, falcon_ver, secure_block;   /* secure_block: refuses to run our code */
     uint32_t timer;     /* PTIMER model: advances on every read */
+    uint32_t pg, en_l, rst_l, rst_h;   /* soc: power gates, CAR L enable, reset L / H */
     int lenient;        /* survey: unknown register blocks read as 0 */
 } model;
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, lenient */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -40,9 +41,28 @@ static uint32_t rd(void *c, uint32_t a)
     case 0x6000667c: return m->pllp;
     case 0x7000e6d4: return m->clamp;
     case 0x70019970: case 0x70019974: return 0;
+    case 0x7000e438: return m->pg;
+    case 0x60006004: return m->rst_l;
+    case 0x60006008: return m->rst_h;
+    case 0x60006010: return m->en_l;
+    case 0x6000600c: case 0x60006018: case 0x60006358: case 0x6000635c: case 0x60006360: case 0x60006364:
+    case 0x60006298: case 0x600062a4: return 0;
     case 0x57000000:   /* touching the GPU unpowered / clamped / in reset would hang a real console */
         if (!powered(m) || m->clamp || (m->rst_x & (1u << 24)) || !(m->clk_x & (1u << 24))) m->forbidden++;
         return m->boot0;
+    }
+    if (a >= 0x70019000 && a < 0x70019200) return 0;                                     /* memory controller: always on */
+    if (a >= 0x50000000 && a < 0x50000100) {                                             /* Host1x: L28 */
+        if (!((m->en_l >> 28) & 1) || ((m->rst_l >> 28) & 1)) m->forbidden++;
+        return 0;
+    }
+    if (a >= 0x54200000 && a < 0x54200200) {                                             /* display A: DIS + L27 */
+        if (!((m->pg >> 18) & 1) || !((m->en_l >> 27) & 1) || ((m->rst_l >> 27) & 1)) m->forbidden++;
+        return 0;
+    }
+    if (a >= 0x54300000 && a < 0x54300100) {                                             /* DSI: DIS + H16 */
+        if (!((m->pg >> 18) & 1) || !((m->clk_h >> 16) & 1) || ((m->rst_h >> 16) & 1)) m->forbidden++;
+        return 0;
     }
     if (a >= 0x57000000 && a < 0x58000000) {
         if (!powered(m) || (m->rst_x & (1u << 24))) m->forbidden++;
@@ -242,6 +262,17 @@ int main(void)
     assert(run(&m, GP_SURVEY, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started); n++;
     m = initial; m.boot0 = 0x13000000u; m.lenient = 1;
     assert(run(&m, GP_SURVEY, &b) == GP_OK && !m.ring && same_state(&m)); n++;
+    /* soc: nothing is written; gated units are skipped, never read */
+    m = initial; m.pg = 1u << 18; m.en_l = (1u << 27) | (1u << 28); m.clk_h |= 1u << 16;
+    assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden && same_state(&m)); n++;
+    m = initial; m.pg = 1u << 18; m.en_l = 1u << 27;                       /* Host1x clock off */
+    assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
+    m = initial; m.pg = 0; m.en_l = (1u << 27) | (1u << 28); m.clk_h |= 1u << 16;   /* display partition off */
+    assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
+    m = initial; m.pg = 1u << 18; m.en_l = (1u << 27) | (1u << 28); m.rst_l = 1u << 27; m.clk_h |= 1u << 16; m.rst_h = 1u << 16;   /* held in reset */
+    assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
+    m = initial; m.hidrev = 0x00022217;
+    assert(run(&m, GP_SOC, &b) == GP_WRONG_SOC && m.writes == 0); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }
