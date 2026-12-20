@@ -410,6 +410,7 @@ static const soc_unit soc_units[] = {
     { "soc: DSI",                     0x54300000u, 0x100, 18,           0x14, 0x08, 16 },   /* DIS, H bit 16 (DSIA) */
     /* 0.9.3: more display / video units. Partition numbers and CAR bits are from memory of Linux clk-tegra210 / powergate
      * (T210) and NOT checked on this console: DC-B L26, DSIB U18, VIC V18, SOR0 V22, SOR1 V23, NVDEC W2, NVJPG W3.
+     * The reset numbers in Linux's tegra210.dtsi (26, 82, 178, 182, 183, 194, 195) agree with these bit positions.
      * They only decide whether a unit is read at all; a wrong bit can mark a gated unit as on, and every register
      * is logged before it is read, so the last "soc: reading" line names a hang. Put the least certain units last. */
     { "soc: display controller B",    0x54240000u, 0x100, 19,           0x10, 0x04, 26 },
@@ -439,6 +440,15 @@ static void scan_careful(const gp_io *io, uint32_t base, uint32_t len)
         if (v) SAY("soc: value", v);
     }
 }
+
+/* Host1x, 0.9.3: single registers only, never a range. Linux (drivers/gpu/host1x, host1x05 = Tegra210) puts the sync
+ * registers at base + sync_offset 0x2100 and channel N at base + N * 0x4000; the 12/20 freeze was inside channel 0
+ * (+0x8..+0xff). Offsets below: CMDPROC_STOP 0xac, USEC_CLK 0x1a4, CTXSW_TIMEOUT_CFG 0x1a8, IP_BUSY_TIMEOUT 0x1bc,
+ * SYNCPT_BASE(0) 0x600, SYNCPT(0..3) 0xf80..0xf8c, all + 0x2100. Only facts (addresses) were taken from Linux. */
+static const uint32_t host1x_probe[] = {
+    0x500021acu, 0x500022a4u, 0x500022a8u, 0x500022bcu, 0x50002700u,
+    0x50003080u, 0x50003084u, 0x50003088u, 0x5000308cu,
+};
 
 static void soc_survey(const gp_io *io)
 {
@@ -470,6 +480,15 @@ static void soc_survey(const gp_io *io)
         else if (on && clk && !rst) scan_careful(io, u->base, u->len);
         else SAY("soc: skipped (not powered, not clocked or in reset)", u->base);
     }
+    clk = (RD(CAR_BASE_ADDR + 0x10) >> 28) & 1u;
+    rst = (RD(CAR_BASE_ADDR + 0x04) >> 28) & 1u;
+    SAY("soc: Host1x sync registers (single reads)", 0x50002100u);
+    if (clk && !rst) {
+        for (i = 0; i < sizeof(host1x_probe) / sizeof(host1x_probe[0]); i++) {
+            SAY("soc: reading", host1x_probe[i]);
+            SAY("soc: value", RD(host1x_probe[i]));
+        }
+    } else SAY("soc: skipped (not clocked or in reset)", 0x50002100u);
     SAY("soc: done", 0);
 }
 

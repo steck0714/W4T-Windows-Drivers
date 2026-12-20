@@ -52,7 +52,7 @@ static uint32_t rd(void *c, uint32_t a)
         return m->boot0;
     }
     if (a >= 0x70019000 && a < 0x70019200) return 0;                                     /* memory controller: always on */
-    if (a >= 0x50000000 && a < 0x50000100) {                                             /* Host1x: L28 */
+    if (a >= 0x50000000 && a < 0x50034000) {                                             /* Host1x: L28 */
         if (!((m->en_l >> 28) & 1) || ((m->rst_l >> 28) & 1)) m->forbidden++;
         return 0;
     }
@@ -62,6 +62,10 @@ static uint32_t rd(void *c, uint32_t a)
     }
     if (a >= 0x54300000 && a < 0x54300100) {                                             /* DSI: DIS + H16 */
         if (!((m->pg >> 18) & 1) || !((m->clk_h >> 16) & 1) || ((m->rst_h >> 16) & 1)) m->forbidden++;
+        return 0;
+    }
+    if (a >= 0x54240000 && a < 0x54600000) {                                             /* DC-B, VIC, NVDEC, ...: model keeps them gated */
+        m->forbidden++;
         return 0;
     }
     if (a >= 0x57000000 && a < 0x58000000) {

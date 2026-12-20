@@ -118,3 +118,4 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 `RESULTS-ja.md`（実機結果）、`logs/`（生ログ、日付ごと）、`../PROVENANCE-ja.md`（由来）、`THIRD-PARTY.txt`、`falcon_ping.asm` / `falcon_mmio.asm`（Falcon プログラム）、`test_gpuping.c`（ホストテスト）。
 - [ ] `soc`（0.9.3 で追加）: 表示コントローラ B、DSI-B、VIC、NVDEC、NVJPG、SOR0 / SOR1。電源パーティションと CAR のビット（DC-B L26、DSIB U18、VIC V18、SOR0 V22、SOR1 V23、NVDEC W2、NVJPG W3）は記憶に基づくもので未確認。ゲートが OFF なら読まずに状態だけ記録される。固まったら最後の `soc: reading` が位置。
 - [ ] `survey`（0.9.3 で追加）: GPC0 の `0x500400` `0x502000` `0x502400`、TPC0 の `0x504400`。
+- [ ] Host1x の同期レジスタ 9 か所の単独読み（0.9.3）。チャンネル領域（`0x50000000`〜）は読まない。
