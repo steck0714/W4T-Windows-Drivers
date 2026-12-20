@@ -340,6 +340,10 @@ static const survey_block survey_blocks[] = {
     { "scan GPC0",                    0x500000, 0x400, PMC_ENABLE_GR },
     { "scan GPC0 TPC0",               0x504000, 0x400, PMC_ENABLE_GR },
     { "scan GPC0 TPC1",               0x504800, 0x400, PMC_ENABLE_GR },      /* TPC stride 0x800; GM20B reports 2 TPCs */
+    { "scan GPC0 (0x500400)",         0x500400, 0x400, PMC_ENABLE_GR },      /* 0.9.3: more of the GPC0 unit */
+    { "scan GPC0 (0x502000)",         0x502000, 0x400, PMC_ENABLE_GR },
+    { "scan GPC0 (0x502400)",         0x502400, 0x400, PMC_ENABLE_GR },
+    { "scan GPC0 TPC0 (0x504400)",    0x504400, 0x400, PMC_ENABLE_GR },
     { "scan PGRAPH (cont.)",          0x400400, 0x400, PMC_ENABLE_GR },
     { "scan PGRAPH front end",        0x404000, 0x400, PMC_ENABLE_GR },
     { "scan PGRAPH 0x406000",         0x406000, 0x400, PMC_ENABLE_GR },
@@ -404,6 +408,17 @@ typedef struct { const char *name; uint32_t base, len, partition, en_off, rst_of
 static const soc_unit soc_units[] = {
     { "soc: display controller A",    0x54200000u, 0x200, 18,           0x10, 0x04, 27 },   /* partition DIS, L bit 27 */
     { "soc: DSI",                     0x54300000u, 0x100, 18,           0x14, 0x08, 16 },   /* DIS, H bit 16 (DSIA) */
+    /* 0.9.3: more display / video units. Partition numbers and CAR bits are from memory of Linux clk-tegra210 / powergate
+     * (T210) and NOT checked on this console: DC-B L26, DSIB U18, VIC V18, SOR0 V22, SOR1 V23, NVDEC W2, NVJPG W3.
+     * They only decide whether a unit is read at all; a wrong bit can mark a gated unit as on, and every register
+     * is logged before it is read, so the last "soc: reading" line names a hang. Put the least certain units last. */
+    { "soc: display controller B",    0x54240000u, 0x100, 19,           0x10, 0x04, 26 },
+    { "soc: DSI-B",                   0x54400000u, 0x100, 19,           0x18, 0x0c, 18 },
+    { "soc: VIC",                     0x54340000u, 0x100, 23,           0x360, 0x358, 18 },
+    { "soc: NVDEC",                   0x54480000u, 0x100, 25,           0x364, 0x35c, 2 },
+    { "soc: NVJPG",                   0x54380000u, 0x100, 26,           0x364, 0x35c, 3 },
+    { "soc: SOR0",                    0x54540000u, 0x100, 17,           0x360, 0x358, 22 },
+    { "soc: SOR1",                    0x54580000u, 0x100, 17,           0x360, 0x358, 23 },
     /* len 0 = log the state only. 12/20 (0.9.1): Host1x passed the power / clock / reset check, answered at +0x0 and +0x4,
      * then the console froze somewhere in +0x8..+0xff. Do not scan it from the base again; look for the register apertures. */
     { "soc: Host1x (state only)",     0x50000000u, 0,     NO_PARTITION, 0x10, 0x04, 28 },   /* CLK_OUT_ENB_L / RST_DEVICES_L bit 28 */
