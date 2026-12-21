@@ -203,6 +203,7 @@ if [ $HAYATO_EXTRAS = 1 ] || [ $HAYATO_TOUCH = 1 ]; then
 fi
 
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
+python3 -I "$HERE/tools/bds_reconnect.py" NintendoSwitchPkg   # drivers connected again after board init, before the boot menu
 if [ $GPU_PROBE = 1 ]; then python3 -I "$HERE/tools/gpu_probe.py" NintendoSwitchPkg; fi
 python3 -I "$HERE/tools/storage_xfer.py" NintendoSwitchPkg   # StorageXfer.efi: pick/copy files between SD/USB/HDD/SSD volumes
 
