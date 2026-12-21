@@ -43,6 +43,7 @@ if [ $rc -eq 0 ]; then pass=$((pass+1)); echo "PASS tools/check_dsdt_compile.py"
 python3 -I tools/build/tests/test_build_tools.py >"$tmp/o" 2>&1 && { pass=$((pass+1)); echo "PASS tools/build/tests/test_build_tools.py"; } || { fail=$((fail+1)); echo "FAIL tools/build/tests/test_build_tools.py"; grep FAIL "$tmp/o" | head -8; }
 python3 -I tools/ci/tests/test_fw_bundle.py >"$tmp/o" 2>&1 && { pass=$((pass+1)); echo "PASS tools/ci/tests/test_fw_bundle.py"; } || { fail=$((fail+1)); echo "FAIL tools/ci/tests/test_fw_bundle.py"; grep FAIL "$tmp/o" | head -8; }
 python3 -I tools/ci/tests/test_verify_build.py >"$tmp/o" 2>&1 && { pass=$((pass+1)); echo "PASS tools/ci/tests/test_verify_build.py"; } || { fail=$((fail+1)); echo "FAIL tools/ci/tests/test_verify_build.py"; grep -E "FAIL|Error" "$tmp/o" | head -8; }
+python3 -I tools/ci/tests/test_filter_inf.py >"$tmp/o" 2>&1 && { pass=$((pass+1)); echo "PASS tools/ci/tests/test_filter_inf.py"; } || { fail=$((fail+1)); echo "FAIL tools/ci/tests/test_filter_inf.py"; grep -E "FAIL|Error" "$tmp/o" | head -8; }
 # UEFI / EDK II side (uefi/): hand-off logic model test + syntax-only compile against a header shim,
 # and agreement with the Windows TegraGpu power backends. No EDK II or hardware needed.
 run uefi/tests/gpu_handoff/run.sh sh run.sh

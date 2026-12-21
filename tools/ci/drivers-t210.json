@@ -20,7 +20,8 @@
     "includes": ["km\\netcx\\kmdf\\adapter\\2.2", "shared\\netcx\\shared\\1.0", "km\\wificx\\1.0"],
     "libs": ["{KMLIB}\\netcx\\kmdf\\adapter\\2.2\\netadaptercxstub.lib", "{KMLIB}\\wificx\\1.0\\wificxstub.lib", "{KMLIB}\\ndis.lib"] },
   { "name": "switchdisplay",  "kit": "Switch-Display",     "dir": "SwitchDisplay",     "sources": ["src/switchdisplay.c"],       "inf": "switchdisplay.inf", "optional": true,
-    "wdk": "10.0.26100.0", "ntddi": "0x0A00000C", "wdm": true, "libs": ["displib.lib", "libcntpr.lib"] },
+    "wdk": "10.0.26100.0", "ntddi": "0x0A00000C", "wdm": true, "libs": ["displib.lib", "libcntpr.lib"],
+    "inf_drop_sections": ["SwDisp_UmdCopy", "SwDisp_DxvkCopy"] },
   { "name": "switchgpu",      "kit": "Switch-Gpu",         "dir": "SwitchGpu",         "sources": ["src/switchgpu.c"],           "inf": "switchgpu.inf", "optional": true,
     "includes": ["..\\10.0.26100.0\\shared"] }
 ]

@@ -75,6 +75,15 @@ function Invoke-One($d, [bool]$relaxed, [string]$log) {
     Sources = @($d.sources | ForEach-Object { Join-Path $dir $_ })
   }
   if ($d.inf)      { $p.Inf = Join-Path $dir $d.inf }
+  # CI has no user-mode half for some drivers: package a copy of the INF that does not name it (display-only).
+  if ($d.inf -and $d.inf_drop_sections) {
+    $filtered = Join-Path $OutRoot "inf\$($d.name)\$($d.inf)"
+    $fargs = @((Join-Path $PSScriptRoot 'filter_inf.py'), $p.Inf, $filtered)
+    foreach ($s in $d.inf_drop_sections) { $fargs += @('--drop-section', $s) }
+    & python @fargs
+    if ($LASTEXITCODE -ne 0) { throw "$($d.name): filter_inf.py failed" }
+    $p.Inf = $filtered
+  }
   if ($d.libs)     { $p.Libs = @($d.libs | ForEach-Object { $_ -replace '\{KMLIB\}', $kmlib }) }
   if ($d.wdm)      { $p.Wdm = $true }
   if ($d.kmdf)     { $p.KmdfVersion = $d.kmdf }
