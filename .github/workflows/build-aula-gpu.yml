@@ -1,6 +1,6 @@
 # Switch OLED (HEG-001, T214/Aula) TegraGpu bring-up driver. UNTESTED workflow: written without running it.
 # Derived from build-lite-gpu.yml. NOTE: there is NO Aula-specific GPU design in this repo. This builds the SAME TegraGpu sources as the
-# Lite, from the OLED's own copy (drivers/t214-aula/TegraGpu, started from drivers/t214-hoag/TegraGpu, ACPI\SWOA0F01). Only the Lite has a physical test of them; nothing says the OLED board, power
+# Lite, from the OLED's own copy (drivers/t214-aula/drivers/TegraGpu, started from drivers/t214-hoag/TegraGpu, ACPI\SWOA0F01). Only the Lite has a physical test of them; nothing says the OLED board, power
 # and ACPI wiring match (drivers/t214-aula/README.md, 'Lite との分離ルール'). The result is a packaging of the same code in the
 # windows-switch agent\gpu layout that w64.cmd (:gpu) installs - experimental, not verified on an OLED console. No host job: the Lite build.py has no --host-only mode here.
 # SwitchFan: NOT built for the OLED, on purpose. drivers/t214-aula/README.md ('Lite との分離ルール') forbids the Lite SwitchFan
@@ -32,7 +32,7 @@ on:
     inputs:
       firmware_url: { description: "URL of the firmware zip (optional)", required: false, default: "" }
   push:
-    paths: ['drivers/t214-aula/TegraGpu/**', 'tools/ci/mesa-switch-woa.rev', '.github/workflows/build-aula-gpu.yml']
+    paths: ['drivers/t214-aula/drivers/TegraGpu/**', 'tools/ci/mesa-switch-woa.rev', '.github/workflows/build-aula-gpu.yml']
 
 
 jobs:
@@ -100,7 +100,7 @@ jobs:
         shell: pwsh
         run: |
           $inc = "${env:ProgramFiles(x86)}\Windows Kits\10\Include\10.0.19041.0"
-          $bargs = @('drivers\t214-aula\TegraGpu\tools\build.py','--mesa','mesa-switch','--wdk-include',$inc,'--sdk-include',$inc,'--out','build\gpu')
+          $bargs = @('drivers\t214-aula\drivers\TegraGpu\tools\build.py','--mesa','mesa-switch','--wdk-include',$inc,'--sdk-include',$inc,'--out','build\gpu')
           $bargs += '--probe','--keep-fan','--render'   # --keep-fan: no SwitchFan bridge here (see header note)   # the package never contains firmware; it is placed afterwards by fwfetch
           if ($env:HAVE_FW) { $bargs += @('--gr-firmware',$env:GPU_FW,'--acr-firmware',$env:GPU_FW) }  # only for host-side checks
           python @bargs

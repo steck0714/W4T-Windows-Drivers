@@ -11,7 +11,7 @@
     この ID 変更と W4T の組み合わせは実機未確認。
 
 ## 有機EL(Aula)の GPU
-- `drivers/t214-aula/TegraGpu/` を新設(`drivers/t214-hoag/TegraGpu` の複製)。`build-aula-gpu.yml` はここをビルドする。
+- `drivers/t214-aula/drivers/TegraGpu/` を新設(`drivers/t214-hoag/TegraGpu` が元。Lite専用のSwitchFan本体・INF、試験用スクリプト、性能チェックは除いた)。`build-aula-gpu.yml` はここをビルドする。
   実機未確認。Aula 専用の設計変更はまだ無い。
 
 ## Erista 内の Aula コード
