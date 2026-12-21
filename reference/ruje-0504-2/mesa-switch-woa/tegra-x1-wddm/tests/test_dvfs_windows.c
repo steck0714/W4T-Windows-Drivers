@@ -224,17 +224,15 @@ static NTSTATUS FASTCALL DvfsCallDriver(PDEVICE_OBJECT dev,PIRP irp)
         {op->value=model.emc_failed==model.emc_vote?model.emc_ack:model.emc_vote;status=model.vote_status;}
     else if(op->reg==TG_GPU_PMIC_REPORT_EMC_ABI){CHECK(op->write==1 && op->value==TG_GPU_EMC_VOTE_ABI);}
     else if(op->reg==TG_GPU_PMIC_REPORT_EMC_ACK){
-        CHECK(op->write==1 && model.gate_depth && !queue.Current.Engine && !engine.Channel.referenced);
+        CHECK(op->write==1 && !model.gate_depth && !queue.Current.Engine && !engine.Channel.referenced);
         CHECK(op->value==model.emc_vote && hardware.Clock.running &&
               250000u+5000u*model.rail>=TG_GPU_EMC_VOTE_UV(op->value));
         model.emc_ack=op->value;
     }
     else if(op->reg==TG_GPU_PMIC_REPORT_EMC_FAILURE){
         CHECK(op->write==1 && op->value==model.emc_vote);
-        if(!model.gate_depth) {
-            CHECK(hardware.Dvfs.EmcFailedWord==op->value);
-            CHECK(hardware.Dvfs.EmcVoteWord==hardware.Dvfs.EmcAckWord);
-        }
+        CHECK(!model.gate_depth && hardware.Dvfs.EmcFailedWord==op->value);
+        CHECK(hardware.Dvfs.EmcVoteWord==hardware.Dvfs.EmcAckWord);
         ++model.emc_failure_reports;
         status=model.emc_report_status;
         if(NT_SUCCESS(status) || model.emc_report_applied_before_error) {
@@ -965,7 +963,9 @@ void start(void)
         TgGpuDvfsAttach(&hardware,&platform,&queue);
         CHECK(hardware.Dvfs.Configured==1 && hardware.Dvfs.BootKhz==boot_khz && !model.gate_depth);
         model.qpc_ticks+=1100000ULL;
-        CHECK(TgGpuDvfsStep(&hardware,&queue,FALSE)==(failure?STATUS_CANCELLED:STATUS_IO_TIMEOUT));
+        /* A gate held past the one-second wait by another owner defers the
+         * step; only Stop ends it. Neither reaches the PMIC or the PLL. */
+        CHECK(TgGpuDvfsStep(&hardware,&queue,FALSE)==(failure?STATUS_CANCELLED:STATUS_SUCCESS));
         CHECK(model.pmic_writes==before_gate_writes && !model.gate_depth && hardware.Clock.target_khz==460800u);
     }
     gate_wait_status=STATUS_SUCCESS;queue.Stop.Header.SignalState=0;
@@ -1071,8 +1071,12 @@ void start(void)
     model.qpc_ticks+=300000ULL;
     model.stop_on_gate=true;
     UINT writes_before_stop=model.pmic_writes;
+    const ULONG khz_before_stop=hardware.Clock.target_khz;
     CHECK(TgGpuDvfsStep(&hardware,&queue,FALSE)==STATUS_SUCCESS);
-    CHECK(!hardware.Dvfs.Configured && model.emc_ack!=model.emc_vote && model.pmic_writes==writes_before_stop);
+    /* The V-up for the new EMC floor precedes DispatchGate; a stop seen at
+     * the gate leaves that safe rail, the PLL untouched and the vote unacked. */
+    CHECK(!hardware.Dvfs.Configured && model.emc_ack!=model.emc_vote && model.pmic_writes==writes_before_stop+1u);
+    CHECK(hardware.Clock.target_khz==khz_before_stop && hardware.Clock.rail_uv==740000u);
     model.stop_on_gate=false;
     hardware.Dvfs.Configured=1;
     hardware.Dvfs.CooldownUntilUs=0;

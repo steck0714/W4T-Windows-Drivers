@@ -1047,6 +1047,15 @@ fences/markers and OS identity are preserved. Failed join/reset/free/thread
 creation retain ownership and closed admission for retry. The adapter's
 platform wrapper loads firmware and preflights only in the restart phase.
 
+Any non-success `ResetFromTimeout` return is fatal (`0x116`), and several of its
+steps return the same `STATUS_DEVICE_BUSY`. Each failure path records which
+step failed and the unchanged status: in the resident `DiagResetSite`/
+`DiagResetStatus` words (TGDB v4 trailer, offsets 336/340), and in the
+reset_adapter return event (Event 8 `ResetSiteValid`, `Result` = step), which
+a failed `DockStop` now also emits. This is diagnostic only; statuses, waits
+and order are unchanged. See
+[RESET_FAILURE_ATTRIBUTION_20261220.md](RESET_FAILURE_ATTRIBUTION_20261220.md).
+
 Controlled native tests cover phase ordering, retained backing, invalid roots,
 lost epochs and failures. These global callbacks do not implement per-engine
 reset/resubmission and do not advertise that capability. Remaining paging/IRQ,
@@ -1247,6 +1256,13 @@ The legacy diagnostic uses 512 KiB arena + 2 MiB GR work. The packed backend
 adds private commands, roots, immutable template, one 976 KiB context and
 five USER data pages; it frees all backing after verified isolation. Live WDDM residency and its
 memory-pressure behavior remain unverified.
+A host-verified branch candidate (2026-12-21) derives the ordinary working set
+from RAM, grows the page-table pool with it, holds new charges at
+512 MiB minus scanout while `\KernelObjects\LowMemoryCondition` is signaled
+and falls back to the 512 MiB/128-table start otherwise. The 48-byte adapter
+reply keeps 512 MiB; a 240-byte reply adds the rule and the adapter-wide charge.
+It is not owner-accepted or hardware-tested:
+[memory admission](MEMORY_ADMISSION_20261221.md).
 
 The latest build runs `test-gr-context` with model MMIO/GPU-write substitutes
 and, when provided, the real external NETB file. It checks owned mapping bounds,

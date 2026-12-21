@@ -84,6 +84,7 @@ core = [root / "core/gm20b_mmu.c", root / "core/report.c", root / "core/gpfifo.c
         root / "platform/t214_gr_context.c", root / "platform/t214_interrupt.c", encoder]
 subprocess.run(["python3", str(root / "tests/test_debug_report.py")], check=True)
 subprocess.run(["python3", str(root / "tests/test_recovery_decode.py")], check=True)
+subprocess.run(["python3", str(root / "tests/test_memory_ceiling.py")], check=True)
 host = args.out / "test-gm20b-core"
 subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                 *[f"-I{p}" for p in mesa_includes], *map(str, core), str(root / "tests/test_core.c"),
@@ -125,6 +126,14 @@ subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror", "-pth
 subprocess.run([str(dispatch_wait_test.resolve())], check=True)
 subprocess.run(["python3",str(root / "tests/test_fault_work_threads.py"),
                 "--cc",args.cc,"--out",str(args.out / "fault-work-threads")],check=True)
+subprocess.run(["python3",str(root / "tests/test_reset_attribution.py"),
+                "--cc",args.cc,"--out",str(args.out / "reset-attribution")],check=True)
+subprocess.run(["python3",str(root / "tests/test_dvfs_gate_threads.py"),
+                "--cc",args.cc,"--out",str(args.out / "dvfs-gate-threads")],check=True)
+subprocess.run(["python3",str(root / "tests/test_memory_admission.py"),
+                "--cc",args.cc,"--out",str(args.out / "memory-admission")],check=True)
+subprocess.run(["python3",str(root / "tests/test_runtime_indirect_submit.py"),
+                "--cc",args.cc,"--out",str(args.out / "runtime-indirect")],check=True)
 clock = root / "platform/t214_clock.c"
 clock_test = args.out / "test-t214-clock"
 subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
