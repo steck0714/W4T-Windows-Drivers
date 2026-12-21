@@ -42,6 +42,11 @@ jobs:
           # A real Lite image needs YOUR card's winarm-target.h: ./build.sh --lite --lite-target=/path/winarm-target.h
           - board: lite
             opts: "--lite --lite-unbound"
+          # HAC-001-01 (Iowa) and HEG-001 (Aula): compile check of the board profile only. Do not flash.
+          - board: iowa
+            opts: "--iowa"
+          - board: aula
+            opts: "--aula"
     steps:
       - uses: actions/checkout@v4
 

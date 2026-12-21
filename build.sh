@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : EHCI stack (SWITCH_USB=1 -> PciEmulation + EhciDxeTegra, USB keyboard in UEFI), no xHCI, SWOA ACPI devices kept.
 #             This is the known-good layout (no XUSB firmware needed). SWITCH_WOA also includes EHCI as a dormant
 #             fallback; it is activated only if XhciDxeTegra fails its runtime check.
@@ -22,6 +22,8 @@
 #                    WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/winarm/configure-target.py), or --lite-unbound for a COMPILE CHECK ONLY
 #                    (output is out/bl33.bin + out/DO-NOT-FLASH.txt, matches no card, do not flash). Not combinable with --erista-*, --joycon, --woa.
 #                    Downloads the NTFS-3G UEFI 1.9 read-only driver (sha256-checked). bl31.bin and the hekate ini are not built here. Untested on hardware.
+#   --iowa / --aula : COMPILE CHECK ONLY for HAC-001-01 (SWITCH_BOARD_MARIKO) / HEG-001 (SWITCH_BOARD_OLED). Board profile flag only
+#                    (no EHCI/xHCI/SWOA/GPU flags). Implies --ruje-uefi. Writes out/DO-NOT-FLASH.txt. Not combinable with other board options.
 #   --skip-patch=NNNN : bisect helper, skip patch NNNN (repeatable).
 #   --woa   : TianoCore XhciDxeTegra + UsbPowerAuditDxe; on xHCI failure it logs and starts EhciDxeTegra.
 #             Needs \tegra21x_xusb_firmware on the ESP; also copies out/XhciDxeTegra.efi.
@@ -33,10 +35,11 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; B01=""
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
+    --iowa|--aula) if [ -n "$B01" ] && [ "$B01" != "${a#--}" ]; then echo "use only one of --iowa / --aula" >&2; exit 1; fi; B01="${a#--}"; RUJE_UEFI=1 ;;
     --lite)       LITE=1; RUJE_UEFI=1 ;;
     --lite-target=*) LITE_TARGET="${a#--lite-target=}" ;;
     --lite-unbound)  LITE_UNBOUND=1 ;;
@@ -58,6 +61,12 @@ for a in "$@"; do
   esac
 done
 
+if [ -n "$B01" ]; then
+  if [ "$LITE$ERISTA_BOARD$WOA$FAST_INIT$HAYATO_EXTRAS$HAYATO_TOUCH$GPU_PROBE$WIN_LANDSCAPE" != 00000000 ]; then
+    echo "--$B01 is a compile check of the board profile only; do not combine it with --lite, --erista-*, --joycon, --woa, --fast-init, --hayato-*, --gpu-probe or --win-landscape" >&2; exit 1
+  fi
+  FSDRV=0
+fi
 if [ "$LITE" = 1 ]; then
   if [ "$ERISTA_BOARD" = 1 ] || [ "$WOA" = 1 ] || [ "$JOYCON" = 1 ] || [ "$ERISTA_DOCK" = 1 ] || [ "$ERISTA_WIFI" = 1 ] || [ "$FAST_INIT" = 1 ]; then
     echo "--lite cannot be combined with --erista-*, --joycon, --woa or --fast-init (build the Erista and Lite images separately)" >&2; exit 1
@@ -231,6 +240,9 @@ if [ $LITE = 1 ]; then
         -D SWITCH_LITE_POWER=1 -D SWITCH_LITE_FAN=1 -D SWITCH_FAN_DUTY=76 -D SWITCH_LITE_RESET=1 -D SWITCH_LITE_PERFORMANCE=1
         -D SWITCH_LITE_SYSTEM=1 -D SWITCH_LITE_AUDIO=1 -D SWITCH_LITE_BLUETOOTH=1 -D SWITCH_LITE_BACKLIGHT=1
         -D SWITCH_LITE_BOOT_SD=1 -D SWITCH_WIFI_RUNTIME=1 -D SWITCH_LITE_XUSB=1 -D SWITCH_LITE_SIO=1)
+elif [ -n "$B01" ]; then
+  [ "$B01" = iowa ] && ARGS+=(-D SWITCH_BOARD_MARIKO=1)
+  [ "$B01" = aula ] && ARGS+=(-D SWITCH_BOARD_OLED=1)
 elif [ $WOA = 1 ]; then
   ARGS+=(-D SWITCH_WOA=1 -D SWITCH_ACPI_XHCI=1)                      # xHCI stack (XUSB firmware from the ESP)
 else
@@ -271,6 +283,9 @@ PY
 if [ $LITE = 1 ]; then bash "$HERE/tools/lite_1m.sh" "${ARGS[@]}"; fi   # Lite: bl33.bin (original size) + bl33-1.bin (1 MiB)
 if [ $LITE = 1 ] && [ $LITE_UNBOUND = 1 ]; then   # same file name as a real image, so the warning file is the marker
   echo "COMPILE CHECK ONLY: out/bl33.bin and out/bl33-1.bin (Lite, unbound) has a placeholder card header and matches no SD card. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
+fi
+if [ -n "$B01" ]; then
+  echo "COMPILE CHECK ONLY: out/bl33.bin was built with the --$B01 board profile. It has never run on a console. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
 fi
 # manual WinPE installer kit (unchanged upstream-style files; nothing installs automatically)
 cp -r "$HERE/extras" "$OUT/winpe-installer"
