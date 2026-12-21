@@ -42,6 +42,10 @@ static void car_wr(struct mock *m, void *user, enum gm20b_space sp, u32 off, u32
 		c->clk_x = val;
 		mock_violation(m, "direct write to shared CLK_OUT_ENB_X (use SET/CLR alias)");
 		break;
+	case 0x67c: /* PLLP_OUTC: read-modify-write of the OUT5 field only */
+		if ((val ^ old) & ~0xff070000u)
+			mock_violation(m, "PLLP_OUTC bits outside OUT5 changed");
+		return;
 	case 0x28c:
 		c->rst_x = val;
 		mock_violation(m, "direct write to shared RST_DEVICES_X (use SET/CLR alias)");

@@ -12,6 +12,7 @@ struct gm20b;
 #define GM20B_S1_DID_RST     GM20B_BIT(2)
 #define GM20B_S1_DID_CLAMP   GM20B_BIT(3)
 #define GM20B_S1_DID_UNRST   GM20B_BIT(4)
+#define GM20B_S1_DID_PLLP    GM20B_BIT(5)
 
 struct gm20b_s1 {
 	u32 did;             /* GM20B_S1_DID_* */

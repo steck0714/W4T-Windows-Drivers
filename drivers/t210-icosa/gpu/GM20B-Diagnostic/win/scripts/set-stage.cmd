@@ -3,7 +3,10 @@ rem set-stage.cmd N [flags-hex]   set the highest bring-up stage (0..8) for the 
 rem   0 = map the register windows and check the HAL only (NO hardware access)
 rem   1 = power: CAR/PMC reads, then clock/reset/clamp writes
 rem   2 = read BOOT0 (the first GPU register access) and mask the GPU interrupts
-rem   3..8 are not implemented yet (the driver reports NOTIMPL and tears down cleanly)
+rem   3 = keep the bypass clock (with Flags bit 1 = GPCPLL: NOTIMPL)
+rem   4 = priv ring init
+rem   5..8 are not implemented yet (the driver reports NOTIMPL and tears down cleanly)
+rem   Stage 1 refuses to power the GPU unless Flags has 20 (you state VDD_GPU is already on).
 rem Optional second argument = Flags in hex (no 0x):  1 = journal every MMIO access,  10 = DIAG_ONLY (look, do not write),
 rem   10000 = force the BAR0 access even if CAR/PMC say the GPU is not powered (only for debugging the guard itself).
 rem AllowRawMmio (the raw read/write IOCTLs) is deliberately NOT settable here: use reg add by hand if you need it.

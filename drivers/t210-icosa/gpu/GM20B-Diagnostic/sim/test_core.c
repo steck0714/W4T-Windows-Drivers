@@ -19,7 +19,7 @@ static void fx_init(struct fx *f, u32 max_stage, u32 flags)
 	mock_hal(f->m, &hal);
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.max_stage = max_stage;
-	cfg.flags = flags;
+	cfg.flags = flags | GM20B_CF_RAIL_ON;
 	gm20b_ctx_init(&f->g, &hal, &cfg);
 }
 

@@ -784,7 +784,7 @@ static void sc_stage2(void)
 	world_reset();
 	preset_powered();
 	set_val("MaxStage", 2);
-	set_val("Flags", GM20B_CF_TRACE_REGS);
+	set_val("Flags", GM20B_CF_TRACE_REGS | GM20B_CF_RAIL_ON);
 	set_val("AllowRawMmio", 1);
 	CHECK_EQ(load(), STATUS_SUCCESS);
 	CHECK_EQ(g_win.init_status, 0);
@@ -794,7 +794,7 @@ static void sc_stage2(void)
 	k = find_rec(J_WIN_REG_MAXSTAGE, 0, 0, 0);
 	CHECK(k >= 0 && rec((u32)k).a == 2 && rec((u32)k).b == 1);
 	k = find_rec(J_WIN_REG_FLAGS, 0, 0, 0);
-	CHECK(k >= 0 && rec((u32)k).a == 1 && rec((u32)k).b == 1);
+	CHECK(k >= 0 && rec((u32)k).a == (GM20B_CF_TRACE_REGS | GM20B_CF_RAIL_ON) && rec((u32)k).b == 1);
 	k = find_rec(J_WIN_REG_RAWMMIO, 0, 0, 0);
 	CHECK(k >= 0 && rec((u32)k).a == 1 && rec((u32)k).b == 1);
 	c = tr_find(GM20B_SP_CAR);
@@ -825,7 +825,7 @@ static void sc_stage2(void)
 	k = find_rec(J_S2_BOOT0, 1, 0x12b000a1u, 0);
 	CHECK(k >= 0);
 	CHECK(find_rec(J_RD, 0, 0, 0) >= 0);                          /* TRACE_REGS reached the file */
-	CHECK((mem_rd(GM20B_SP_CAR, 0x284) & GM20B_BIT(24)) != 0);    /* the SET alias was used, ... */
+	CHECK_EQ(mem_rd(GM20B_SP_CAR, 0x284), 0);                     /* already powered: not touched, ... */
 	CHECK_EQ(mem_rd(GM20B_SP_CAR, CAR_CLK_OUT_ENB_X), GM20B_BIT(CAR_X_GPU_BIT));   /* ... never the shared register */
 	CHECK_EQ(mem_rd(GM20B_SP_BAR0, 0x140), 0);
 	k = find_rec(J_WIN_INIT_DONE, 0, 0, 0);
@@ -846,6 +846,7 @@ static void sc_cold_chip(void)
 	SCENARIO("cold chip (stage 1 cannot verify): fails cleanly, BAR0 is never touched, driver stays loaded");
 	world_reset();
 	mem_wr(GM20B_SP_BAR0, 0, 0x12b000a1u);                       /* clocks stay off: plain memory ignores the aliases */
+	set_val("Flags", GM20B_CF_RAIL_ON);
 	set_val("MaxStage", 2);
 	CHECK_EQ(load(), STATUS_SUCCESS);                            /* DriverEntry succeeds regardless */
 	CHECK_EQ(g_win.init_status, GM20B_E_HW);
@@ -871,6 +872,7 @@ static void sc_stub_stage(void)
 	SCENARIO("a stage that is not implemented (S3) fails cleanly and everything before it is torn down");
 	world_reset();
 	preset_powered();
+	set_val("Flags", GM20B_CF_RAIL_ON | GM20B_CF_USE_PLL);
 	set_val("MaxStage", 3);
 	CHECK_EQ(load(), STATUS_SUCCESS);
 	CHECK(g_win.init_status != 0);
@@ -892,6 +894,7 @@ static void sc_ioctl(void)
 	SCENARIO("IOCTL contract: buffer sizes, status, journal, advance, fini, busy");
 	world_reset();
 	preset_powered();
+	set_val("Flags", GM20B_CF_RAIL_ON);
 	set_val("MaxStage", 2);
 	CHECK_EQ(load(), STATUS_SUCCESS);
 	CHECK_EQ(do_major(IRP_MJ_CREATE, 0, NULL, 0, NULL, 0, NULL), STATUS_SUCCESS);
@@ -981,7 +984,7 @@ static void sc_raw(void)
 	preset_powered();
 	set_val("MaxStage", 0);
 	set_val("AllowRawMmio", 1);
-	set_val("Flags", GM20B_CF_TRACE_REGS);
+	set_val("Flags", GM20B_CF_TRACE_REGS | GM20B_CF_RAIL_ON);
 	CHECK_EQ(load(), STATUS_SUCCESS);
 	CHECK_EQ(raw_read(GM20B_SP_CAR, 0x280, &v), STATUS_SUCCESS);
 	CHECK_EQ(v, GM20B_BIT(24));
@@ -1043,6 +1046,7 @@ static void sc_unload(void)
 	SCENARIO("unload: link and device deleted, stages torn down before the file closes, windows unmapped");
 	world_reset();
 	preset_powered();
+	set_val("Flags", GM20B_CF_RAIL_ON);
 	set_val("MaxStage", 2);
 	CHECK_EQ(load(), STATUS_SUCCESS);
 	drv.DriverUnload(&drv);
@@ -1116,6 +1120,7 @@ static void sc_map_failure(void)
 	world_reset();
 	preset_powered();
 	F.fail_map_space = GM20B_SP_BAR1;
+	set_val("Flags", GM20B_CF_RAIL_ON);
 	set_val("MaxStage", 2);
 	CHECK_EQ(load(), STATUS_SUCCESS);
 	CHECK_EQ(g_win.init_status, GM20B_E_NOMEM);

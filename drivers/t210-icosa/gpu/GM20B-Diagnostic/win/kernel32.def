@@ -1,6 +1,7 @@
 ; kernel32.dll functions gm20bctl.exe imports (no CRT).  Checked by win/tests/verify_pe.py.
 LIBRARY KERNEL32.dll
 EXPORTS
+    ExpandEnvironmentStringsA
 CreateFileA
 ReadFile
 WriteFile

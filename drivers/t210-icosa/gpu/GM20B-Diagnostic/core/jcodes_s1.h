@@ -17,6 +17,10 @@
 	X(J_S1_RAIL_REFUSED,  0x1011) /* a=rail_uv b=1 if hook present: request refused, nothing touched */ \
 	X(J_S1_RAIL_SET,      0x1012) /* STEP a=uv */ \
 	X(J_S1_RAIL_DONE,     0x1013) /* a=uv b=hook return value */ \
+	X(J_S1_RAIL_UNKNOWN,  0x1014) /* STEP refused: no rail control and Flags bit5 not set */ \
+	X(J_S1_ALREADY_ON,    0x1021) /* GPU already powered by someone else: nothing written */ \
+	X(J_S1_PLLP_SET,      0x1034) /* STEP a=PLLP_OUTC b=OUT5 field */ \
+	X(J_S1_FINI_CLAMP,    0x1053) /* STEP a=GPU_RG_CNTRL b=1 */ \
 	X(J_S1_DIAG_ONLY,     0x1020) /* DIAG_ONLY: probes done, no writes */ \
 	X(J_S1_CLK_ENABLE,    0x1030) /* STEP a=CLK_OUT_ENB_SET_X b=bits */ \
 	X(J_S1_RST_ASSERT,    0x1031) /* STEP a=RST_DEVICES_SET_X b=bits */ \

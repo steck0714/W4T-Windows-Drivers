@@ -51,7 +51,7 @@ static void fx_init(struct fx *f, bool cold, u32 max_stage, u32 flags, u32 rail_
 		hal.rail_gpu_set_uv = rail_hook;
 	memset(&cfg, 0, sizeof(cfg));
 	cfg.max_stage = max_stage;
-	cfg.flags = flags;
+	cfg.flags = flags | GM20B_CF_RAIL_ON;
 	cfg.rail_uv = rail_uv;
 	gm20b_ctx_init(&f->g, &hal, &cfg);
 }
@@ -116,8 +116,8 @@ TEST(s1_power_up_order_and_intent_log)
 
 	/* stage 1 never touches BAR0 and performs exactly these four writes */
 	T_EQ(count_space(f.m, GM20B_SP_BAR0, 0), 0);
-	T_EQ(count_writes(f.m, 0), 4);
-	T_EQ(f.chip.n_alias_wr, 3);
+	T_EQ(count_writes(f.m, 0), 7);
+	T_EQ(f.chip.n_alias_wr, 5);
 	T_ASSERT(f.chip.clk_x & GPU_BIT);
 	T_ASSERT(f.chip.clk_x & PLLG_BIT);
 	T_EQ(f.chip.rst_x & GPU_BIT, 0);
@@ -277,8 +277,8 @@ TEST(s1_fini_order_and_scope)
 	T_ASSERT(step_before(f.m, J_S1_FINI_CLK, c));
 	T_ASSERT(f.chip.rst_x & GPU_BIT);
 	T_EQ(f.chip.clk_x, PLLG_BIT);
-	T_EQ(f.chip.rg, 0);                               /* not re-clamped */
-	T_EQ(mock_find(f.m, GM20B_SP_PMC, 0x2d4, 1, n), -1);
+	T_EQ(f.chip.rg, 1);                               /* re-clamped */
+	T_ASSERT(mock_find(f.m, GM20B_SP_PMC, 0x2d4, 1, n) < a);
 	T_EQ(count_space(f.m, GM20B_SP_BAR0, n), 0);      /* fini never touches BAR0 */
 	T_EQ(mock_nviolations(f.m), 0);
 
@@ -295,10 +295,10 @@ TEST(s1_warm_start_is_accepted)
 	fx_init(&f, false, 0, 0, 0, false);         /* the bootloader left the GPU running */
 	T_EQ(gm20b_s1_init(&f.g), GM20B_OK);
 	T_ASSERT(mock_is_alive(f.m, GM20B_SP_BAR0));
-	T_ASSERT(mock_find(f.m, GM20B_SP_CAR, 0x290, 1, 0) >= 0);   /* still resets it */
+	T_EQ(count_writes(f.m, 0), 0);                    /* somebody else's GPU: not reset */
 	gm20b_s1_fini(&f.g);
-	T_ASSERT(f.chip.rst_x & GPU_BIT);
-	T_EQ(f.chip.clk_x, GPU_BIT | PLLG_BIT);           /* it was not our clock: left on */
+	T_EQ(f.chip.rst_x & GPU_BIT, 0);
+	T_EQ(f.chip.clk_x, GPU_BIT | PLLG_BIT);
 	T_EQ(mock_nviolations(f.m), 0);
 	fx_done(&f);
 }
@@ -366,5 +366,52 @@ TEST(s1_runner_success_flushes_intent_before_first_hardware_write)
 	gm20b_fini(&f.g);
 	T_ASSERT(f.chip.rst_x & GPU_BIT);
 	T_EQ(mock_nviolations(f.m), 0);
+	fx_done(&f);
+}
+
+TEST(s1_refuses_when_the_rail_state_is_unknown)
+{
+	struct fx f;
+
+	fx_init(&f, true, 0, 0, 0, false);
+	f.g.cfg.flags = 0;
+	T_EQ(gm20b_s1_init(&f.g), GM20B_E_STATE);
+	T_EQ(count_writes(f.m, 0), 0);
+	T_EQ(count_space(f.m, GM20B_SP_BAR0, 0), 0);
+	fx_done(&f);
+}
+
+TEST(s4_ring_init_after_bypass_clock)
+{
+	struct fx f;
+
+	fx_init(&f, true, 4, 0, 0, false);
+	T_EQ(gm20b_init(&f.g), GM20B_OK);
+	T_EQ(mock_get(f.m, GM20B_SP_BAR0, 0x122354), 0x800);
+	T_EQ(mock_get(f.m, GM20B_SP_BAR0, 0x000200) & 0x20u, 0x20u);
+	gm20b_fini(&f.g);
+	T_EQ(mock_nviolations(f.m), 0);
+	fx_done(&f);
+}
+
+TEST(s4_fails_on_bad_ring_status)
+{
+	struct fx f;
+
+	fx_init(&f, true, 4, 0, 0, false);
+	mock_set(f.m, GM20B_SP_BAR0, 0x120058, 1);
+	T_EQ(gm20b_init(&f.g), GM20B_E_HW);
+	T_EQ(f.g.fail_stage, 4);
+	fx_done(&f);
+}
+
+TEST(s4_leaves_a_running_gpu_alone)
+{
+	struct fx f;
+
+	fx_init(&f, false, 4, 0, 0, false);
+	T_EQ(gm20b_init(&f.g), GM20B_E_STATE);
+	T_EQ(f.g.fail_stage, 4);
+	T_EQ(mock_get(f.m, GM20B_SP_BAR0, 0x122354), 0);
 	fx_done(&f);
 }

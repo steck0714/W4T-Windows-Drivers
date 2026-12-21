@@ -10,6 +10,8 @@ Nintendo Switch(Tegra X1)の GPU **GM20B** を、Windows 11 ARM64 から段階�
 | S2 ID | 通電確認 → BOOT0 → 割り込みをマスク | 実装 |
 | S3〜S8 | クロック(GPCPLL)/ priv ring・FB / GMMU・BAR1 / PFIFO / ACR・FECS・GPCCS / GR | **未実装**(スタブが `NOTIMPL`) |
 
+2026-12-21 の更新: S3(バイパス)と S4(priv ring)を追加。上の表より `docs/CHANGES-20261221-ja.md` が新しい情報です。
+
 ## 読む順番
 
 1. `docs/WINDOWS.md` — 手順書(土曜の手順、ジャーナルの読み方、署名、未検証リスク)

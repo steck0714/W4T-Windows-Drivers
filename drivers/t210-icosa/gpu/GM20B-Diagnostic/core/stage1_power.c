@@ -1,14 +1,21 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Stage 1: power up the GM20B through the Tegra210 CAR and PMC.  BAR0 is never touched here.
  *
  * Order (nouveau nvkm/engine/device/tegra.c, nvkm_device_tegra_power_up(), MIT) [B]:
  *   regulator -> clk "gpu" + clk "ref" + clk "pwr"(204 MHz) -> 10us -> reset assert -> 10us
  *   -> remove clamps -> 10us -> reset deassert -> 10us
+ * 2026-12-21: order corrected to the one that read BOOT_0=0x12B000A1 on an Erista console
+ * (GpuPing "go" log, clean/gpuping; TegraGpu platform/t210_power.c; both GPL-2.0-only):
+ *   rail on -> PLLP_OUT5 204 MHz -> clocks -> reset assert -> unclamp
+ *   -> release reset with the gate clock stopped -> restart clock.
+ * The rail is OFF after boot, so without rail control this stage refuses to go on.
+ *
  * Our situation differs from Linux in three deliberate ways:
  *   - no clock/reset/regulator framework: CAR is written ONLY through its write-1-to-set /
  *     write-1-to-clear alias registers (CAR is shared with another Windows device, "CPUC");
- *   - the 'pwr' clock (PLLP_OUT5, register shared with CPUC) is only READ and journaled;
+ *   - the 'pwr' clock (PLLP_OUT5, register shared with CPUC) is changed by read-modify-write of
+ *     its OUT5 field only and restored by fini;
  *   - the rail (MAX77621) is not touched unless the platform shell explicitly allows it.
  * Everything is journaled; each state-changing write is preceded by an already-flushed STEP.
  * Provenance + the list of touched registers: docs/provenance/s1_power.md
@@ -19,6 +26,8 @@
 #define GPU_BIT       GM20B_BIT(CAR_X_GPU_BIT)
 #define PLLG_BIT      GM20B_BIT(CAR_X_PLLG_REF_BIT)
 #define CLK_BITS      (GPU_BIT | PLLG_BIT)
+#define OUT5_MASK     0xff070000u
+#define OUT5_204MHZ   0x02070000u
 
 static u32 car_rd(struct gm20b *g, u32 off)
 {
@@ -122,6 +131,17 @@ int gm20b_s1_init(struct gm20b *g)
 		return GM20B_OK;
 	}
 
+	/* a GPU that is already out of reset and unclamped belongs to someone else: do not reset it */
+	if (!(s->pre_rst & GPU_BIT) && !(s->pre_rg & 1u) && (s->pre_clk & GPU_BIT)) {
+		gm20b_j(g, J_S1_ALREADY_ON, s->pre_clk, s->pre_rg);
+		return GM20B_OK;
+	}
+	/* BOOT0 hangs the bus while VDD_GPU is off, and this core cannot read the PMIC */
+	if (!(g->cfg.flags & (GM20B_CF_ALLOW_RAIL | GM20B_CF_RAIL_ON))) {
+		GM20B_STEP(g, J_S1_RAIL_UNKNOWN, g->cfg.flags, 0);
+		return GM20B_E_STATE;
+	}
+
 	/* 3. rail (optional platform service; default: untouched) */
 	if (g->cfg.flags & GM20B_CF_ALLOW_RAIL) {
 		GM20B_STEP(g, J_S1_RAIL_SET, g->cfg.rail_uv, 0);
@@ -134,6 +154,11 @@ int gm20b_s1_init(struct gm20b *g)
 	} else {
 		gm20b_j(g, J_S1_RAIL_SKIP, 0, 0);
 	}
+
+	GM20B_STEP(g, J_S1_PLLP_SET, CAR_PLLP_OUTC, OUT5_204MHZ);
+	gm20b_rmw(g, GM20B_SP_CAR, CAR_PLLP_OUTC, OUT5_MASK, OUT5_204MHZ);
+	s->did |= GM20B_S1_DID_PLLP;
+	gm20b_udelay(g, 2);
 
 	/* 4. clocks "gpu" + "ref" (SET alias only); remember which ones were ours */
 	s->clk_set_by_us = CLK_BITS & ~s->pre_clk;
@@ -154,32 +179,45 @@ int gm20b_s1_init(struct gm20b *g)
 	gm20b_udelay(g, 10);
 
 	GM20B_STEP(g, J_S1_RST_DEASSERT, CAR_RST_DEVICES_CLR_X, GPU_BIT);
+	car_wr(g, CAR_CLK_OUT_ENB_CLR_X, GPU_BIT);   /* gate stopped while reset is released */
+	gm20b_udelay(g, 2);
 	car_wr(g, CAR_RST_DEVICES_CLR_X, GPU_BIT);
 	s->did |= GM20B_S1_DID_UNRST;
-	gm20b_udelay(g, 10);
+	gm20b_udelay(g, 2);
+	car_wr(g, CAR_CLK_OUT_ENB_SET_X, GPU_BIT);
+	gm20b_udelay(g, 100);
 
 	/* 6. verify */
 	return verify_powered(g);
 }
 
 /*
- * Hold the GPU in reset again and gate the clocks we turned on.  Never touches BAR0, never
- * re-clamps (nouveau's power_down does not either), never touches the rail or PLLP.
+ * Undo in the reverse, hardware-verified order: clamp, reset, our clocks, PLLP_OUT5.
+ * Never touches BAR0 or the rail.
  */
 void gm20b_s1_fini(struct gm20b *g)
 {
 	struct gm20b_s1 *s = &g->s1;
 
-	if (!(s->did & (GM20B_S1_DID_CLK | GM20B_S1_DID_RST | GM20B_S1_DID_UNRST)))
+	if (!(s->did & (GM20B_S1_DID_PLLP | GM20B_S1_DID_CLK | GM20B_S1_DID_RST | GM20B_S1_DID_UNRST)))
 		return;
 
-	GM20B_STEP(g, J_S1_FINI_RST, CAR_RST_DEVICES_SET_X, GPU_BIT);
-	car_wr(g, CAR_RST_DEVICES_SET_X, GPU_BIT);
-	gm20b_udelay(g, 10);
+	if (s->did & GM20B_S1_DID_CLAMP) {
+		GM20B_STEP(g, J_S1_FINI_CLAMP, PMC_GPU_RG_CNTRL, 1);
+		gm20b_wr(g, GM20B_SP_PMC, PMC_GPU_RG_CNTRL, 1);
+		gm20b_udelay(g, 10);
+	}
+	if (s->did & (GM20B_S1_DID_RST | GM20B_S1_DID_UNRST)) {
+		GM20B_STEP(g, J_S1_FINI_RST, CAR_RST_DEVICES_SET_X, GPU_BIT);
+		car_wr(g, CAR_RST_DEVICES_SET_X, GPU_BIT);
+		gm20b_udelay(g, 10);
+	}
 	if (s->clk_set_by_us) {
 		GM20B_STEP(g, J_S1_FINI_CLK, CAR_CLK_OUT_ENB_CLR_X, s->clk_set_by_us);
 		car_wr(g, CAR_CLK_OUT_ENB_CLR_X, s->clk_set_by_us);
 	}
+	if (s->did & GM20B_S1_DID_PLLP)
+		gm20b_rmw(g, GM20B_SP_CAR, CAR_PLLP_OUTC, OUT5_MASK, s->pre_pllp_outc);
 	gm20b_j(g, J_S1_FINI_POST, car_rd(g, CAR_RST_DEVICES_X), car_rd(g, CAR_CLK_OUT_ENB_X));
 	s->did = 0;
 	s->clk_set_by_us = 0;

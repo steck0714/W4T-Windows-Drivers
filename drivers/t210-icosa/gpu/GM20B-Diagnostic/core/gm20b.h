@@ -38,6 +38,7 @@ enum gm20b_stage {
 #define GM20B_CF_ALLOW_RAIL  GM20B_BIT(2) /* S1: allow hal.rail_gpu_set_uv */
 #define GM20B_CF_SELFTEST    GM20B_BIT(3) /* S6/S8 run their smoke tests */
 #define GM20B_CF_DIAG_ONLY   GM20B_BIT(4) /* stages read/probe only; no state-changing writes beyond what is needed to read */
+#define GM20B_CF_RAIL_ON     GM20B_BIT(5) /* S1: the user states VDD_GPU is already on (this driver cannot check) */
 
 /* Hard safety clamp for hal.rail_gpu_set_uv (theory value, confidence C). */
 #define GM20B_RAIL_MIN_UV    800000u
