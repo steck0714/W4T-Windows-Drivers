@@ -1,8 +1,8 @@
 # Build info: HAC-001
 
 - model: HAC-001
-- commit: 5a0fab6d6a98ac2819e22c1fd9fab8b3c870e93c
-- built: 2026-12-21 07:38:05Z
+- commit: cdbe660b5e7baeed9e19114aee38f37858d68df7
+- built: 2026-12-21 22:23:28Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 
@@ -26,6 +26,7 @@
 | switchwlan | Switch-Wlan | OK |  |
 | switchdisplay | Switch-Display | OK (optional) |  |
 | switchgpu | Switch-Gpu | OK (optional) |  |
+| switchjoy | Switch-Joy | OK (optional) |  |
 
 OK = built strict (/W4 /WX). WARN = built only with warnings allowed (newer clang). FAIL = no driver; see logs/.
 **Test-signed only**: install SwitchWOA-Test.cer (Trusted Root + Trusted Publishers) and turn test signing on. Not verified on a real Switch by this build.
