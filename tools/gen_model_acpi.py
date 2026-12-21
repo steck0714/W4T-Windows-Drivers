@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Write acpi/<model>/ from a ruje0504-2/winx checkout (branch hdh001-hekate-sd).
+"""Write acpi/<soc>/<codename>/ from a ruje0504-2/winx checkout (branch hdh001-hekate-sd).
 
 The upstream DSDT is one source with build macros. This preprocesses it once per Switch model, so each folder holds the
 table that model gets, then compiles it with iasl. UART-B (UAR2) is published as SWOA0A01, as in winx-test.
@@ -11,14 +11,14 @@ import argparse, pathlib, re, shutil, subprocess, sys, tempfile
 B01 = ["SWITCH_BOARD_MARIKO", "SWITCH_B01_USB", "SWITCH_B01_AUDIO"]
 COMMON = ["SWITCH_ACPI_SD_NVTSDHC", "SWITCH_ACPI_XHCI_ENABLE"]
 MODELS = {
-    "HAC-001": ("Erista / Icosa", COMMON + ["SWITCH_BOARD_ERISTA", "SWITCH_BOARD_ICOSA", "SWITCH_ERISTA_GPU",
+    "t210/icosa": ("HAC-001, Erista / Icosa", COMMON + ["SWITCH_BOARD_ERISTA", "SWITCH_BOARD_ICOSA", "SWITCH_ERISTA_GPU",
                 "SWITCH_ACPI_SWOA_ENABLE", "SWITCH_JOYCON"]),
-    "HAC-001-01": ("Mariko / Iowa", COMMON + B01 + ["SWITCH_BOARD_IOWA", "SWITCH_IOWA_GPU", "SWITCH_IOWA_DISPLAY",
+    "t214/iowa": ("HAC-001-01, Mariko / Iowa", COMMON + B01 + ["SWITCH_BOARD_IOWA", "SWITCH_IOWA_GPU", "SWITCH_IOWA_DISPLAY",
                 "SWITCH_DOCK_DISPLAY", "SWITCH_JOYCON"]),
-    "HDH-001": ("Mariko / Hoag (Lite)", ["SWITCH_ACPI_SD_NVTSDHC", "SWITCH_BOARD_LITE", "SWITCH_BOARD_HOAG"] + [
+    "t214/hoag": ("HDH-001, Mariko / Hoag (Lite)", ["SWITCH_ACPI_SD_NVTSDHC", "SWITCH_BOARD_LITE", "SWITCH_BOARD_HOAG"] + [
                 "SWITCH_LITE_" + n for n in ("TOUCH", "POWER", "FAN", "PERFORMANCE", "SYSTEM", "AUDIO", "BLUETOOTH",
                 "BACKLIGHT", "BOOT_SD", "XUSB", "SIO", "GPU")] + ["SWITCH_WIFI_RUNTIME", "SWITCH_ACPI_XHCI_ENABLE"]),
-    "HEG-001": ("Mariko / Aula (OLED)", COMMON + B01 + ["SWITCH_BOARD_OLED", "SWITCH_BOARD_AULA", "SWITCH_OLED_GPU",
+    "t214/aula/ruje": ("HEG-001, Mariko / Aula (OLED)", COMMON + B01 + ["SWITCH_BOARD_OLED", "SWITCH_BOARD_AULA", "SWITCH_OLED_GPU",
                 "SWITCH_DOCK_DISPLAY", "SWITCH_JOYCON"]),
 }
 TABLES = ("Dbg2.aslc", "Facs.aslc", "Fadt.aslc", "Gtdt.aslc", "Madt.aslc", "Pptt.aslc", "Platform.h")
@@ -26,9 +26,9 @@ TABLES = ("Dbg2.aslc", "Facs.aslc", "Fadt.aslc", "Gtdt.aslc", "Madt.aslc", "Pptt
 
 def erista_gpu(pkg, root):
     """Use this repository's Erista GPU node (SWOA0F02, what drivers/t210-icosa TegraGpu binds) instead of ruje's
-    SWOA0F01 one, with the two resource changes acpi/t210/apply_gpu_patch.py makes."""
+    SWOA0F01 one, with the two resource changes acpi/t210/icosa/apply_gpu_patch.py makes."""
     node = pkg / "Platforms/Switch/t210/Icosa/Acpi/Windows.asl"
-    node.write_text((root / "acpi/t210/gpu0.asl.inc").read_text(encoding="utf-8"), encoding="utf-8")
+    node.write_text((root / "acpi/t210/icosa/gpu0.asl.inc").read_text(encoding="utf-8"), encoding="utf-8")
     ext = pkg / "OperatingSystems/Windows/Acpi/SwitchExtensions.asl"
     text = ext.read_text(encoding="utf-8")
     car = "Memory32Fixed (ReadWrite, 0x60006000, 0x00001000)"
@@ -54,7 +54,7 @@ def main():
             td = pathlib.Path(td)
             shutil.copytree(a.src, td / "NintendoSwitchPkg", ignore=shutil.ignore_patterns(".git", "release", "archive"))
             (td / "NintendoSwitchPkg/AcpiTables/Platform.h").write_text("#define EFI_ACPI_ARM_OEM_REVISION 0x00000001\n")
-            if model == "HAC-001":
+            if model == "t210/icosa":
                 erista_gpu(td / "NintendoSwitchPkg", root)
             r = subprocess.run(["gcc", "-E", "-x", "c", "-P", "-undef", "-nostdinc", *("-D%s=1" % m for m in macros),
                                 "-I", str(td / "NintendoSwitchPkg/AcpiTables"),
@@ -75,7 +75,7 @@ def main():
             "# ACPI: %s (%s)\n\n- 元: ruje0504-2/winx `%s`(hdh001-hekate-sd)\n- 生成: `tools/gen_model_acpi.py`。`Dsdt.asl` はこの型番のマクロで展開済み。\n"
             "- 表のソース(`*.aslc`, `Platform.h`)は上流のまま(EDK2 でビルドするもの)。\n- `\\_SB.UAR2` は `SWOA0A01` に変更。\n"
             "%s- **実機未確認**。ファームウェアのビルドには使っていない(参照用)。\n- マクロ: %s\n- ハードウェアID: %s\n"
-            % (model, name, rev, "- GPU ノードは W4T の `acpi/t210/gpu0.asl.inc`(`SWOA0F02`)に置き換え。\n" if model == "HAC-001" else "", ", ".join("`%s`" % m for m in macros), ", ".join(ids)))
+            % (model, name, rev, "- GPU ノードは W4T の `acpi/t210/icosa/gpu0.asl.inc`(`SWOA0F02`)に置き換え。\n" if model == "t210/icosa" else "", ", ".join("`%s`" % m for m in macros), ", ".join(ids)))
         print(model, "FAILED" if model in failed else "OK", " ".join(i for i in ids if i.startswith("SWOA")))
     sys.exit(1 if failed else 0)
 

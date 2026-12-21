@@ -26,9 +26,8 @@
 - `tools/ci` テスト31件、Erista GPU ホストテスト、GM20B-Diagnostic 44件、資格表記・ABI・HWID などの検査: 成功。
 - `check_dsdt_compile.py` は iasl が無いためスキップ。Windows/WDK ビルドと実機は未確認。
 
-## 型番ごとの ACPI
-- `acpi/HAC-001` / `HAC-001-01` / `HDH-001` / `HEG-001` を追加(`tools/gen_model_acpi.py`、元は ruje0504-2/winx)。iasl でのコンパイルのみ確認。
-- 有機EL の動作報告がある DanilKhmyrov 版の ACPI 変更は、別の土台へのパッチのため展開せず
-  `drivers/t214-aula/upstream-src/patches/` のまま。
+## ACPI(SoC・コードネーム別)
+- `acpi/t210/icosa`、`acpi/t214/{iowa,hoag,aula}` に分けた(旧 `acpi/HAC-001` などの型番別フォルダと `acpi/t210/` 直下のファイルを移動)。iasl でのコンパイルのみ確認。
+- 有機EL の動作報告がある DanilKhmyrov 版の DSDT は、パッチを適用した完全なソースとして `acpi/t214/aula/Dsdt.asl` に置いた(詳細は同じフォルダの `README.md`)。ruje 版は `acpi/t214/aula/ruje/`。
 - 注意: winx-test の `--erista-gpu` は ruje 土台(`--joycon` / `--erista-dock`)だと `apply_gpu_patch.py` が「適用済み」と判断して
   飛ばすため、GPU ノードが `SWOA0F01` のままになる可能性がある(W4T の Erista TegraGpu は `SWOA0F02`)。未修正。

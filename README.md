@@ -57,7 +57,7 @@
 - **テスト署名キット**: 全型番の `build/<型番>/test-signing/` に、その実行の `SwitchWOA-Test.cer` と `Install-TestSigning.cmd` ほかを同梱（`tools/testsign/`、`tools/build/make_testsign_kit.py`）。Lite の Stage0 に残っていた古い `.cer` も実行ごとの証明書で上書き。GPU の確認は `docs/ERISTA-GPU-CHECK-ja.md`、ビルドの確認は `docs/FULL-BUILD-CHECK-ja.md`。
 
 ## 2026-11-18 追加分（4 回目: スリープ→HDMI）
-- **スリープ**: `acpi/t210/lpi.asl.inc`（CPU `_LPI`、`SWITCH_LPI` で opt-in。コア停止は Switchroot DT が c7 を無効にしている根拠で無効フラグ付き）、`SwitchSleep/`（PSCI 状態 ID と SC7 前提検査。ATF `ed2ef6be` と突き合わせ）。`tools/check_dsdt_compile.py` が iasl で 3 構成をコンパイル。→ `docs/SLEEP-DESIGN-ja.md`
+- **スリープ**: `acpi/t210/icosa/lpi.asl.inc`（CPU `_LPI`、`SWITCH_LPI` で opt-in。コア停止は Switchroot DT が c7 を無効にしている根拠で無効フラグ付き）、`SwitchSleep/`（PSCI 状態 ID と SC7 前提検査。ATF `ed2ef6be` と突き合わせ）。`tools/check_dsdt_compile.py` が iasl で 3 構成をコンパイル。→ `docs/SLEEP-DESIGN-ja.md`
 - **HDMI**: `SwitchDisplay/src/dp_link.h`（L4T `tegra_dc_dp_calc_config` の移植。原本との差分テスト 2160 通り一致）。→ `docs/HDMI-DESIGN-ja.md`
 - 再開用の進捗は `PROGRESS.md`。**どれも WDK ビルド・Windows・実機は未確認。**
 

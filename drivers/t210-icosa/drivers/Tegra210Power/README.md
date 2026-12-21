@@ -8,7 +8,7 @@
   PoFx に受理させず（`DeviceAccepted=FALSE`）、Windows 標準の動作のままです。
 - チップ判定は HIDREV(0x70000804)&0xfff0 == **0x2110**（Erista）。Mariko(0x2120) では
   `STATUS_NOT_SUPPORTED`。0x2110 は hekate の定義からの推定で、**実機未確認**です。
-- ACPI は `SWOA1001`（`acpi/t210/pep.asl.inc`、`-D SWITCH_ERISTA_PEP` のときだけ DSDT に入る）。
+- ACPI は `SWOA1001`（`acpi/t210/icosa/pep.asl.inc`、`-D SWITCH_ERISTA_PEP` のときだけ DSDT に入る）。
   Lite の `SWOA0E01` は Erista では DISP の HID と衝突するため使いません。
 - CI の `drivers-t210.json` と既定キットには入れていません（`build/models.json` の
   `ignore_dirs` に追加済み）。試すときは `Build-Driver.ps1 -Wdm` で手元ビルドします。

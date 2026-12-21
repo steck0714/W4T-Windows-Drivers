@@ -22,7 +22,7 @@ on:
     inputs:
       firmware_url: { description: "URL of the firmware zip (optional)", required: false, default: "" }
   push:
-    paths: ['drivers/t210-icosa/drivers/TegraGpu/**', 'acpi/t210/**', 'tools/ci/mesa-switch-woa.rev', '.github/workflows/build-erista-gpu.yml']
+    paths: ['drivers/t210-icosa/drivers/TegraGpu/**', 'acpi/t210/icosa/**', 'tools/ci/mesa-switch-woa.rev', '.github/workflows/build-erista-gpu.yml']
 
 # ruje0504-2/mesa-switch-woa (tgd3d-vulkan): the display/NVDEC-integrated core needs its NVK tree, not plain mesa-switch.
 # The commit is pinned in ONE place for every TegraGpu workflow: tools/ci/mesa-switch-woa.rev.
@@ -47,7 +47,7 @@ jobs:
         run: |
           python3 tools/check_acpi_resources.py
           { echo 'DefinitionBlock("t.aml","DSDT",1,"T","T",1){ Scope(_SB){ Device(I2C5){Name(_HID,"SWOA0201")}'
-            cat acpi/t210/gpu0.asl.inc; echo '}}'; } > /tmp/t.asl
+            cat acpi/t210/icosa/gpu0.asl.inc; echo '}}'; } > /tmp/t.asl
           iasl -p /tmp/t -D SWITCH_ERISTA_GPU /tmp/t.asl
 
   driver:

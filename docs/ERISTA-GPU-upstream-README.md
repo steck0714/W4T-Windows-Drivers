@@ -32,7 +32,7 @@ Lite 版 `TegraGpu`(Mariko/T214 で GR まで動作済み)を、Erista(初代 Sw
 
 ## ACPI(WinX の DSDT)
 
-    python3 acpi/t210/apply_gpu_patch.py path/to/Dsdt.winx-usually.asl   # 冪等
+    python3 acpi/t210/icosa/apply_gpu_patch.py path/to/Dsdt.winx-usually.asl   # 冪等
     # DSDT を -DSWITCH_ERISTA_GPU=1 でビルド(割り込みは試験後に -DSWITCH_ERISTA_GPU_IRQ=1)
 
 変更は 3 点(すべて `#ifdef SWITCH_ERISTA_GPU` 内):

@@ -23,8 +23,8 @@ rc = 0
 with tempfile.TemporaryDirectory() as td:
     td = pathlib.Path(td)
     (td / "acpi").mkdir(); shutil.copytree(root / "acpi" / "t210", td / "acpi" / "t210")
-    (td / "acpi" / "t214").mkdir()
-    shutil.copy(root / "acpi" / "t214" / "Sio.asl", td / "acpi" / "t214")
+    (td / "acpi" / "t214" / "hoag").mkdir(parents=True)
+    shutil.copy(root / "acpi" / "t214" / "hoag" / "Sio.asl", td / "acpi" / "t214" / "hoag")
     shutil.copy(root / "acpi" / "Dsdt.winx-usually.asl", td / "acpi")
     (td / "acpi" / "Platform.h").write_text("#define EFI_ACPI_ARM_OEM_REVISION 0x00000001\n")
     for name, defs in SETS.items():

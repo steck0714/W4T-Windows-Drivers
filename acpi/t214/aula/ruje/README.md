@@ -1,4 +1,4 @@
-# ACPI: HEG-001 (Mariko / Aula (OLED))
+# ACPI: t214/aula/ruje (HEG-001, Mariko / Aula (OLED))
 
 - 元: ruje0504-2/winx `5fd4994bf6f3f8d3d30719c6c49ed846a46d6770`(hdh001-hekate-sd)
 - 生成: `tools/gen_model_acpi.py`。`Dsdt.asl` はこの型番のマクロで展開済み。

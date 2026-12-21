@@ -1,0 +1,13 @@
+# acpi/
+
+SoC(`t210` / `t214`)で分け、その下をコードネームで分ける。
+
+| フォルダ | 型番 |
+|---|---|
+| `t210/icosa/` | HAC-001(Erista)。Erista 用の追加ノード(`*.asl.inc`)と適用スクリプトもここ |
+| `t214/iowa/` | HAC-001-01 |
+| `t214/hoag/` | HDH-001(Lite) |
+| `t214/aula/` | HEG-001(有機EL)。DanilKhmyrov 版。`ruje/` は ruje0504-2/winx 版 |
+
+`Dsdt.winx-usually.asl` は型番共通の基準 DSDT(INF の HWID の照合用)。
+`icosa` / `iowa` / `hoag` / `aula/ruje` は `tools/gen_model_acpi.py` で生成する。

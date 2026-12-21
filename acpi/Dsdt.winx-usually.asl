@@ -33,7 +33,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name(_HID, "ACPI0007")
             Name(_UID, 0)
 #ifdef SWITCH_LPI
-#include "t210/lpi.asl.inc"
+#include "t210/icosa/lpi.asl.inc"
 #endif
         }
 
@@ -42,7 +42,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name(_HID, "ACPI0007")
             Name(_UID, 1)
 #ifdef SWITCH_LPI
-#include "t210/lpi.asl.inc"
+#include "t210/icosa/lpi.asl.inc"
 #endif
         }
 
@@ -51,7 +51,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name(_HID, "ACPI0007")
             Name(_UID, 2)
 #ifdef SWITCH_LPI
-#include "t210/lpi.asl.inc"
+#include "t210/icosa/lpi.asl.inc"
 #endif
         }
 
@@ -60,12 +60,12 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name(_HID, "ACPI0007")
             Name(_UID, 3)
 #ifdef SWITCH_LPI
-#include "t210/lpi.asl.inc"
+#include "t210/icosa/lpi.asl.inc"
 #endif
         }
 
 #ifdef SWITCH_ERISTA_PEP
-#include "t210/pep.asl.inc"
+#include "t210/icosa/pep.asl.inc"
 #endif
 
         // Helper functions
@@ -898,7 +898,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
         }
 #endif
 #ifdef SWITCH_LITE_SIO
-#include "t214/Sio.asl"
+#include "t214/hoag/Sio.asl"
 #endif
 #if defined(SWITCH_ACPI_SWOA_ENABLE) || defined(SWITCH_LITE_BLUETOOTH)
         // R390 (hayato41200/Windows-for-Switch): Bluetooth for switchbt.sys (ACPI\SWOA0B01).

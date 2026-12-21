@@ -7,7 +7,7 @@
 ## 完了
 - [x] 現状把握(README / SLEEP-AND-MISSING)
 - [x] 参照取得: switch-l4t-atf、hekate l4t.c、platform-t210-nx(DT)
-- [x] S1 `acpi/t210/lpi.asl.inc` + DSDT フック(`SWITCH_LPI`)。`tools/check_dsdt_compile.py` で 3 構成 PASS
+- [x] S1 `acpi/t210/icosa/lpi.asl.inc` + DSDT フック(`SWITCH_LPI`)。`tools/check_dsdt_compile.py` で 3 構成 PASS
 - [x] S2 `drivers/t210-icosa/drivers/SwitchSleep/`(PSCI ヘルパ + テスト)。`reference/atf/` に根拠コピー
 - [x] `docs/SLEEP-DESIGN-ja.md`
 

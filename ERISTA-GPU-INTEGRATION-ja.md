@@ -2,7 +2,7 @@
 
 取り込み元: `gpu_erista.zip`（ユーザー提供）。配置:
 - `drivers/t210-icosa/drivers/TegraGpu/` ドライバ本体（core / platform / windows / tests / tools）
-- `acpi/t210/` `gpu0.asl.inc`（ACPI\SWOA0F02）と `apply_gpu_patch.py`。適用済みで、`-D SWITCH_ERISTA_GPU=1` のときだけ有効
+- `acpi/t210/icosa/` `gpu0.asl.inc`（ACPI\SWOA0F02）と `apply_gpu_patch.py`。適用済みで、`-D SWITCH_ERISTA_GPU=1` のときだけ有効
 - `tools/check_acpi_resources.py`、`.github/workflows/build-erista-gpu.yml`
 - 元の README: `docs/ERISTA-GPU-upstream-README.md`、ライセンス注記: `TegraGpu/NOTICE`（GPL-2.0 系の電源/クロック部と MIT 系の nouveau/nvgpu 由来部が混在）
 
