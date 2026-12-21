@@ -197,6 +197,9 @@ if [ $LITE = 1 ]; then
   echo "c04d008d79b4add54a2a770fb904b0df89ae7b1ea63d2d7e5d273145f4106a45  $NTFS" | sha256sum -c - >/dev/null || { echo "ntfs_aa64_ro.efi sha256 mismatch" >&2; exit 1; }
 fi
 
+# UART-B: keep the Windows inbox UART driver off the unclocked block (Joy-Con rails use switchjoy, ACPI\SWOA0A01)
+python3 -I "$HERE/tools/acpi_uart2.py" NintendoSwitchPkg
+
 if [ $ERISTA_GPU = 1 ]; then
   echo "== Erista GPU node (SWOA0F02) =="
   python3 -I "$HERE/tools/erista-gpu/apply_gpu_patch.py" NintendoSwitchPkg/OperatingSystems/Windows/Acpi/SwitchExtensions.asl
