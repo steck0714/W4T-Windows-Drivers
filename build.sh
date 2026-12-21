@@ -17,7 +17,7 @@
 #   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
 #   --joycon       : detachable Joy-Con ACPI profile (SWITCH_JOYCON, fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --winx-rev=SHA : fetch steck0714/winx at exactly this full commit (with --ruje-uefi: the commit that is merged into the ruje tree; default 2a081e2).
-#   --lite         : Switch Lite (HDH-001 / T214 Hoag) firmware: the ruje0504-2/winx Lite profile (SWITCH_LITE_* flags, no EHCI/xHCI; 1 MiB image like Erista).
+#   --lite         : Switch Lite (HDH-001 / T214 Hoag) firmware: the ruje0504-2/winx Lite profile (SWITCH_LITE_* flags, no EHCI/xHCI). Writes bl33.bin (921600 B) and bl33-1.bin (1 MiB).
 #                    Implies --ruje-uefi. Needs the SD card's winarm-target.h: --lite-target=/path/to/winarm-target.h (generated from YOUR card with
 #                    WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/winarm/configure-target.py), or --lite-unbound for a COMPILE CHECK ONLY
 #                    (output is out/bl33.bin + out/DO-NOT-FLASH.txt, matches no card, do not flash). Not combinable with --erista-*, --joycon, --woa.
@@ -224,7 +224,7 @@ export WORKSPACE=$WORK PACKAGES_PATH=$WORK/edk2:$WORK GCC_AARCH64_PREFIX=aarch64
 ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_ACPI_SD_NVTSDHC=1)
 if [ $LITE = 1 ]; then
   # same flag set as docs/hdh001-home/README.md "Compile the Lite profile" (ruje0504-2/winx)
-  ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_EXCFB=1 -D SWITCH_ACPI_SD_NVTSDHC=1 -D SWITCH_LITE_TOUCH=1
+  ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_EXCFB=1 -D SWITCH_ACPI_SD_NVTSDHC=1 -D SWITCH_LITE_TOUCH=1
         -D SWITCH_LITE_POWER=1 -D SWITCH_LITE_FAN=1 -D SWITCH_FAN_DUTY=76 -D SWITCH_LITE_RESET=1 -D SWITCH_LITE_PERFORMANCE=1
         -D SWITCH_LITE_SYSTEM=1 -D SWITCH_LITE_AUDIO=1 -D SWITCH_LITE_BLUETOOTH=1 -D SWITCH_LITE_BACKLIGHT=1
         -D SWITCH_LITE_BOOT_SD=1 -D SWITCH_WIFI_RUNTIME=1 -D SWITCH_LITE_XUSB=1 -D SWITCH_LITE_SIO=1)
@@ -265,8 +265,9 @@ if bytes.fromhex('3e6a0f5a4c2d1b4c9e517b3f168a0c42') in d: sys.exit('XUSB firmwa
 print('xusb firmware absent: ok')
 PY
 ( cd "$OUT" && sha256sum bl33.bin | tee bl33.bin.sha256 )
+if [ $LITE = 1 ]; then bash "$HERE/tools/lite_1m.sh" "${ARGS[@]}"; fi   # Lite: bl33.bin (original size) + bl33-1.bin (1 MiB)
 if [ $LITE = 1 ] && [ $LITE_UNBOUND = 1 ]; then   # same file name as a real image, so the warning file is the marker
-  echo "COMPILE CHECK ONLY: out/bl33.bin (Lite, unbound) has a placeholder card header and matches no SD card. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
+  echo "COMPILE CHECK ONLY: out/bl33.bin and out/bl33-1.bin (Lite, unbound) has a placeholder card header and matches no SD card. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
 fi
 # manual WinPE installer kit (unchanged upstream-style files; nothing installs automatically)
 cp -r "$HERE/extras" "$OUT/winpe-installer"
