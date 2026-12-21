@@ -1,7 +1,37 @@
 # クレジット
 
-このリポジトリは多くの先行プロジェクトの成果の上にある。**ここに載っている全員の著作権と許諾条件を尊重すること。**
+このリポジトリ(全ブランチ)は、多くの先行プロジェクトと作者の成果の上にある。**ここに載っている全員の著作権と許諾条件を尊重すること。**
+`main` にはコードを置かない。このファイルは `test` / `winx` / `winx-test` ブランチのクレジットと NOTICE をまとめたもので、本文中のパスはそれらのブランチのもの(2026-12-22 時点)。
 抜けや誤りに気づいたら Issue / PR で直してほしい。
+
+## 主な作者・プロジェクト
+| 作者・プロジェクト | 主な貢献 |
+|---|---|
+| steck0714 | このリポジトリと winx の管理、統合 |
+| hayato41200 | Windows-for-Switch(UEFI / ACPI)と Windows-for-Switch-Drivers |
+| ruje0504-2 | Windows-for-Switch-Drivers(T214)、winx、mesa-switch-woa、windows-switch の追加修正 |
+| DanilKhmyrov | windows-switch(有機EL の UEFI・shim・ドライバ)。有機EL の ACPI とローダーの出典 |
+| imbushuo / Bingxing (Ben) Wang | NintendoSwitchPkg(UEFI の土台)、Coreboot |
+| TianoCore / Intel、ARM、Linaro、Andrei Warkentin | EDK II とそこから引き継いだコード |
+| CTCaer、naehrwert、shchmue、Billy Laws | hekate、Switchroot のカーネル・DT・ATF |
+| Switchroot / LineageOS for Switch | L4T / Android の Switch 対応、BL31、ファームウェア取得の仕組み |
+| NVIDIA | nvgpu、nvidia-dc、L4T、レジスタ定義 |
+| Linux カーネル / nouveau / brcmfmac の開発者(Red Hat、Broadcom ほか) | GPU・Wi-Fi の参照と移植元 |
+| Mesa / NVK、danfromtico | GPU ユーザーモード、コマンドエンコーダ |
+| fincs(deko3d)ほか devkitPro | GPU 関連(各ファイルの表示に従う) |
+| brunostjohn | ios-on-switch-lmao(ハードウェア操作の参照) |
+| Microsoft | サンプル(PEP、グラフィックス)、WDK の資料 |
+| pbatard | EfiFs、ntfs-3g UEFI ドライバ |
+| dongrez1990-cloud | `core_voltage.h` の照合先 |
+| Claude(Anthropic) | steck0714 の依頼による実装・修正・文書(`Co-Authored-By` で記録) |
+
+## ライセンス本文
+GPL-2.0 の全文はこのブランチの `LICENSE`。MIT / ISC / BSD / MS-PL などはファイルごとの表示と、`test` ブランチの `COPYING.md`・`LICENSES/`・各 `NOTICE` に従う。
+
+## AI アシスタント
+| 名前 | 内容 |
+|---|---|
+| Claude（Anthropic） | steck0714 の依頼で、CI 失敗の修正、`winx-test` ブランチの patch（`patches/0005`〜`0016`）、`build.sh` の修正と `--fast-init` / `--sd-fast`、`tools/l4t/`、`docs/l4t-from-winx-ja.md` などを作成。コミットは `Co-Authored-By` で記録。実機では未確認の変更を含む。掲載は steck0714 の許可による |
 
 ## ソース由来（コードまたは仕様の出典）
 | 出典 | 作者・権利者 | 使った部分 | ライセンス |
@@ -62,6 +92,12 @@
 - 統合・整理、HWID/DSDT 静的検査、windows-switch 互換メモ、電源ボタン長押し(HoldSasMs)の移植、Erista GPU の取り込みと GPCPLL ロック検出修正、電源コールバック検査（Claude による作業。ユーザー steck0714 の指示と所有物に基づく）。
 
 - 2026-11-19: ファームウェアを「ビルドに入れず、あとから読み込む」方式に変更。`tools/fwfetch/`(利用者自身の SD からファームウェアを取り出して照合・配置するツール)は、Switchroot(L4T / Android 系)のファームウェア取得の仕組みが元(Switchroot: https://gitlab.com/switchroot 、ミラー https://github.com/switchroot 。単体のリポジトリは無く、どのリポジトリのどのスクリプトかは未特定。ユーザーの申告に基づく)。このリポジトリの Rust 版への書き直しと拡張は steck0714 ([steck0714/W4T-Windows-Drivers](https://github.com/steck0714/W4T-Windows-Drivers))。`fwfetch --deploy-drivers`、GPU プローブ/レンダー INF からのファームウェア同梱の除去、Erista/Lite の GPU ワークフローで `.sys` を常にビルド・署名する変更、起動時タスクの `-DriverDir` 対応を追加(Claude による作業、ユーザー steck0714 の指示)。
+- 2026-11-20: `reference/hayato41200/`(hayato41200/Windows-for-Switch `2e818b8` と Windows-for-Switch-Drivers `28ff74c` の全体を、上流のまま無改変でスナップショット。GPL-2.0)と、`build/HAC-001/hayato41200/`(Drivers の `kits/` の再配布用の写し。上流の `.cer` は除外)を追加。上流が頻繁に非公開になるため(Claude による作業。ユーザー steck0714 の指示)。
+- 2026-11-24: `reference/hayato41200/` と `build/HAC-001/hayato41200/kits/` を上流の最新へ差分更新(Windows-for-Switch `2e818b8`→`ba7def6`、Windows-for-Switch-Drivers `28ff74c`→`3d32f29`)。引き続き無改変(Claude による作業。ユーザー steck0714 の指示)。
+- 2026-11-24: `reference/ruje0504-2/mesa-switch-woa/tegra-x1-wddm/` を `b1596cc`→`16e0b75`(1112 ファイル、バイナリなし)、`reference/ruje0504-2/winx/` を `0d797d1`→`36197a3` へ差分更新。引き続き無改変(Claude による作業。ユーザー steck0714 の指示)。
+- 2026-11-20: 上流の参照コピーを追加(いずれも無改変): `reference/l4t-nvgpu-extra/`(CTCaer/switch-l4t-kernel-nvgpu `1ae0167` の追加分、MIT)、`reference/linux-nouveau-v6.12/`(Linux v6.12 の nouveau)、`reference/ruje0504-2/mesa-switch-woa/`(`tegra-x1-wddm/` のみ、`b1596cc`)、`reference/ruje0504-2/winx/`(`0d797d1`、ビルド済みバイナリは除外)。TegraGpu の PDE / MMU / ACR の照合用。各 `README.md` と `MANIFEST.sha256`(Claude による作業。ユーザー steck0714 の指示)。
+
+- 2026-11-26: fwfetch が Switchroot の配布物(`bl31.bin`、分割された `switchroot/install/l4t.00`・`l4t.01`…)を Switch に入れずに読み取り専用で読めるようにした(Switchroot との共存は不可のため)。DriverVer 自動増加(`tools/ci/stamp_driver_ver.py`)、Switch 上の更新スクリプト(`tools/testsign/Update-SwitchDrivers.ps1`)、固定のテスト証明書を作る `make-signing-cert.yml` を追加(Claude による作業、ユーザー steck0714 の指示)。
 
 ## 含めないもの
 Broadcom ファームウェア、NVIDIA の GPU / XUSB ファームウェア、`bl31.bin`、秘密鍵。ファームウェアは `tools/fwfetch/` が利用者の実機（Switchroot を入れた SD）から取り出す。ビルド済みの `.sys` / `.exe` は 2026-11-18 から `build/` に置いてよい。
@@ -86,3 +122,133 @@ Broadcom ファームウェア、NVIDIA の GPU / XUSB ファームウェア、`
 | KMDF / NetAdapterCx の参照（コードなし） | [microsoft/Windows-Driver-Frameworks](https://github.com/microsoft/Windows-Driver-Frameworks)、[microsoft/Network-Adapter-Class-Extension](https://github.com/microsoft/Network-Adapter-Class-Extension)（Microsoft） | MIT |
 | SwitchWOA の ACPI 前提、Vulkan 進捗 | [ruje0504-2/winx](https://github.com/ruje0504-2/winx)（ruje0504-2） | 各リポジトリに従う |
 | OLED 上流のビルド時取得物（本リポジトリには含めない） | [mstorsjo/llvm-mingw](https://github.com/mstorsjo/llvm-mingw)、[KhronosGroup/Vulkan-Headers・Vulkan-Loader](https://github.com/KhronosGroup)、[PowerShell/Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH) | 各自のライセンス |
+| 上流スナップショット(無改変) | `reference/hayato41200/`、`build/HAC-001/hayato41200/` | hayato41200/Windows-for-Switch `293bba2`、hayato41200/Windows-for-Switch-Drivers `17804f0` | hayato41200 / GPL-2.0(各 `LICENSE`、ファイルごとの SPDX) |
+| 上流スナップショット(無改変) | `reference/l4t-nvgpu-extra/`、`reference/linux-nouveau-v6.12/` | CTCaer/switch-l4t-kernel-nvgpu `1ae0167`、torvalds/linux `v6.12` | NVIDIA(MIT)/ Linux・nouveau(GPL-2.0、各ファイルの SPDX) |
+| 上流スナップショット(無改変) | `reference/ruje0504-2/mesa-switch-woa/`、`reference/ruje0504-2/winx/` | ruje0504-2/mesa-switch-woa `6ce02936`(`tegra-x1-wddm/`、tgd3d-vulkan)、ruje0504-2/winx `5fd4994b`(hdh001-hekate-sd) | ruje0504-2 / ファイルごとの SPDX(winx は GPL-2.0-only) |
+- 2026-11-25: 参照スナップショット(`reference/hayato41200/`、`build/HAC-001/hayato41200/kits/`、`reference/ruje-0504-2/mesa-switch-woa/tegra-x1-wddm/`)を上流の最新(hayato41200 `293bba2`/`17804f0`、ruje0504-2 mesa-switch-woa `68c4dd3`)へ更新。ビルド対象の `drivers/` は、上流が変わった分だけを三者比較(旧スナップショット・W4T・最新)で取り込み、W4T独自の修正は残した。ruje0504-2 系(t214-hoag)は DriverVer が上流の方が新しいドライバだけ更新。
+- 2026-11-25: `drivers/t210-icosa/drivers/SwitchPowerButton` を、hayato41200/Windows-for-Switch-Drivers `15862ba`(1.0.4.0: 再起動(R2P)・PMIC 電源オフ・高速スタートアップ対策)を土台に、W4T 独自の「電源ボタン長押し(HoldSasMs / hold_sas.h)」と「スリープ停止・再開(SelfManagedIoSuspend/Restart)」を載せて 3者マージした(INF 1.0.4.1)。三者の基準は上流 `e6f0672`。キット `Switch-PowerButton` に `FastStartup-On/Off.cmd` を追加し、`Reset.ps1` を上流の版(`-Mode FastStartup`)に更新、ログ先は `%SystemDrive%` に変更。ビルド(WDK)と実機は未確認(Claude による作業。ユーザー steck0714 の指示)。
+- 2026-12-10: hayato41200/Windows-for-Switch-Drivers main `da18c18`(GPU 0.23.5・SwitchRender・SwitchIdd・SwitchDisplay 1.11.5 ほか)を `drivers/t210-icosa` へ、ruje0504-2/Windows-for-Switch-Drivers `hdh001-winarm-bounded-write` `88f80ab`(SwitchSio 0.2.8.1・Tegra210I2c 1.0.0.12 の `.rc` ビルド手順と owner-baseline)を `drivers/t214-hoag` へ、W4T の独自修正を残して取り込んだ。hayato41200/Windows-for-Switch `83a5d7d`(R447/R448)の DISP(SWOA0E01)・GPU0(SWOA0F01)ノードを `acpi/t210/icosa/hayato-swoa.asl.inc` として追加(既定オフ)。詳細は `_UPSTREAM-SYNC-20261210-ja.md`(Claude による作業。ユーザー steck0714 の指示)。
+- 2026-12-12: hayato41200/Windows-for-Switch-Drivers main `19e1826`(da18c18 以降の 2026.12.11 / 2026.12.12)のうち、`drivers/t210-icosa` に未反映だった分を取り込んだ: SwitchCenter 0.12.0〜0.13.0(`app/SwitchCenter/src/` の Devices / MainForm / Program / TrayApp / UefiUpdate / csproj と新規 SdLoaderUpdate.cs)、SD ローダー(`drivers/Tegra210Sdhc` の SDH0.asl / SDH0-Test.asl / sd-acpi-chainloader.zig と `kits/Switch-Sd` の SDLOADAA64*.EFI・README。SD を固定ディスクにして C: にページファイルを置ける、`_RMV`=0 と子デバイス SDMM)、`release/notes/2026.12.11.md`・`2026.12.12.md`。いずれも W4T 側に独自修正のないファイルで、上流のまま置き換えた。switchcpu 1.0.0.6(自動クロック)・switchfan 1.0.0.5(TMP451 復帰・なだらかなファン曲線)は、W4T 独自のスリープ停止・再開を残した形で既に取り込み済みであることを三者比較で確認した(差分は W4T のクレジット欄とスリープ処理のみ)。上流の全ブランチ(drivers 53本・Windows-for-Switch 12本)を確認し、main にない内容は無し(release-2026.12.x は main を一部省いたリリース用ブランチ)。Windows-for-Switch は `83a5d7d`(R447/R448)から変更なし。ビルド(WDK / .NET)と実機は未確認(Claude による作業。ユーザー steck0714 の指示)。
+- 2026-12-12: ruje0504-2 の参照スナップショットを上流の最新へ更新(無改変・Claude による作業。ユーザー steck0714 の指示): `reference/ruje-0504-2/mesa-switch-woa/tegra-x1-wddm/` を `1dbc9e57` → tgd3d-vulkan `f5327b6f`(349 コミット。KMD 0.1.0.161 と tgd3d の統合ベースライン。`tools/ci/mesa-switch-woa.rev` と `external/mesa-switch-woa/` は既にこのコミットで一致)、`reference/ruje-0504-2/winx/` を `36197a3` → hdh001-hekate-sd `5fd4994b`(156 コミット。Iowa/Aula/Icosa/Hoag の 4 基板ソース準備)。W4T のビルド対象は変えていない: ruje0504-2/Windows-for-Switch-Drivers の hdh001-winarm-bounded-write `88f80ab` は 12-10 に取り込み済みの最新、winx が抱える `WindowsDrivers/t214/Hoag/drivers` のコピーは SwitchBattery 1.0.0.17 を除き W4T(t214-hoag)の方が新しいか同じ(Fan 1.0.0.38 対 1.0.0.11、GPU 1.0.0.12 対 0.1.0.59 ほか)。winx の新規分(`WindowsDrivers/t214/Common` の Iowa/Aula 共通 Fan・Battery・Audio 1.0.0.x、`Common/SwitchJoyCon`、`t210/Icosa` の SPB 電源バックエンド、SwitchBattery 1.0.0.17)は上流自身が『受け入れ済みの基準を自動では置き換えない候補・実機検証待ち』としているため、ビルドには取り込んでいない。
+
+## 2026-12-15 追加（Lite のスリープ: ruje0504-2 の SC7 実験の取り込み）
+- 出典: ruje0504-2/Windows-for-Switch-Drivers の `codex/sc7-neon-fixes`(d2cc567、65996f3、606b122、2026-11-14〜11-18)。ruje0504-2 の `sc7-test`(中断した初版、2026-11-07)は、同じ内容を置き換えたものとして取り込んでいない。
+- 取り込んだもの(drivers/t214-hoag): `Tegra214Power`(PoFx PEP。MIT、既定ではビルドされない)とそのホストテスト、`Tegra210Gpio` の SC7 コンテキスト保存・復帰、`TegraXusb` の SC7 開始処理、`SwitchFan/src/backlight.h`、関連ホストテスト。
+- 取り込めなかったもの: `SwitchFan`、`Tegra210I2c`、`SwitchPowerButton`、`SwitchBattery`、`SwitchRtc`、`SwitchSensor`、`SwitchLiteTouch` の変更と `common/display_idle.h`。
+  オーナー承認済みの hdh001 側の修正(基点以降 108 コミット)と約 49 箇所で重なるため、`drivers/t214-hoag/docs/hdh001/sc7-pending/` に差分パッチのまま保存した(適用していない)。
+- 参照元(ruje0504-2 の資料が参照): Microsoft WDK `pep_x.h`、ms-iot/imx-iotcore の `mx6pep`(MIT)、Switchroot / LineageOS Nintendo TF-A 85081cab、CTCaer/hekate `bootloader/l4t/l4t.c`。
+
+## 2026-12-16 追加（Erista の PEP 骨組み）
+- `drivers/t210-icosa/drivers/Tegra210Power/`、`acpi/t210/icosa/pep.asl.inc`: ruje0504-2 の `Tegra214Power`
+  （MIT、`codex/sc7-neon-fixes`）を Erista 向けに改名・チップ判定変更し、`EnableIdle` ゲート
+  （既定オフ）を追加したもの。元作者: ruje0504-2。
+- 2026-12-21: hayato41200/Windows-for-Switch-Drivers main `93709a6`(`19e1826` 以降の 2026.12.21: 画面 1.13.43 の GPU モード〈実験的・初期値オフ〉、GPU 0.23.13、SwitchCenter 0.15.1、SwitchPatcher 0.7.2、タッチ 1.0.0.9、Switch-Watch / Switch-Render / Switch-Display キット、mesa のライセンス一覧)を `drivers/t210-icosa` へ、W4T の独自修正を残して(ファイルごとの 3-way)取り込んだ。README / README-ja は従来どおり適用していない。ruje0504-2/mesa-switch-woa tgd3d-vulkan `f5327b6f` → `6ce02936`(KMD の通常割り当て上限を RAM から決める、DVFS の PMIC をDispatchGate の外へ、runtime 所有コンテキストの間接パケット。ハード未使用の候補)は、`reference/ruje-0504-2/mesa-switch-woa/` を無改変で更新し、`tools/ci/mesa-switch-woa.rev` を同じコミットにした(`external/mesa-switch-woa/` の 11 ファイルは新旧で同一)。詳細は `_UPSTREAM-SYNC-20261221-ja.md`(Claude による作業。ユーザー steck0714 の指示)
+
+## UEFI(winx)側の構成要素とライセンス
+`winx-test` の `snapshot/NintendoSwitchPkg/NOTICE.winx.md` からの転載(原文は英語)。パスはそのパッケージ内のもの。
+
+| Component | Where | License | Notes |
+|---|---|---|---|
+| NintendoSwitchPkg (Ben (Bingxing) Wang / imbushuo, 2019-2021) | whole tree | GPL-2.0 (`LICENSE`); per-file: GPL-2.0+, GPL-2.0, BSD-2-Clause-Patent, old "BSD License" headers (Apple, Linaro, Microsoft, Andrei Warkentin derived), or no header (= repository license) | Upstream: https://github.com/imbushuo/NintendoSwitchPkg, base commit `09c3ade` |
+| EDK2 (TianoCore / Intel) | `Drivers/EhciDxeTegra/*` (copy of `MdeModulePkg/Bus/Pci/EhciDxe`); build-staged `Drivers/XhciDxeTegra/*` (copy of `MdeModulePkg/Bus/Pci/XhciDxe` at the pinned `edk2-stable202611`) | BSD-2-Clause-Patent | The XHCI staging script only renames the module and GUID; upstream sources and their SPDX headers are preserved. Neither driver uses NVIDIA UEFI driver source. Text: `LICENSES/BSD-2-Clause-Patent.txt` |
+| hekate (CTCaer) | ported into `Drivers/EhciPciEmulationDxe/PciEmulation.c` (PLLU/UTMIPLL/UTMIP PHY init, bm92t36 I2C transfer, VBUS), `Drivers/SdMmcDxe/SdMmc.c` (SDMMC1 power-up, pad calibration, vendor setup), `Drivers/FanDxe/FanDxe.c` (fan/regulator/GPIO) | GPL-2.0-only, Copyright (c) 2018-2024 CTCaer | https://github.com/CTCaer/hekate (checked against master `45cd81e`). Register sequences are ported; those files are therefore GPL-2.0-only as a whole. |
+| hekate memory map / L4T contract | `Include/Device/MemoryMap.h` comments, `Tools/Bl33/bl33_stub.S`, `Tools/make-bl33.py` | interface facts read from hekate `bootloader/l4t/l4t.c` | No hekate code copied; `bl33_stub.S` and `make-bl33.py` carry `BSD-2-Clause-Patent` headers. |
+| Linux kernel / coreboot | comments only (`bm92t36` extcon behaviour, address maps) | GPL-2.0 | Behaviour was followed and referenced; if you verbatim-copied code from these, it is GPL-2.0 too (compatible). |
+| hayato41200 (Windows-for-Switch, Windows-for-Switch-Drivers) | `Drivers/UsbPowerAuditDxe/*`, `AcpiTables/Dsdt/Dsdt.asl` (XHC0, SWOA devices), `patches/edk2/*`, `Firmware/README.md`, `WindowsDrivers/*`, `docs/hayato41200/*` | GPL-2.0 (each repository ships `LICENSE`) | https://github.com/hayato41200/Windows-for-Switch and https://github.com/hayato41200/Windows-for-Switch-Drivers (snapshots of 2026-10-27). Copied/ported as is; the XhciDxe patch is re-made for edk2-stable202402 (BSD-2-Clause-Patent file). No NVIDIA firmware is included. |
+| ruje0504-2/Windows-for-Switch-Drivers (T214 Hoag snapshot) | `WindowsDrivers/t214/Hoag/*`, related T214 ACPI and WinX consumers | GPL-2.0 (`WindowsDrivers/t214/Hoag/LICENSE`) | Vendored from the local submodule checkout at source revision `ebdddd8bf7f64dff0a42951d0e10b696c87a3f0d`; the snapshot is included directly because GitHub did not resolve the external commit URL. Upstream hardware reports remain attributed to that project and are not WinX validation. |
+| hayato41200/Windows-for-Switch-Drivers (T210 snapshot and SwitchAudio source) | `WindowsDrivers/t210/Icosa/*` | GPL-2.0 (`WindowsDrivers/t210/Icosa/LICENSE`) | T210 source archive and SwitchAudio-signable archive supplied for this port; the T210 source archive has no Git metadata, so no upstream commit is claimed. |
+| hayato41200/Windows-for-Switch-Drivers (2026-11-12 update) and steck0714/Windows-for-Switch-Drivers import kit (2026-11-13) | `WindowsDrivers/t210/Icosa/drivers/{SwitchWlan,SwitchWifiProbe}`, `kits/{Switch-Wlan,Switch-Wifi-Probe}`, `tools/Build-Driver-WiFiCx.ps1`, `docs/Erista-and-Lite-Wifi.md`, `app-hayato/*`, updated `SwitchAudio` and `Tegra210Sdhc` | GPL-2.0 (`WindowsDrivers/t210/Icosa/LICENSE`) | `switchwlan` (WiFiCx) 0.6.13 and the old probe renamed `switchwprobe` are new files that overwrite nothing. Not built here; Erista runtime behavior relies on upstream's reports. |
+| ruje0504-2/Winx, ruje0504-2/Windows-for-Switch-Drivers, ruje0504-2/mesa-switch-woa | reference only (T214 Hoag drivers already vendored; GM20B/Mesa work informs `gpu/`) | GPL-2.0 / see each repo | No mesa-switch-woa code is copied. |
+| DanilKhmyrov/windows-switch, brunostjohn/ios-on-switch-lmao | reference only (EL2 shim / UEFI-patch approach; XUSB host sleep/wake notes) | GPL-2.0 | No code copied in this revision. |
+| winx-gm20b source archive | `WindowsDrivers/t210/Icosa/gpu/GM20B-Diagnostic/*` | MIT where the file SPDX header says MIT; NVIDIA-derived register headers keep their own notices | Source archive supplied for review; experimental S0-S2 only, not loaded in Windows or validated on Switch hardware. See its retained `NOTICE.md`. |
+| DanilKhmyrov/windows-switch (e724426, 2026-11-13) | `third_party/DanilKhmyrov-windows-switch/*` (EL2 shim, swbatt/swhid/touchread, INF/build scripts, card-setup tools, 25 NintendoSwitchPkg patches); `patches/danil-bootopt-register-windows-bootmgr.patch` applied to `Library/PlatformBootManagerLib/PlatformBm.c` | GPL-2.0 (`third_party/DanilKhmyrov-windows-switch/LICENSE`) | Mariko OLED (HEG-001) project. Only the bootopt patch was applied; the other 24 do not apply to this tree. Test certificates there are public certs only (no private keys). |
+| ruje0504-2/mesa-switch-woa (`tgd3d-vulkan`, 94cc811) | `WindowsDrivers/gpu/mesa-switch-woa/{tegra-x1-wddm,src/nouveau/tgd3d,src/nouveau/vulkan/nvkmd/windows}` | MIT (Mesa terms) plus per-file licenses in `tegra-x1-wddm/LICENSES` | Subset only, not the 500 MB Mesa tree. Experimental, GPU hardware-validated on Lite only. |
+| brunostjohn/ios-on-switch-lmao (b2bbe4d8, 2026-11-10) | `third_party/ios-on-switch-lmao/*` (hardware-programming reference: XUSB host, BPMP, DFLL, SMMU, power/EMC, PD, battery, DP, I2C/GPIO/SPI, GM20B headers) | GPL-2.0-only for project code; MIT / BSD-2-Clause-Patent per-file SPDX; Linux-derived files keep GPL-2.0 | Reference only: IOKit/Bazel code, not built here. The NVIDIA XUSB firmware blob was removed from this copy. |
+| ruje0504-2/Winx `sc7-test` (2026-11-07) | `experimental/sc7-test/*` | GPL-2.0 | SC7 experiments kept out of the default tree on purpose (upstream isolated them from the default Lite tree). |
+| steck0714/winx `unified` | `WindowsSetup/*` (login fix, driver inventory scripts) | GPL-2.0 | PowerShell helpers; not run here. |
+| winx modifications | patch `winx-bl33.patch` on top of upstream | GPL-2.0-only (BSD-2-Clause-Patent where the file header says so) | `Tools/test-fan-trace`, `Tools/test-rtc` have no header: GPL-2.0-only. They do **not** include hekate sources (run against a hekate checkout). |
+
+## 2026-12-22 追加
+| 参照 | 出典 | ライセンス |
+|---|---|---|
+| `acpi/t214/aula/`(`test` / `winx-test`) | DanilKhmyrov/windows-switch のパッチを imbushuo/NintendoSwitchPkg `09c3ade` に適用したもの | BSD(ファイル先頭)+ GPL-2.0(パッチ分) |
+| `tools/aula/build_danil.sh`(`winx-test`、ビルド時に取得) | DanilKhmyrov/windows-switch v0.8.1(ソースと配布ローダー)、tianocore/edk2 `edk2-stable202102`、imbushuo/NintendoSwitchPkg | GPL-2.0 ほか |
+| `build.sh`(`winx-test`、ビルド時に取得) | steck0714/winx、ruje0504-2/winx、hayato41200/Windows-for-Switch(-Drivers)、tianocore/edk2、pbatard/efifs・ntfs-3g、rhboot/grub2、ncroxon/gnu-efi | 各自のライセンス |
+
+DanilKhmyrov/windows-switch の README は、上記のほか Switchroot(BL31、Mariko の BPMP ファームウェア手順)、steck0714/winx と ruje0504-2(Wi-Fi・Bluetooth・音声ドライバ、PCIe / XUSB の立ち上げ)、hayato41200(xHCI の ACPI、BM92T)、CTCaer(hekate、kernel-4.9)をクレジットしている。
+
+## 同梱・リンクされるライブラリ
+- Mesa のビルド成果物関連(`drivers/t210-icosa/mesa/licenses/`): Mesa、Khronos Vulkan-Loader、MinGW-w64 runtime、winpthreads、llvm-mingw、zlib。DXVK(doitsujin)。
+- `tools/fwfetch` の Rust クレート(各クレートの作者。詳細は `tools/fwfetch/THIRD-PARTY.md`): adler2 2.0.1, block-buffer 0.10.4, bzip2 0.6.1, cfg-if 1.0.5, cpufeatures 0.2.17, crc32fast 1.5.5, crypto-common 0.1.7, digest 0.10.7, flate2 1.1.11, generic-array 0.14.7, getrandom 0.3.4, itoa 1.0.19, libbz2-rs-sys 0.2.7, libc 0.2.191, lzma-rs 0.3.0, memchr 2.8.3, miniz_oxide 0.9.1, proc-macro2 1.0.107, quote 1.0.47, r-efi 5.3.0, serde 1.0.229, serde_core 1.0.229, serde_derive 1.0.229, serde_json 1.0.154, sha2 0.10.9, simd-adler32 0.3.10, syn 3.0.10, typenum 1.20.1, unicode-ident 1.0.27, version_check 0.9.5, wasip2 1.0.1+wasi-0.2.4, wit-bindgen 0.46.0, zlib-rs 0.6.8, zmij 1.0.23。
+
+## ソースの著作権表示に出てくる権利者
+NVIDIA Corporation、Intel Corporation、ARM Limited and Contributors、Linaro、Microsoft Corporation、Apple、Google、Red Hat、Collabora、Broadcom、HiSilicon、Samsung、Juniper Networks、Sun Microsystems、Lucent Technologies、David M. Gay、Free Software Foundation、TianoCore and contributors、The Chromium OS Authors、The Android Open Source Project、The Rust Project Developers、Bingxing Wang、CTCaer、naehrwert、fincs、Andrei (Andrey) Warkentin、Francisco Jerez、Billy Laws、Michael Trimarchi、Marek Vasut、David Rheinsberg、Ezekiel Bethel、langerhans、Mesa Switch port contributors、winx contributors。
+
+個々の表示と年は各ファイルの先頭が正。参照コピー内のファイルにだけ出てくる権利者は、ここに漏れている可能性がある。
+
+## ブランチ内に登場するリポジトリ一覧
+出典のほか、コメントや文書で触れているだけのものも含む。
+
+- [apple-oss-distributions/xnu](https://github.com/apple-oss-distributions/xnu)
+- [Atmosphere-NX/Atmosphere](https://github.com/Atmosphere-NX/Atmosphere)
+- [brunostjohn/ios-on-switch-lmao](https://github.com/brunostjohn/ios-on-switch-lmao)
+- [CostelaCNX/hekate-cnx](https://github.com/CostelaCNX/hekate-cnx)
+- [CTCaer/hekate](https://github.com/CTCaer/hekate)
+- [CTCaer/l4t-hardware-soc-t210](https://github.com/CTCaer/l4t-hardware-soc-t210)
+- [CTCaer/switch-l4t-atf](https://github.com/CTCaer/switch-l4t-atf)
+- [CTCaer/switch-l4t-kernel-4.9](https://github.com/CTCaer/switch-l4t-kernel-4.9)
+- [CTCaer/switch-l4t-kernel-nvgpu](https://github.com/CTCaer/switch-l4t-kernel-nvgpu)
+- [CTCaer/switch-l4t-kernel-nvidia](https://github.com/CTCaer/switch-l4t-kernel-nvidia)
+- [CTCaer/switch-l4t-platform-t210-nx](https://github.com/CTCaer/switch-l4t-platform-t210-nx)
+- [danfromtico/mesa-switch](https://github.com/danfromtico/mesa-switch)
+- [DanilKhmyrov/windows-switch](https://github.com/DanilKhmyrov/windows-switch)
+- [devkitPro/deko3d](https://github.com/devkitPro/deko3d)
+- [doitsujin/dxvk](https://github.com/doitsujin/dxvk)
+- [HansKristian-Work/vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton)
+- [hayato41200/Windows-for-Switch](https://github.com/hayato41200/Windows-for-Switch)
+- [hayato41200/Windows-for-Switch-Drivers](https://github.com/hayato41200/Windows-for-Switch-Drivers)
+- [imbushuo/Coreboot](https://github.com/imbushuo/Coreboot)
+- [imbushuo/NintendoSwitchPkg](https://github.com/imbushuo/NintendoSwitchPkg)
+- [KhronosGroup/Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers)
+- [KhronosGroup/Vulkan-Loader](https://github.com/KhronosGroup/Vulkan-Loader)
+- [KhronosGroup/Vulkan-Tools](https://github.com/KhronosGroup/Vulkan-Tools)
+- [limine-bootloader/limine](https://github.com/limine-bootloader/limine)
+- [LineageOS/android_device_nintendo_nx](https://github.com/LineageOS/android_device_nintendo_nx)
+- [LineageOS/android_hardware_nintendo_arm-trusted-firmware](https://github.com/LineageOS/android_hardware_nintendo_arm-trusted-firmware)
+- [microsoft/D3D9On12](https://github.com/microsoft/D3D9On12)
+- [microsoft/graphics-driver-samples](https://github.com/microsoft/graphics-driver-samples)
+- [microsoft/Network-Adapter-Class-Extension](https://github.com/microsoft/Network-Adapter-Class-Extension)
+- [microsoft/Windows-Driver-Frameworks](https://github.com/microsoft/Windows-Driver-Frameworks)
+- [microsoft/Windows-driver-samples](https://github.com/microsoft/Windows-driver-samples)
+- [microsoft/WSL2-Linux-Kernel](https://github.com/microsoft/WSL2-Linux-Kernel)
+- [ms-iot/imx-iotcore](https://github.com/ms-iot/imx-iotcore)
+- [mstorsjo/llvm-mingw](https://github.com/mstorsjo/llvm-mingw)
+- [ncroxon/gnu-efi](https://github.com/ncroxon/gnu-efi)
+- [Nemirtingas/OpenXinput](https://github.com/Nemirtingas/OpenXinput)
+- [NVIDIA/nvgpu](https://github.com/NVIDIA/nvgpu)
+- [NVIDIA/open-gpu-doc](https://github.com/NVIDIA/open-gpu-doc)
+- [NVIDIA/open-gpu-kernel-modules](https://github.com/NVIDIA/open-gpu-kernel-modules)
+- [NVIDIA/tegra-pinmux-scripts](https://github.com/NVIDIA/tegra-pinmux-scripts)
+- [OE4T/linux-nvgpu](https://github.com/OE4T/linux-nvgpu)
+- [OE4T/linux-tegra-4.9](https://github.com/OE4T/linux-tegra-4.9)
+- [pbatard/efifs](https://github.com/pbatard/efifs)
+- [pbatard/ntfs-3g](https://github.com/pbatard/ntfs-3g)
+- [PowerShell/Win32-OpenSSH](https://github.com/PowerShell/Win32-OpenSSH)
+- [RefindPlusRepo/rEFInd](https://github.com/RefindPlusRepo/rEFInd)
+- [rhboot/grub2](https://github.com/rhboot/grub2)
+- [ruje0504-2/mesa-switch-woa](https://github.com/ruje0504-2/mesa-switch-woa)
+- [ruje0504-2/Windows-for-Switch-Drivers](https://github.com/ruje0504-2/Windows-for-Switch-Drivers)
+- [ruje0504-2/winx](https://github.com/ruje0504-2/winx)
+- [shinyquagsire23/Switch-Linux](https://github.com/shinyquagsire23/Switch-Linux)
+- [steck0714/mesa-switch](https://github.com/steck0714/mesa-switch)
+- [steck0714/NintendoSwitchPkg](https://github.com/steck0714/NintendoSwitchPkg)
+- [steck0714/W4T-Windows-Drivers](https://github.com/steck0714/W4T-Windows-Drivers)
+- [steck0714/Windows-for-Switch-Drivers](https://github.com/steck0714/Windows-for-Switch-Drivers)
+- [steck0714/winx](https://github.com/steck0714/winx)
+- [systemd/systemd](https://github.com/systemd/systemd)
+- [theofficialgman/switch-l4t-kernel-nvidia](https://github.com/theofficialgman/switch-l4t-kernel-nvidia)
+- [tianocore/edk2](https://github.com/tianocore/edk2)
+- [torvalds/linux](https://github.com/torvalds/linux)
+- [WOA-Project/Lumia950XLPkg](https://github.com/WOA-Project/Lumia950XLPkg)
+- [switchroot/android](https://gitlab.com/switchroot/android)
+- [switchroot/kernel](https://gitlab.com/switchroot/kernel)
