@@ -121,7 +121,10 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
         {
             Method (_HID, 0, NotSerialized)
             {
-                Return ("NVDA0100")
+                // Not NVDA0100: Windows has an inbox driver for that ID and it touches the UART before anything
+                // clocks it (SError seen on a Mariko console). Only switchjoy.inf matches SWOA0A01, and switchjoy
+                // enables the clock and releases reset before its first UART access.
+                Return ("SWOA0A01")
             }
 
             Name (_UID, One)
@@ -132,15 +135,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
 
             Method (_STA, 0, NotSerialized)
             {
-#ifdef SWITCH_ACPI_UART2
                 Return (0x0F)
-#else
-                // UART B is not clocked when UEFI hands over, and Windows ARM64 has an inbox driver for
-                // NVDA0100: touching the unclocked UART raised an SError on the DanilKhmyrov/windows-switch
-                // test console (Mariko). The Joy-Con rail is not supported anyway, so hide it from the OS.
-                // Build with -D SWITCH_ACPI_UART2=1 to expose it again. (Not yet checked on Erista.)
-                Return (Zero)
-#endif
             }
         }
 

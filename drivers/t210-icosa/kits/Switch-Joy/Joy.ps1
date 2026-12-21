@@ -35,8 +35,8 @@ function Pair($v) { $u = U32 $v; return ('{0},{1}' -f ($u -band 0xFFFF), [math]:
 $States = @('start', 'handshake', 'info', 'baud', 'hid-off', 'hid-on', 'ready')
 
 function Show-Status {
-  $dev = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'ACPI\NVDA0100*' })
-  if ($dev.Count -eq 0) { Log 'rails: NOT FOUND (ACPI\NVDA0100)' }
+  $dev = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'ACPI\SWOA0A01*' -or $_.PNPDeviceID -like 'ACPI\NVDA0100*' })
+  if ($dev.Count -eq 0) { Log 'rails: NOT FOUND (ACPI\SWOA0A01 / NVDA0100)' }
   foreach ($d in $dev) { Log ("device: {0} status={1} problem={2} service={3}" -f $d.PNPDeviceID, $d.Status, $d.ConfigManagerErrorCode, $d.Service) }
   $hid = @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'HID\*' -and (($_.HardwareID -join ' ') -like '*057E*200E*') })
   Log ("gamepad devices: {0}" -f $hid.Count)
@@ -311,7 +311,7 @@ function Show-Auto {
   if ($q.Seq) { Log ("auto events (oldest first): " + (@(for ($n = [math]::Max(0, $q.Seq - 8); $n -lt $q.Seq; $n++) { $e = [int]$q."Event$($n % 8)"; "$(if ($e -band 256) { 'R' } else { 'L' }) $($names[$e -band 255])" }) -join ', ')) }
 }
 function Restart-Rails {
-  foreach ($d in @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'ACPI\NVDA0100*' })) {
+  foreach ($d in @(Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue | Where-Object { $_.PNPDeviceID -like 'ACPI\SWOA0A01*' -or $_.PNPDeviceID -like 'ACPI\NVDA0100*' })) {
     (& $Pnputil /restart-device $d.PNPDeviceID 2>&1) | ForEach-Object { Log "  $_" }
   }
 }

@@ -5,8 +5,10 @@
   - 追加: `drivers/SwitchJoy/`、`kits/Switch-Joy/`、SwitchCenter のクイックメニュー等。
   - `README.md` / `README-ja.md` は独自版と衝突するため未適用。
 - `switchjoy` は `tools/ci/drivers-t210.json` に任意(optional)ドライバとして登録(専用 `build.ps1` を使用)。
-  - **このリポジトリの ACPI では UART-B(`ACPI\NVDA0100`)が既定で無効**(SError 回避)。有効化は `-D SWITCH_ACPI_UART2=1`。
-    Erista で未確認のため、既定値は変えていない。ドライバを先に入れず UART を公開すると、Windows 標準ドライバが掴む可能性がある。
+  - ACPI: UART-B の ID を `NVDA0100` から `SWOA0A01` に変えて公開した(Windows 標準ドライバが未クロックの UART に触れないようにするため)。
+    参照 DSDT(`acpi/`)と、winx-test の `tools/acpi_uart2.py`(ファームウェアのビルド時に適用)の両方。
+    `switchjoy.inf` は両方の ID に対応。上流(hayato41200)は `NVDA0100` のままで、上流側では実機確認済みと思われるが、
+    この ID 変更と W4T の組み合わせは実機未確認。
 
 ## 有機EL(Aula)の GPU
 - `drivers/t214-aula/TegraGpu/` を新設(`drivers/t214-hoag/TegraGpu` の複製)。`build-aula-gpu.yml` はここをビルドする。

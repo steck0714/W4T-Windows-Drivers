@@ -26,6 +26,8 @@ switchjoysvc.exe = 1
 %Mfg% = Std, NTarm64
 
 [Std.NTarm64]
+%DeviceDesc% = SwJoy_Inst, ACPI\SWOA0A01
+; hayato41200 UEFI keeps the old ID
 %DeviceDesc% = SwJoy_Inst, ACPI\NVDA0100
 
 [SwJoy_Inst.NT]
