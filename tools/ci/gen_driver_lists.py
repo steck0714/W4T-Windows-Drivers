@@ -21,7 +21,7 @@ import argparse, glob, json, os, re, sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-KNOWN = {"name", "kit", "dir", "sources", "inf", "libs", "defines", "includes", "repo_includes", "optional",
+KNOWN = {"name", "kit", "dir", "sources", "inf", "libs", "defines", "includes", "repo_includes", "optional", "script", "script_out",
          "wdm", "force_include", "wdk", "kmdf", "ntddi", "note", "comment", "_comment",
          "inf_drop_sections"}
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s+"([^"]+)"', re.M)

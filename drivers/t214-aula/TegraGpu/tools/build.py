@@ -707,7 +707,7 @@ if args.probe:
     wdf_inc = args.wdk_include.parent / "wdf/kmdf/1.15"
     wdf_lib = wdk_root / "Lib/wdf/kmdf/ARM64/1.15"
     km_lib = wdk_root / "Lib" / args.wdk_include.name / "km/ARM64"
-    repo = root.parent   # drivers/t214-hoag: tools/kmdf_support.c and SwitchFan/ live here
+    repo = root.parents[1] / "t214-hoag"   # tools/kmdf_support.c and SwitchFan/ are shared with the Lite and live there
     kflags = [*flags, "/DKMDF_VERSION_MAJOR=1", "/DKMDF_VERSION_MINOR=15",
               "/DPOOL_NX_OPTIN=1", "/DSWITCH_LITE_GPU=1", "-Wno-unused-parameter",
               "-Wno-invalid-token-paste", "-Wno-unknown-pragmas", "-Wno-ignored-attributes",
