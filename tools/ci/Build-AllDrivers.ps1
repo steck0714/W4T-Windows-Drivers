@@ -103,6 +103,17 @@ function Invoke-One($d, [bool]$relaxed, [string]$log) {
   }
   if ($NoSign)     { $p.NoSign = $true }
   if ($relaxed)    { $p.NoWarnAsError = $true }
+  # A driver with its own build script (a .sys plus a user-mode service) runs that script, then the package it made
+  # under <family>\<script_out> is copied to the usual work folder. The script has no relaxed (/WX off) mode.
+  if ($d.script) {
+    if ($NoSign) { throw "$($d.name): its build script always signs; it cannot run with -NoSign" }
+    $made = Join-Path (Split-Path $DriverRoot) ($d.script_out -replace '/', '\')
+    Start-Transcript -Path $log -Force | Out-Null
+    try { & (Join-Path $dir $d.script) } finally { Stop-Transcript | Out-Null }
+    New-Item -ItemType Directory -Force $p.OutDir | Out-Null
+    Copy-Item "$made\*" $p.OutDir -Recurse -Force
+    return
+  }
   Start-Transcript -Path $log -Force | Out-Null
   try { & $Build @p } finally { Stop-Transcript | Out-Null }
 }
@@ -130,7 +141,7 @@ foreach ($r in ($results | Where-Object { $_.Status -ne 'FAIL' })) {
   $k = Join-Path $KitRoot $r.Kit; New-Item -ItemType Directory -Force $k | Out-Null
   $srcKit = Join-Path $KitsDir $r.Kit
   if (Test-Path $srcKit) { Copy-Item "$srcKit\*" $k -Recurse -Force }
-  Get-ChildItem (Join-Path $OutRoot "work\$($r.Name)") -File | Where-Object { $_.Extension -in '.sys', '.inf', '.cat' } |
+  Get-ChildItem (Join-Path $OutRoot "work\$($r.Name)") -File | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.exe' } |
     ForEach-Object { Copy-Item $_.FullName $k -Force }
 }
 $cer = Join-Path $ToolsDir 'cert\SwitchWOA-Test.cer'
@@ -143,7 +154,7 @@ if (Test-Path $cer) {
 }
 $cerNote = if ($env:SWOA_CERT_THUMBPRINT) { "the certificate from the SWOA_PFX_BASE64 secret (thumbprint $($env:SWOA_CERT_THUMBPRINT))" } else { 'a new self-signed certificate made by this run' }
 
-$sums = Get-ChildItem $KitRoot -Recurse -File | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.cer' } | ForEach-Object {
+$sums = Get-ChildItem $KitRoot -Recurse -File | Where-Object { $_.Extension -in '.sys', '.inf', '.cat', '.exe', '.cer' } | ForEach-Object {
   '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.FullName.Substring($KitRoot.Length + 1).Replace('\', '/')
 }
 Set-Content (Join-Path $KitRoot 'SHA256SUMS.txt') $sums -Encoding ascii

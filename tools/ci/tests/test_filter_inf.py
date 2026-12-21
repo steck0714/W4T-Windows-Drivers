@@ -21,7 +21,9 @@ class T(unittest.TestCase):
             sect = re.search(r"(?ims)^\[SourceDisksFiles[^\]]*\]\s*$(.*?)(?=^\[|\Z)", text)
             names = [l.split("=")[0].strip().lower() for l in (sect.group(1).splitlines() if sect else [])
                      if "=" in l.split(";")[0]]
-            self.assertEqual([n for n in names if n != d["name"] + ".sys"], [], d["name"])
+            # a driver with its own build script also builds its user-mode service
+            built = [d["name"] + ".sys"] + ([d["name"] + "svc.exe"] if d.get("script") else [])
+            self.assertEqual([n for n in names if n not in built], [], d["name"])
 
     def test_unknown_section_is_an_error(self):
         with self.assertRaises(ValueError):

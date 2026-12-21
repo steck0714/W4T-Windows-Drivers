@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 """Copy a CI driver build into build/<MODEL>/drivers/ (what tools/ci/Build-AllDrivers.ps1 produced under build/t210/kit).
 
-Only .sys / .inf / .cat / .cer and the build report are copied. Private keys are refused outright.
+Only .sys / .inf / .cat / .cer / .exe and the build report are copied. Private keys are refused outright.
 Writes build/<MODEL>/MANIFEST.json (SHA-256, size, DriverVer and hardware IDs from the INF) and SHA256SUMS.txt,
 and copies LICENSE / COPYING.md / CREDITS.md next to the binaries (GPL-2.0 parts ship with their licence and source pointer).
 
@@ -11,7 +11,7 @@ and copies LICENSE / COPYING.md / CREDITS.md next to the binaries (GPL-2.0 parts
 import argparse, hashlib, json, os, re, shutil, sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
-COPY_EXT = {".sys", ".inf", ".cat", ".cer"}
+COPY_EXT = {".sys", ".inf", ".cat", ".cer", ".exe"}
 FORBIDDEN_EXT = {".pfx", ".p12", ".pvk", ".key", ".pem", ".snk"}
 
 

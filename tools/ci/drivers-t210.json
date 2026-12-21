@@ -23,5 +23,7 @@
     "wdk": "10.0.26100.0", "ntddi": "0x0A00000C", "wdm": true, "libs": ["displib.lib", "libcntpr.lib"],
     "inf_drop_sections": ["SwDisp_UmdCopy", "SwDisp_DxvkCopy"] },
   { "name": "switchgpu",      "kit": "Switch-Gpu",         "dir": "SwitchGpu",         "sources": ["src/switchgpu.c"],           "inf": "switchgpu.inf", "optional": true,
-    "includes": ["..\\10.0.26100.0\\shared"] }
+    "includes": ["..\\10.0.26100.0\\shared"] },
+  { "name": "switchjoy",      "kit": "Switch-Joy",         "dir": "SwitchJoy",         "sources": ["src/switchjoy.c"],           "inf": "switchjoy.inf", "optional": true,
+    "script": "build.ps1", "script_out": "build/SwitchJoy" }
 ]
