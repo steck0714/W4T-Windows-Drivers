@@ -1,8 +1,8 @@
 # Build info: HDH-001
 
 - model: HDH-001
-- commit: b495a3c7101a1cabb5db07f5f8dbc53c26d47c3f
-- built: 2026-12-18 09:29:47Z
+- commit: fd054f4a51f8222909d3001021fc29f8a50d4dc2
+- built: 2026-12-21 00:19:54Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 
