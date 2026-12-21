@@ -54,6 +54,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y git python3 python3-venv build-essential uuid-dev gcc-aarch64-linux-gnu acpica-tools
+          if [ "${{ matrix.board }}" = "aula" ]; then sudo apt-get install -y clang gcc-9-aarch64-linux-gnu; fi
 
       # build.sh always fetches everything fresh (steck0714/winx, edk2-stable202611, ...). No cache, no skip.
       - name: Build bl33.bin
@@ -91,6 +92,7 @@ jobs:
             out/DO-NOT-FLASH.txt
             out/sources.txt
             out/StorageXfer.efi
+            out/official/**
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v4

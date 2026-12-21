@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
 # Rebuild the Switch OLED (HEG-001 / Aula) Windows 11 loader of DanilKhmyrov/windows-switch from source, without Docker.
 # Same steps as upstream uefi/container-build.sh + uefi/build_bl33.sh (WIN11=1 ARCH=AARCH64), SD card in SDR104 as released.
-# Output: out-aula/bl33.bin. Compiler differs from upstream (GCC 7.5), so it is NOT the released binary. Not run on a console.
+# Output: out-aula/bl33-rebuilt.bin             rebuilt here from source
+#         out-aula/release-v0.8.1/              upstream's released loader zip, unpacked (sha256-checked; wp11/bl33.bin = Windows 11)
+#         out-aula/windows-switch-v0.8.1-source.tar.gz  the source of both (GPL-2.0, keep it with the binaries)
+# Compiler differs from upstream (GCC 7.5), so it is NOT the released binary. Not run on a console.
 #   SAFE=1 ./tools/aula/build_danil.sh   keeps hekate's CPU and RAM clocks (upstream SAFE_CPU=1 SAFE_RAM=1 diagnostic switches)
 # needs: git python3 clang gcc-aarch64-linux-gnu gcc-9-aarch64-linux-gnu uuid-dev acpica-tools build-essential
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")/../.." && pwd -P)
 WORK="$HERE/work-aula"; OUT="$HERE/out-aula"
-UPSTREAM=7aa72c702454db3e7566edef1ab0781bc6c0b874   # v0.8.1 + one driver-only commit; uefi/, patches/, shim/ are those of v0.8.1
+UPSTREAM=29ac2fc64ba6bd2ee9c67072ec68f05181dabb07   # tag v0.8.1, the release below is built from it
 rm -rf -- "$WORK" "$OUT"; mkdir -p "$WORK/edk2work" "$OUT"
 git clone -q https://github.com/DanilKhmyrov/windows-switch "$WORK/project"
 git -C "$WORK/project" checkout -q "$UPSTREAM"
@@ -26,5 +29,12 @@ sed -i "s|GCC5_AARCH64_PREFIX=aarch64-linux-gnu-|GCC5_AARCH64_PREFIX=$WORK/gcc9/
 SAFE=${SAFE:-0}
 WIN11=1 ARCH=AARCH64 SAFE_CPU=$SAFE SAFE_RAM=$SAFE bash "$WORK/container-build.sh"
 FD=$(ls "$WORK"/project/uefi/out/NintendoSwitch-win11*.fd)
-python3 "$WORK/project/shim/build.py" chain "$FD" --clean --delay-ms 10000 --uhs sdr104 -o "$OUT/bl33.bin"
-( cd "$OUT" && sha256sum bl33.bin | tee bl33.bin.sha256 )
+python3 "$WORK/project/shim/build.py" chain "$FD" --clean --delay-ms 10000 --uhs sdr104 -o "$OUT/bl33-rebuilt.bin"
+( cd "$OUT" && sha256sum bl33-rebuilt.bin | tee bl33-rebuilt.bin.sha256 )
+
+git -C "$WORK/project" archive --prefix=windows-switch-v0.8.1/ -o "$OUT/windows-switch-v0.8.1-source.tar.gz" "$UPSTREAM"
+ZIP="$WORK/loader.zip"
+curl -fsSL --retry 3 -o "$ZIP" https://github.com/DanilKhmyrov/windows-switch/releases/download/v0.8.1/windows-switch-arm64-loader-v0.8.1.zip
+echo "a806b7de8c9202d0725932e14460155443ec5a67aa5bfd538414240b22a18374  $ZIP" | sha256sum -c - >/dev/null || { echo "release zip sha256 mismatch" >&2; exit 1; }
+python3 -m zipfile -e "$ZIP" "$OUT/release-v0.8.1"
+echo "922b77214e80ecab3aa8907894891ae23aa8825053648ed4d45e0948bf3671ff  $OUT/release-v0.8.1/wp11/bl33.bin" | sha256sum -c - >/dev/null || { echo "release wp11/bl33.bin sha256 mismatch" >&2; exit 1; }

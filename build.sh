@@ -24,6 +24,7 @@
 #                    Downloads the NTFS-3G UEFI 1.9 read-only driver (sha256-checked). bl31.bin and the hekate ini are not built here. Untested on hardware.
 #   --iowa / --aula : COMPILE CHECK ONLY for HAC-001-01 (SWITCH_BOARD_MARIKO) / HEG-001 (SWITCH_BOARD_OLED). Board profile flag only
 #                    (no EHCI/xHCI/SWOA/GPU flags). Implies --ruje-uefi. Writes out/DO-NOT-FLASH.txt. Not combinable with other board options.
+#                    --aula also writes out/official/ (DanilKhmyrov v0.8.1: released loader, source, rebuild; see tools/aula/build_danil.sh).
 #   --skip-patch=NNNN : bisect helper, skip patch NNNN (repeatable).
 #   --woa   : TianoCore XhciDxeTegra + UsbPowerAuditDxe; on xHCI failure it logs and starts EhciDxeTegra.
 #             Needs \tegra21x_xusb_firmware on the ESP; also copies out/XhciDxeTegra.efi.
@@ -108,6 +109,12 @@ for target in "$WORK" "$OUT"; do
 done
 rm -rf -- "$WORK" "$OUT"
 mkdir -p "$WORK" "$OUT"
+if [ "$B01" = aula ]; then
+  # HEG-001: also emit DanilKhmyrov's loader (release + source + rebuild). Separate tree and toolchain; runs before edk2 202611 is set up.
+  echo "== HEG-001: DanilKhmyrov/windows-switch v0.8.1 =="
+  "$HERE/tools/aula/build_danil.sh"
+  cp -r "$HERE/out-aula" "$OUT/official"
+fi
 cd "$WORK"
 python3 -m venv venv >/dev/null && . venv/bin/activate     # tools use only the stdlib; venv keeps the host clean
 
@@ -286,6 +293,7 @@ if [ $LITE = 1 ] && [ $LITE_UNBOUND = 1 ]; then   # same file name as a real ima
 fi
 if [ -n "$B01" ]; then
   echo "COMPILE CHECK ONLY: out/bl33.bin was built with the --$B01 board profile. It has never run on a console. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
+  [ "$B01" != aula ] || echo "For the Switch OLED use out/official/release-v0.8.1/wp11/bl33.bin instead (upstream release, not this out/bl33.bin)." | tee -a "$OUT/DO-NOT-FLASH.txt"
 fi
 # manual WinPE installer kit (unchanged upstream-style files; nothing installs automatically)
 cp -r "$HERE/extras" "$OUT/winpe-installer"
