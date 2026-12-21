@@ -26,6 +26,12 @@
 #define LOCKDET_OFF (1u << 4)   /* nvgpu enb_lckdet_power_off */
 #define LOCK_TIMEOUT_US 501u    /* nvgpu: lock_timeout(500)+1 */
 #define IDDQ_EXIT_US 5u
+/* SwitchGpu (hayato41200) 0.12.4, seen on an Erista: LOCK already reads set
+ * about 1 us after ENABLE, too early to trust. Settle before leaving bypass. */
+#define LOCK_SETTLE_US 100u
+#define SEL_VCO_POLL_US 100u    /* SwitchGpu 0.12.3: poll the SEL_VCO read-back */
+#define OUT_VCODIV_MASK 0x3f00u
+#define OUT_VCODIV_BY2  0x0200u /* nvgpu: out divider 1:2 across the bypass->VCO jump */
 
 static const uint32_t clock_regs[TG_GPU_CLOCK_SAVED_REGS] = {
     CFG, COEFF, VCO, OUT, BYPASS, SLOW
@@ -47,6 +53,15 @@ static void clk_write(const struct tg_gpu_power_io *io, uint32_t reg, uint32_t v
 static void clk_update(const struct tg_gpu_power_io *io, uint32_t reg,
                        uint32_t mask, uint32_t val)
 { clk_write(io, reg, (clk_read(io, reg) & ~mask) | (val & mask)); }
+
+/* nvgpu writes gpc2clk_out twice "to assure linear divider operation", reads
+ * it back and waits 2 us. SwitchGpu does the same writes on hardware. */
+static void clk_set_vcodiv(const struct tg_gpu_power_io *io, uint32_t value)
+{
+    clk_update(io, OUT, OUT_VCODIV_MASK, value);
+    clk_update(io, OUT, OUT_VCODIV_MASK, value);
+    io->delay_us(io->context, 2);
+}
 
 static void clk_select(const struct tg_gpu_power_io *io, uint32_t vco)
 {
@@ -160,6 +175,7 @@ enum tg_gpu_clock_result tg_gpu_clock_start(const struct tg_gpu_power_io *io,
 
     clk_select(io, 0);                          /* put PLL in bypass first */
     clk_update(io, OUT, 0x80003f3f, 0x80000000);/* sdiv14 indiv4, vcodiv 1, bypdiv 1 */
+    clk_set_vcodiv(io, OUT_VCODIV_BY2);         /* split the bypass->VCO jump in halves */
     clk_update(io, BYPASS, 1, 0);               /* bypassctrl: GPCPLL VCO */
     /* Switchroot disables idle slowdown during clock setup. Keep it off for
      * the fixed profile and restore it with the other controls on stop. */
@@ -189,8 +205,14 @@ enum tg_gpu_clock_result tg_gpu_clock_start(const struct tg_gpu_power_io *io,
     }
     if (i == LOCK_TIMEOUT_US)
         return TG_GPU_CLOCK_CALIBRATION_ERROR;  /* PLL did not lock */
+    /* LOCK reads true almost at once on hardware (SwitchGpu 0.12.4): settle
+     * before the switch, or the VCO may be taken before it is really locked. */
+    io->delay_us(io->context, LOCK_SETTLE_US);
     clk_update(io, CFG, SYNC, SYNC);            /* glitchless switch out of bypass */
     clk_select(io, 1);
+    for (i = 0; i < SEL_VCO_POLL_US && !(clk_read(io, VCO) & 1); ++i)
+        io->delay_us(io->context, 1);
+    clk_set_vcodiv(io, 0);                      /* back to 1:1 now that the VCO is selected */
     if ((clk_read(io, COEFF) & 0x3fffff) != coeff ||
         (clk_read(io, CFG) & (ENABLE | SYNC | IDDQ)) != (ENABLE | SYNC) ||
         !(clk_read(io, VCO) & 1))

@@ -68,3 +68,31 @@
 - 実機での動作、WDK でのコンパイル、GitHub Actions の実行。
 - speedo のリビジョン別換算の実際の値（Erista の個体で、3 通りのどれが正しいか）。
 - 電源投入から PLL 起動までの間の動作（1.0V・PLLP 204MHz 由来のクロックで GPU レジスタを読む）。
+
+## 2026-12-21: 実機ログ(GpuPing 0.9.2)と SwitchGpu(hayato41200)との突き合わせ
+取り込み元の実機ログは winx-test の `clean/gpuping/logs/20261220-erista-v092/`(Erista 1 台)。SwitchGpu は `ACPI\SWOA0F01`、TegraGpu は `SWOA0F02` で、同時には読み込まれない別バイナリです。
+
+### 実機で確認できたこと(TegraGpu の電源投入手順に対して)
+- 電源投入の順序と値は実機の `go` ログと一致: CONTROL1/2 = 0xB0/0xC1、VOUT・VOUT_DVS = 0xBF(1.000V)、GPIO6 = 0x09、PLLP_OUT5 = 0x02070000、`CLK_ENB_X` の GPU ビット = 0x21000000、クランプ解除、リセット解除。最後に `BOOT_0` = `0x12B000A1`(GM20B)が読めた。
+  `tests/test_power.c` に、このログの初期状態(HIDREV 0x00022117、CONTROL2 0x9D、VOUT_DVS 0xBF、AME_GPIO 0x1C、`CLK_ENB_X` 0x23020780、PLLP_OUT5 0x00030000)から再生するケースを追加した。
+- 上の「未確認のもの」にあった**「電源投入から PLL 起動までの間(1.0V・PLLP 204MHz 由来のクロック)に GPU レジスタを読めるか」は、読めることが実機で確認できた**。GPCPLL は起動していない状態でも `BOOT_0` / PTOP / PMU・FECS・GPCCS の Falcon まで届く。
+- PTIMER は 614.4MHz(19.2MHz × 32)で数える。`t210_ptimer.h` の `TG_PTIMER_HZ` と一致(1ms で 633,920、100ms で 61,432,032 進んだ)。
+- GM20B は GPC 1 個・TPC 2 個。`t210_gr_context.c` の `num_gpcs=1 / num_tpcs=2` と一致。
+- Host1x(`0x50000000`)の先頭から `+0x08`〜`+0xff` を連続して読むと固まった(どのレジスタかは未特定)。電源・クロック・リセットの確認を通っても起きる。
+  `t210_nvdec.c` は連続走査はしないが、Host1x チャネルのレジスタを `channel * 0x4000 + 0x00 / 0x14〜0x24` で読み書きする。**チャネル 0 を渡すと `+0x14`〜`+0x24` が固まった範囲に入る**。チャネル番号は呼び出し側が渡す(0〜11)。実機で使うチャネルは 1 以上にし、0 は固まらないと分かるまで避けること(コードは変更していない)。
+
+### SwitchGpu から取り込んだ GPCPLL の知見(`t210_clock.c`)
+SwitchGpu 0.12.x は Erista 実機で GPCPLL を動かしながら直した。同じ原因を TegraGpu に持ち込まないよう反映した。
+- **LOCK を立てた直後は信用できない**(ENABLE から約 1µs で LOCK が立つ)。SYNC_MODE と SEL_VCO の前に 100µs 待つ(`LOCK_SETTLE_US`)。以前は待たずに切り替えていた。
+- **SEL_VCO の読み戻しが遅れる**ことがあるため、最大 100µs ポーリングしてから確認する。グローバル BYPASSCTRL を先に 0 にする点は元から同じ(SEL_VCO は BYPASSCTRL=1 の間は書き込みを無視する)。
+- バイパス → VCO の切り替えの間だけ出力ディバイダを 1:2 にし、切り替え後に 1:1 へ戻す(nvgpu `clk_program_gpc_pll` と SwitchGpu と同じ。2 回書き込み + 読み戻し + 2µs)。
+- `tests/test_clock.c`: 待ちを外すと失敗する、ディバイダが 1:2 のまま切り替わると失敗する、SEL_VCO の読み戻しが遅れても成功する、を追加。
+
+### 差分の機械チェック
+`tools/check_switchgpu_contract.py`(`build.py` から実行)が、GPCPLL のレジスタ・ビット、38.4MHz 基準、CVB の行(460.8MHz)、speedo の 3 通りの換算、950mV 下限、1.000V のコード(0xBF)、PLLP_OUT5 の値、**GPU の PDE(`(addr << 24) | (5 << 32)`)**を両ドライバで突き合わせる。現時点で食い違いは 0 件。
+- PROGRESS.md に残っていた「PDE: TegraGpu `(5<<32)` と hayato41200 `(3<<32)`」は、現在の SwitchGpu が `(5ull << 32)` で TegraGpu と同じなので**解消**(SMMU 前提の bit34 の照合は未実施のまま)。
+- 説明つきの差(WARN): ロック待ち回数は SwitchGpu 300・TegraGpu 501(nvgpu は 500+1)。768MHz は SwitchGpu 側に対応する行がなく(SwitchGpu は 614.4MHz 止まり・1.000V のまま)、TegraGpu の 768MHz 行(1.0875V など)は**実機で未確認**。
+
+### 統合について(やっていないこと)
+SwitchGpu(`switchgpu.c` 約 9,000 行、KMDF + SMMU 経由の自前ページテーブル + 自前 blit)と TegraGpu(WDDM/MCDM アダプタ + ruje の mesa-switch コア)は、ACPI ノード・メモリ管理・ユーザーモード ABI が別設計で、実機・WDK なしにソースを 1 本へ合体させることはできない。ここでは「同じ定数・同じ手順を持つ部分を一致させ、ずれたら CI で落とす」ところまでを実装した。PLL の手順は SwitchGpu 側が持つ実機実績のある版に TegraGpu を寄せた。
+

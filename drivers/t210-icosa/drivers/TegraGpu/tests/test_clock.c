@@ -7,6 +7,9 @@
 static uint32_t registers[0x140000 / 4];
 static bool counter_bad, no_lock, slowdown_stuck, pmic_fail;
 static uint32_t writes, target_khz, speedo_raw;
+/* Hardware facts from SwitchGpu (hayato41200) running on an Erista:
+ * LOCK reads set ~1 us after ENABLE, so the switch to the VCO must wait. */
+static uint32_t us_since_enable, vco_switches, sel_vco_hidden_polls;
 static uint8_t vout, dvs;
 static void forbid(uint32_t off)
 {
@@ -17,6 +20,10 @@ static void forbid(uint32_t off)
 static uint32_t read_reg(void *ctx, uint32_t address)
 {
     (void)ctx;
+    if (address == 0x57137100 && sel_vco_hidden_polls && (registers[0x137100 / 4] & 1)) {
+        --sel_vco_hidden_polls;   /* write accepted, read-back still 0 for a few polls */
+        return registers[0x137100 / 4] & ~1u;
+    }
     if (address == 0x7000f930) return speedo_raw; /* FUSE_CPU_SPEEDO_2 shadow: the GPU speed bin */
     assert(address >= 0x57000000 && address < 0x57140000);
     return registers[(address - 0x57000000) / 4];
@@ -29,6 +36,14 @@ static void write_reg(void *ctx, uint32_t address, uint32_t value)
     forbid(off);
     ++writes;
     if (off == 0x020160 && slowdown_stuck && !(value & 0x003f0000)) return;
+    if (off == 0x137100 && (value & 1) && !(registers[off / 4] & 1)) {
+        /* bypass -> VCO: lock must have settled, out divider must be 1:2 */
+        assert(us_since_enable >= 100);
+        assert((registers[0x137250 / 4] & 0x3f00) == 0x200);
+        assert(registers[0x137340 / 4] == 0); /* SEL_VCO is ignored while BYPASSCTRL is 1 */
+        ++vco_switches;
+    }
+    if (off == 0x137000 && (value & 1) && !(registers[off / 4] & 1)) us_since_enable = 0;
     registers[off / 4] = value;
     if (off == 0x137000) {
         /* LOCK (bit 17) follows ENABLE with a valid coefficient. */
@@ -61,7 +76,7 @@ static bool write_pmic(void *ctx, uint8_t addr, uint8_t reg, uint8_t value)
     if (reg == 0) vout = value; else dvs = value;
     return true;
 }
-static void delay(void *ctx, uint32_t us) { (void)ctx; (void)us; }
+static void delay(void *ctx, uint32_t us) { (void)ctx; us_since_enable += us; }
 static void reset(void)
 {
     memset(registers, 0, sizeof(registers));
@@ -72,7 +87,7 @@ static void reset(void)
     vout = dvs = 0x80 | 31;
     target_khz = TG_GPU_FIXED_KHZ; speedo_raw = 2000;
     counter_bad = no_lock = slowdown_stuck = pmic_fail = false;
-    writes = 0;
+    writes = 0; us_since_enable = 0; vco_switches = 0; sel_vco_hidden_polls = 0;
 }
 int main(void)
 {
@@ -100,6 +115,8 @@ int main(void)
     assert(c.measured_khz == 460800 && c.counter == 9600 && c.stage == 5);
     assert(c.rail_uv == 950000 && (vout & 0x7f) == 55 && (dvs & 0x7f) == 55);
     assert(registers[0x20798 / 4] == 0x105);
+    assert(vco_switches == 1);
+    assert((registers[0x137250 / 4] & 0x3f00) == 0); /* out divider back to 1:1 */
     assert(registers[0x20160 / 4] == 0); /* persists beyond the counter sample */
     assert(tg_gpu_clock_stop(&io, &c) == TG_GPU_CLOCK_OK);
     assert(!c.owned && !c.running && registers[0x137000 / 4] == 2);
@@ -146,6 +163,10 @@ int main(void)
     reset(); memset(&c, 0, sizeof(c)); speedo_raw = 1700; /* default profile still runs, at its own voltage */
     assert(tg_gpu_clock_start(&io, &p, TG_GPU_FIXED_KHZ, &c) == TG_GPU_CLOCK_OK);
     assert(c.rail_uv == 1012500 && (vout & 0x7f) == 65 && (dvs & 0x7f) == 65);
+    assert(tg_gpu_clock_stop(&io, &c) == TG_GPU_CLOCK_OK);
+    /* SEL_VCO read-back lags the write (SwitchGpu 0.12.3): poll, do not fail. */
+    reset(); memset(&c, 0, sizeof(c)); sel_vco_hidden_polls = 5;
+    assert(tg_gpu_clock_start(&io, &p, TG_GPU_FIXED_KHZ, &c) == TG_GPU_CLOCK_OK);
     assert(tg_gpu_clock_stop(&io, &c) == TG_GPU_CLOCK_OK);
     puts("T210 legacy GPCPLL ordering, counter and unwind tests passed (host model).");
     return 0;

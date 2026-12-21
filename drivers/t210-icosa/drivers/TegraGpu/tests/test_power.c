@@ -218,6 +218,32 @@ int main(void)
         check_restored(&model, &initial);
         assert(model.flush == initial.flush);
     }
+    /* Replay of the Erista seen by GpuPing 0.9.2 (winx-test clean/gpuping/logs/20261220-erista-v092,
+     * 1-dry.txt / 2-go.txt): HIDREV 0x00022117, rail VOUT 0x3F / DVS 0xBF / CONTROL1 0x02 / CONTROL2 0x9D,
+     * GPIO6 0x02, AME_GPIO 0x1C, CLK_ENB_X 0x23020780 (GPU gate and reference clock already on),
+     * PLLP_OUT5 0x00030000. Reset asserted and clamp set are what the dry run's checks require (their
+     * values are not logged). On that machine this sequence read BOOT_0 = 0x12B000A1. */
+    {
+        const struct model seen = {
+            .hidrev = 0x00022117, .clocks = 0x23020780, .reset = 0x01000000,
+            .out5 = 0x00030000, .clamp = 0x01, .flush = 0x00,
+            .gpio6 = 0x02, .ame = 0x1c, .vout = 0x3f, .dvs = 0xbf,
+            .ctrl1 = 0x02, .ctrl2 = 0x9d
+        };
+        model = seen; memset(&state, 0, sizeof(state));
+        assert(tg_gpu_power_up(&io, 0x1c, &state) == TG_GPU_POWER_OK);
+        /* go log steps 1..7 */
+        assert(model.ctrl1 == 0xb0 && model.ctrl2 == 0xc1);           /* step 1: 0xB0 / 0xC1 */
+        assert(model.vout == 0xbf && model.dvs == 0xbf);              /* step 2: both slots 1.000 V, enable */
+        assert((model.gpio6 & 0x0b) == 0x09);                         /* step 3: GPIO6 push-pull high */
+        assert((model.out5 & 0xff070000u) == 0x02070000u);            /* step 4: PLLP_OUT5 204 MHz */
+        assert((model.clocks & 0x21000000u) == 0x21000000u);          /* step 5: GPU clocks on */
+        assert(!(model.clamp & 1) && !(model.reset & 0x01000000));    /* steps 6-7: unclamped, reset released */
+        assert(tg_gpu_power_down(&io, &state) == TG_GPU_POWER_OK);
+        check_restored(&model, &seen);
+        assert(model.clocks == seen.clocks && model.out5 == seen.out5);
+        assert(model.clamp == seen.clamp && model.reset == seen.reset && model.flush == seen.flush);
+    }
     puts("T210 power ordering and unwind tests passed (model, not hardware).");
     return 0;
 }

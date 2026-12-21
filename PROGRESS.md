@@ -59,3 +59,12 @@
 - [ ] 未対応: TegraGpu(ruje 由来)を ruje 最新(`windows/adapter.c` `adapter_reset.c` ほか)へ合わせる件。ABI ヘッダは `16e0b75` と一致済み。PDE(64KiB と 128KiB)・SMMU の照合も残り
 - [ ] 未対応: app/SwitchCenter(上流 0.9.2)と hayato の UEFI R445H(DP Alt / hekate 音声)は取り込んでいない
 - [x] 2026-12-10: test ブランチに上流の最新を取り込み(hayato41200 main `da18c18`、ruje0504-2 hdh001 `88f80ab`、ACPI R447/R448、全ブランチ確認)。ホストテストとリポジトリ内チェックは通過。ビルド(WDK)・実機・DSDT の iasl コンパイルは未確認。GTDT Always-on は winx 側に要反映、SwitchRender/SwitchIdd は CI 未統合。詳細は `_UPSTREAM-SYNC-20261210-ja.md`
+
+## 2026-12-21: gpuping 実機ログを TegraGpu に反映、SwitchGpu との契約チェック
+- [x] 実機ログ(`winx-test:clean/gpuping/logs/20261220-erista-v092`)と `t210_power.c` の手順が一致することを確認し、そのログの初期状態を再生する `tests/test_power.c` のケースを追加
+- [x] `t210_clock.c`: SwitchGpu 0.12.x の実機知見(LOCK 後 100µs 待ち、SEL_VCO 読み戻しのポーリング、切り替え中だけ出力ディバイダ 1:2)を反映。`tests/test_clock.c` に対応するケースを追加(待ちを外すと失敗することを確認)
+- [x] `tools/check_switchgpu_contract.py`: SwitchGpu と TegraGpu の定数・手順を突き合わせ(27 件一致、説明つきの差 2 件)。`build.py` から実行
+- [x] 上の「PDE(64KiB `(5<<32)` と 128KiB `(3<<32)`)」は、現在の SwitchGpu が `(5ull << 32)` で同じなので解消。SMMU(bit34)の照合は未対応のまま
+- [ ] 未確認: 上記の `t210_clock.c` の変更は実機・WDK ビルド未実施(ホストの模擬モデルのみ)。768MHz 行は SwitchGpu 側に対応がなく実機未確認
+- [ ] 環境メモ: `tests/test_debug_report.py` はこの環境で clang の sanitizer がリンクできず失敗(コードの失敗ではない)。mesa-switch-woa の完全なチェックアウトが無いため `build.py --host-only` 全体は未実行
+
