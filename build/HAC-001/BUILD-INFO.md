@@ -1,8 +1,8 @@
 # Build info: HAC-001
 
 - model: HAC-001
-- commit: fd054f4a51f8222909d3001021fc29f8a50d4dc2
-- built: 2026-12-21 00:20:03Z
+- commit: 5768fb66aabde8c4b906021bff0263eec33da53c
+- built: 2026-12-21 03:10:13Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 
@@ -24,7 +24,7 @@
 | swoadiag | Switch-UsbDiag | OK |  |
 | switchwprobe | Switch-Wifi-Probe | OK (optional) |  |
 | switchwlan | Switch-Wlan | OK |  |
-| switchdisplay | Switch-Display | FAIL (optional) | Inf2Cat failed |
+| switchdisplay | Switch-Display | OK (optional) |  |
 | switchgpu | Switch-Gpu | OK (optional) |  |
 
 OK = built strict (/W4 /WX). WARN = built only with warnings allowed (newer clang). FAIL = no driver; see logs/.
