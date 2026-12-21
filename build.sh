@@ -33,7 +33,7 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -47,6 +47,7 @@ for a in "$@"; do
     --hayato-extras) HAYATO_EXTRAS=1 ;;
     --hayato-touch)  HAYATO_TOUCH=1 ;;
     --gpu-probe)     GPU_PROBE=1 ;;
+    --win-landscape) WIN_LANDSCAPE=1 ;;   # 1280x720 linear GOP for the OS loader via DC column scan (untested on hardware)
     --sd-fast)       SD_FAST=1 ;;     # SdMmcDxe: up to 256 KiB requests + Auto CMD12 (faster UEFI-side reads; untested on hardware)
     --fast-init)     FAST_INIT=1 ;;   # UsbPowerAuditDxe board bring-up 0.5 s after load instead of 10 s (needs --woa; untested on hardware)
     --erista-dock) ERISTA_DOCK=1; ERISTA_BOARD=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # Erista + genuine dock display (ruje0504-2 tree: SWITCH_ERISTA_DISPLAY + SWITCH_DOCK_DISPLAY); needs the ruje base, so it implies --ruje-uefi --woa --erista-gpu. Untested on hardware
@@ -71,6 +72,9 @@ if [ "$LITE" = 1 ]; then
   FSDRV=0
 elif [ -n "$LITE_TARGET" ] || [ "$LITE_UNBOUND" = 1 ]; then
   echo "--lite-target / --lite-unbound only make sense with --lite" >&2; exit 1
+fi
+if [ "$WIN_LANDSCAPE" = 1 ] && [ "$ERISTA_DOCK" = 1 ]; then
+  echo "--win-landscape is for the internal panel only; do not combine with --erista-dock" >&2; exit 1
 fi
 if [ "$FAST_INIT" = 1 ] && [ "$WOA" != 1 ]; then
   echo "--fast-init requires --woa (UsbPowerAuditDxe is not in the EHCI profile)" >&2
@@ -204,6 +208,7 @@ fi
 
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 python3 -I "$HERE/tools/bds_reconnect.py" NintendoSwitchPkg   # drivers connected again after board init, before the boot menu
+if [ $WIN_LANDSCAPE = 1 ]; then python3 -I "$HERE/tools/win_landscape.py" NintendoSwitchPkg; fi
 if [ $GPU_PROBE = 1 ]; then python3 -I "$HERE/tools/gpu_probe.py" NintendoSwitchPkg; fi
 python3 -I "$HERE/tools/storage_xfer.py" NintendoSwitchPkg   # StorageXfer.efi: pick/copy files between SD/USB/HDD/SSD volumes
 
