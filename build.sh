@@ -17,10 +17,10 @@
 #   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
 #   --joycon       : detachable Joy-Con ACPI profile (SWITCH_JOYCON, fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --winx-rev=SHA : fetch steck0714/winx at exactly this full commit (with --ruje-uefi: the commit that is merged into the ruje tree; default 2a081e2).
-#   --lite         : Switch Lite (HDH-001 / T214 Hoag) firmware: the ruje0504-2/winx Lite profile (SWITCH_LITE_* flags, no EHCI/xHCI/BIGFD).
+#   --lite         : Switch Lite (HDH-001 / T214 Hoag) firmware: the ruje0504-2/winx Lite profile (SWITCH_LITE_* flags, no EHCI/xHCI; 1 MiB image like Erista).
 #                    Implies --ruje-uefi. Needs the SD card's winarm-target.h: --lite-target=/path/to/winarm-target.h (generated from YOUR card with
 #                    WindowsDrivers/t214/Hoag/drivers/Tegra210Sdhc/winarm/configure-target.py), or --lite-unbound for a COMPILE CHECK ONLY
-#                    (output is out/bl33-lite-UNBOUND.bin, matches no card, do not flash). Not combinable with --erista-*, --joycon, --woa.
+#                    (output is out/bl33.bin + out/DO-NOT-FLASH.txt, matches no card, do not flash). Not combinable with --erista-*, --joycon, --woa.
 #                    Downloads the NTFS-3G UEFI 1.9 read-only driver (sha256-checked). bl31.bin and the hekate ini are not built here. Untested on hardware.
 #   --skip-patch=NNNN : bisect helper, skip patch NNNN (repeatable).
 #   --woa   : TianoCore XhciDxeTegra + UsbPowerAuditDxe; on xHCI failure it logs and starts EhciDxeTegra.
@@ -158,6 +158,8 @@ fi
 # so: if ALL patches reverse-apply cleanly (newest first) on a scratch copy, the fetched tree already has them.
 patches_already_in_tree() {
   local t rc=0; t=$(mktemp -d); cp -a NintendoSwitchPkg/. "$t"/
+  # winx 4e1a8d8 carries the bds_reconnect lines itself; take them out of the scratch copy, they sit in 0008/0013 context
+  python3 -I "$HERE/tools/bds_reconnect.py" "$t" --remove >/dev/null
   ( cd "$t" && git init -q . 2>/dev/null
     for p in $(ls "$HERE"/patches/*.patch | sort -r); do
       git apply -R --check "$p" 2>/dev/null && git apply -R "$p" 2>/dev/null || exit 1
@@ -222,7 +224,7 @@ export WORKSPACE=$WORK PACKAGES_PATH=$WORK/edk2:$WORK GCC_AARCH64_PREFIX=aarch64
 ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_ACPI_SD_NVTSDHC=1)
 if [ $LITE = 1 ]; then
   # same flag set as docs/hdh001-home/README.md "Compile the Lite profile" (ruje0504-2/winx)
-  ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_EXCFB=1 -D SWITCH_ACPI_SD_NVTSDHC=1 -D SWITCH_LITE_TOUCH=1
+  ARGS=(-D SWITCH_HEKATE=1 -D SWITCH_BIGFD=1 -D SWITCH_FB_ROTATE=2 -D SWITCH_EXCFB=1 -D SWITCH_ACPI_SD_NVTSDHC=1 -D SWITCH_LITE_TOUCH=1
         -D SWITCH_LITE_POWER=1 -D SWITCH_LITE_FAN=1 -D SWITCH_FAN_DUTY=76 -D SWITCH_LITE_RESET=1 -D SWITCH_LITE_PERFORMANCE=1
         -D SWITCH_LITE_SYSTEM=1 -D SWITCH_LITE_AUDIO=1 -D SWITCH_LITE_BLUETOOTH=1 -D SWITCH_LITE_BACKLIGHT=1
         -D SWITCH_LITE_BOOT_SD=1 -D SWITCH_WIFI_RUNTIME=1 -D SWITCH_LITE_XUSB=1 -D SWITCH_LITE_SIO=1)
@@ -263,10 +265,8 @@ if bytes.fromhex('3e6a0f5a4c2d1b4c9e517b3f168a0c42') in d: sys.exit('XUSB firmwa
 print('xusb firmware absent: ok')
 PY
 ( cd "$OUT" && sha256sum bl33.bin | tee bl33.bin.sha256 )
-if [ $LITE = 1 ] && [ $LITE_UNBOUND = 1 ]; then   # a placeholder card header must never be mistaken for a real image
-  mv "$OUT/bl33.bin" "$OUT/bl33-lite-UNBOUND.bin"; mv "$OUT/bl33.bin.sha256" "$OUT/bl33-lite-UNBOUND.bin.sha256"
-  sed -i 's/ bl33.bin$/ bl33-lite-UNBOUND.bin/' "$OUT/bl33-lite-UNBOUND.bin.sha256"
-  echo "COMPILE CHECK ONLY: out/bl33-lite-UNBOUND.bin has a placeholder card header and matches no SD card. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
+if [ $LITE = 1 ] && [ $LITE_UNBOUND = 1 ]; then   # same file name as a real image, so the warning file is the marker
+  echo "COMPILE CHECK ONLY: out/bl33.bin (Lite, unbound) has a placeholder card header and matches no SD card. Do not flash it." | tee "$OUT/DO-NOT-FLASH.txt"
 fi
 # manual WinPE installer kit (unchanged upstream-style files; nothing installs automatically)
 cp -r "$HERE/extras" "$OUT/winpe-installer"

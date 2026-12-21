@@ -29,8 +29,14 @@ def apply(text):
     return out
 
 
+def remove(text):
+    """Undo apply(): used by build.sh so upstream trees that already carry these lines still pass the patch check."""
+    return re.sub(r"\r?\n      // " + MARK + r"[^\n]*\n      EfiBootManagerConnectAll \(\);\r?\n", "", text)
+
+
 if __name__ == "__main__":
     p = Path(sys.argv[1]) / "Library/PlatformBootManagerLib/PlatformBm.c"
     old = p.read_bytes().decode("utf-8", "surrogateescape")
-    p.write_bytes(apply(old).encode("utf-8", "surrogateescape"))
+    fn = remove if "--remove" in sys.argv[2:] else apply
+    p.write_bytes(fn(old).encode("utf-8", "surrogateescape"))
     print("bds_reconnect: ok")
