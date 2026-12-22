@@ -95,6 +95,8 @@
 
 ## 使い方
 
+L4T Ubuntu から Erista に Windows を入れるスクリプト(実機未確認): `tools/l4t-setup/README-ja.md`
+
     tools/check_hwid_matrix.py        # INF と DSDT の ID を検査
     tools/run_host_tests.sh           # ホスト側テスト（8 件: ID、battery、bluetooth、長押し、L4T 参照、ABI、ACPI、GPU 全モデル）
     tools/ci/Build-AllDrivers.ps1     # Windows で全ドライバをビルド（GitHub Actions も同じものを実行）
