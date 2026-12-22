@@ -14,8 +14,8 @@
      "#include \"../touchread/touchread.c\""
     ]
    ],
-   "w4t_modified_sha256": "5063670513ef6dbcaa6e6df245a830a97b6fddbd11c2240546abc684647e2e90",
-   "w4t_modified_note": "2026-12-11: I2C5 lock fixes from ruje0504-2/windows-switch 80dc6be, 1e52b65, 810ea37; differs from upstream on purpose"
+   "w4t_modified_sha256": "4ceba93ab20fab87fdf3c7da10cb5ec1241ea678d5e17ba9b808a95fa897923f",
+   "w4t_modified_note": "2026-12-11: I2C5 lock fixes from ruje0504-2/windows-switch 80dc6be, 1e52b65, 810ea37; differs from upstream on purpose; 2026-12-23: re-enable scanning after a controller-ready (self reset) event"
   },
   {
    "path": "drivers/SwitchBattery/src/swbatt.c",

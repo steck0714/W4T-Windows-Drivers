@@ -65,6 +65,10 @@
 #define EV_MOTION            0x05
 #define CMD_READ_ONE_EVENT   0x85
 #define CMD_CLEAR_STACK      0xA1
+#define CMD_SENSE_MODE       0xC3
+#define FINGER_MODE          0x01
+#define CMD_SENSE_ON         0x93
+#define EV_CONTROLLER_READY  0x10    /* the controller restarted: scanning and its interrupt are off */
 #define DEFAULT_INT_REG      0x2C     /* FTM4 HW reg: interrupt enable */
 #define INT_ENABLE_VALUE     0x41
 #define POLL_FAST_MS         12
@@ -138,6 +142,7 @@ typedef struct _SWTOUCH_DEVICE {
     VHFHANDLE Vhf;
     volatile BOOLEAN VhfReady;
     volatile BOOLEAN Stopping;
+    BOOLEAN ScanResumePending;      /* re-enable scanning before the next read (Lock) */
     TOUCH_CONTACT Contacts[TOUCH_MAX_CONTACTS];
     TOUCH_REPORT Report;
     ULONG InvertX;
@@ -497,6 +502,48 @@ static VOID SwTouchSendReport(PSWTOUCH_DEVICE Dev)
     }
 }
 
+/* Lift every contact: its leave event can no longer arrive. Lock held. */
+static BOOLEAN SwTouchReleaseAll(PSWTOUCH_DEVICE Dev)
+{
+    ULONG Id;
+    BOOLEAN Changed = FALSE;
+    for (Id = 0; Id < TOUCH_MAX_CONTACTS; ++Id) {
+        TOUCH_CONTACT *C = &Dev->Contacts[Id];
+        if (C->Active) {
+            C->Active = FALSE;
+            C->Released = TRUE;
+            Changed = TRUE;
+        }
+        C->PendingUp = FALSE;
+        C->Ignored = FALSE;
+    }
+    Dev->LastLiftTime = 0;
+    Dev->SuspectTap = FALSE;
+    return Changed;
+}
+
+/* Restart multi-touch scanning, as hekate touch_sense_enable(), and the interrupt. Lock held. */
+static VOID SwTouchResumeScan(PSWTOUCH_DEVICE Dev)
+{
+    UCHAR Mode[2] = { CMD_SENSE_MODE, FINGER_MODE }, Sense = CMD_SENSE_ON, Clear = CMD_CLEAR_STACK, IntCmd[4];
+    NTSTATUS Status = SwTouchXfer(Dev, Mode, sizeof(Mode), NULL, 0);
+    if (NT_SUCCESS(Status)) {
+        Status = SwTouchXfer(Dev, &Sense, 1, NULL, 0);
+    }
+    if (NT_SUCCESS(Status)) {
+        Status = SwTouchXfer(Dev, &Clear, 1, NULL, 0);
+    }
+    if (NT_SUCCESS(Status) && Dev->IntReg <= 0xFF) {
+        IntCmd[0] = 0xB6;
+        IntCmd[1] = 0x00;
+        IntCmd[2] = (UCHAR)Dev->IntReg;
+        IntCmd[3] = INT_ENABLE_VALUE;
+        Status = SwTouchXfer(Dev, IntCmd, sizeof(IntCmd), NULL, 0);
+    }
+    Dev->ScanResumePending = !NT_SUCCESS(Status);
+    SwTouchTrace(L"ScanResumeStatus", (ULONG)Status);
+}
+
 /* Drain the controller's event stack and report what changed. PASSIVE_LEVEL. */
 static VOID SwTouchService(PSWTOUCH_DEVICE Dev)
 {
@@ -507,6 +554,9 @@ static VOID SwTouchService(PSWTOUCH_DEVICE Dev)
     NTSTATUS Status;
 
     WdfWaitLockAcquire(Dev->Lock, NULL);
+    if (Dev->ScanResumePending) {
+        SwTouchResumeScan(Dev);
+    }
     Status = SwTouchXfer(Dev, CountCmd, sizeof(CountCmd), CountBuf, sizeof(CountBuf));
     if (!NT_SUCCESS(Status)) {
         InterlockedIncrement(&Dev->Errors);
@@ -525,6 +575,13 @@ static VOID SwTouchService(PSWTOUCH_DEVICE Dev)
             break;
         }
         InterlockedIncrement(&Dev->Events);
+        if (Ev[0] == EV_CONTROLLER_READY && Ev[1] == 0x00) {
+            if (SwTouchReleaseAll(Dev)) {
+                Changed = TRUE;
+            }
+            SwTouchResumeScan(Dev);
+            break;                  /* the event count read before the restart is stale */
+        }
         if (SwTouchParse(Dev, Ev, KeQueryInterruptTime())) {
             Changed = TRUE;
         }
@@ -680,7 +737,7 @@ NTSTATUS SwTouchEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESL
     SwTouchTrace(L"UsedMergeRadius", Dev->MergeRadius);
     SwTouchTrace(L"UsedMoveMergeRadius", Dev->MoveMergeRadius);
     SwTouchTrace(L"UsedBounceMs", Dev->BounceMs);
-    SwTouchTrace(L"DriverBuild", 0x01000009);
+    SwTouchTrace(L"DriverBuild", 0x0100000A);
     return STATUS_SUCCESS;
 }
 
@@ -756,13 +813,23 @@ NTSTATUS SwTouchEvtSelfManagedIoSuspend(WDFDEVICE Device)
     if (Dev->Timer != NULL) {
         WdfTimerStop(Dev->Timer, TRUE);
     }
+    /* A finger lifted during sleep sends no leave: do not keep it down across the sleep. */
+    WdfWaitLockAcquire(Dev->Lock, NULL);
+    if (SwTouchReleaseAll(Dev)) {
+        SwTouchSendReport(Dev);
+    }
+    RtlZeroMemory(Dev->Contacts, sizeof(Dev->Contacts));
+    WdfWaitLockRelease(Dev->Lock);
     return STATUS_SUCCESS;
 }
 
 NTSTATUS SwTouchEvtSelfManagedIoRestart(WDFDEVICE Device)
 {
     PSWTOUCH_DEVICE Dev = SwTouchGetDevice(Device);
+    WdfWaitLockAcquire(Dev->Lock, NULL);
+    Dev->ScanResumePending = TRUE;      /* the controller may have restarted while asleep */
     Dev->Stopping = FALSE;
+    WdfWaitLockRelease(Dev->Lock);
     if (Dev->Timer != NULL) {
         WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(100));
     }

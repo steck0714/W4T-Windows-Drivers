@@ -910,6 +910,21 @@ VOID PollThread(PVOID context)
             failures = 0;
             for (ULONG i = 0; i < STACK_EVENTS && events[i * EVENT_SIZE] != 0; i++) {
                 g_stats[2]++;
+                if (events[i * EVENT_SIZE] == EV_READY && events[i * EVENT_SIZE + 1] == 0) {
+                    // The controller restarted by itself: no leave events will come and
+                    // scanning is off. Lift the fingers and turn scanning on again.
+                    static const UCHAR mode[] = { CMD_SENSE_MODE, FINGER_MODE };
+                    static const UCHAR senseOn[] = { CMD_SENSE_ON };
+                    static const UCHAR clear[] = { CMD_CLEAR };
+
+                    for (ULONG s = 0; s < PANEL_SLOTS; s++)
+                        if (g_contacts[s].state == 1)
+                            g_contacts[s].state = 2;
+                    panel = Send(mode, sizeof(mode)) && Send(senseOn, sizeof(senseOn)) &&
+                        Send(clear, sizeof(clear));
+                    LogText(panel ? "hid: panel restarted, scan on\r\n" : "hid: panel restarted, scan FAILED\r\n");
+                    break;
+                }
                 UpdateContact(&events[i * EVENT_SIZE]);
             }
         } else {
