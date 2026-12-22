@@ -118,3 +118,4 @@ Broadcom ファームウェア、NVIDIA の GPU / XUSB ファームウェア、`
 | 出典 | 作者 | 使った部分 | ライセンス |
 |---|---|---|---|
 | [ios-on-switch-lmao](https://github.com/steck0714/ios-on-switch-lmao/) | [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn) | `drivers/SwitchBluetooth/SwitchBluetooth.cpp` の UART-D FIFO リセット手順 → `drivers/t210-icosa`・`drivers/t214-hoag` の `SwitchBluetooth/src/switchbt.c`（`SwBtUartInit`） | GPL-2.0-only |
+| 同上 | [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn)、NVIDIA CORPORATION | `drivers/TegraGM20B/TegraGM20BTherm.h` の温度・過電流クロック減速設定 → 全 `TegraGpu` の `*_frontend.c` と `SwitchGpu/src/switchgpu.c` | MIT（NVIDIA の表記） |

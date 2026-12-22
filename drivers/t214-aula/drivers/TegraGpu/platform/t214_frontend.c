@@ -279,6 +279,32 @@ enum tg_gpu_frontend_result tg_gpu_frontend_gr_prepare(const struct tg_gpu_power
         if (s->gr_gate_ctrl[i] == UINT32_MAX || (s->gr_gate_ctrl[i] & 0x33) != 0x10)
             return finish(io, s, TG_GPU_FE_REGISTER);
     }
+    /* GM20B's own clock slowdown on thermal / over-current events. The GPC
+     * clock is slowed only while an EXT_THERM input is asserted.
+     * Based on tgm_therm_setup as arranged by
+     * [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn)
+     * (drivers/TegraGM20B/TegraGM20BTherm.h), following NVIDIA nvgpu
+     * gm20b_init_therm_setup_hw (MIT, Copyright (c) 2015-2018 NVIDIA
+     * CORPORATION). Added to W4T on 2026-12-22. */
+    {
+        static const uint32_t therm[][3] = { /* register, keep, set */
+            {0x20798, 0x00000000u, 0x00000007u},
+            {0x20700, 0x00000000u, 0x00000200u},
+            {0x20704, 0x00000000u, 0x00000600u},
+            {0x20708, 0x00000000u, 0x00000e00u},
+            {0x202c8, 0x00000000u, 0x0e386081u},
+            {0x202cc, 0x00000000u, 0x0e38e38eu},
+            {0x203c0, 0xffffffffu, 0x00010000u},
+            {0x20130, 0xffffffffu, 0x81000000u},
+            {0x202c4, 0x00000000u, 0x00000020u},
+            {0x202c0, 0xffffffffu, 0x00000001u},
+        };
+        for (i = 0; i < sizeof(therm) / sizeof(therm[0]); ++i) {
+            gate = therm[i][1] ? get(io, therm[i][0]) : 0;
+            if (gate == UINT32_MAX) return finish(io, s, TG_GPU_FE_REGISTER);
+            put(io, therm[i][0], (gate & therm[i][1]) | therm[i][2]);
+        }
+    }
     put(io, 0x400500, 0x10001); /* GR FIFO + semaphore access */
     s->gr_fifo_access = get(io, 0x400500);
     if (s->gr_fifo_access == UINT32_MAX || (s->gr_fifo_access & 0x10001) != 0x10001)
