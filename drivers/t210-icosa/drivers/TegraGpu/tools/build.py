@@ -163,6 +163,10 @@ subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
                 str(root / "platform/t210_sor.c"),str(root / "tests/test_sor.c"),
                 "-o",str(sor_test)],check=True)
 subprocess.run([str(sor_test.resolve())],check=True)
+dock_relink_test=args.out / "test-dock-relink"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
+                str(root / "tests/test_dock_relink.c"),"-o",str(dock_relink_test)],check=True)
+subprocess.run([str(dock_relink_test.resolve())],check=True)
 dock_clock_test=args.out / "test-dock-clock"
 subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
                 str(root / "platform/t210_dock_clock.c"),str(root / "tests/test_dock_clock.c"),

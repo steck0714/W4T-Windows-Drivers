@@ -68,3 +68,9 @@
 - [ ] 未確認: 上記の `t210_clock.c` の変更は実機・WDK ビルド未実施(ホストの模擬モデルのみ)。768MHz 行は SwitchGpu 側に対応がなく実機未確認
 - [ ] 環境メモ: `tests/test_debug_report.py` はこの環境で clang の sanitizer がリンクできず失敗(コードの失敗ではない)。mesa-switch-woa の完全なチェックアウトが無いため `build.py --host-only` 全体は未実行
 
+
+## 2026-12-22: ドックの DP リンク喪失から復帰(Erista TegraGpu)
+- [x] `windows/dock.c`: 学習済みリンクがレーン状態を失った場合(`TG_DP_TRAINING_FAILED`)、USB-C の抜き差しまで停止せず、抜けた時と同じ経路で破棄して再検出する。最大 3 回、約 60 秒安定すると回数を戻す(`windows/dock_relink.h`、`tests/test_dock_relink.c`)
+- [x] きっかけは steck0714/ios-on-switch-lmao の `drivers/SwitchDisplayPort`(リンク喪失で再学習)との突き合わせ。L4T `dp.c` / `dp_lt.c` も再学習する。コードはコピーせず独立に実装。同リポジトリのファームウェアは一切取り込んでいない
+- [ ] 未確認: WDK ビルド・実機。再接続通知のあと Windows がモードを設定し直すかは実機で確認が必要。`dock.c` 側の分岐はホストテストの対象外(回数制限のみテスト)
+- [ ] 上の H2b〜H2d は、Erista では `TegraGpu/platform/t210_dpaux.c`・`t210_dp_link.c`・`windows/dock.c` が実装済み
