@@ -16,6 +16,7 @@
 #include <Library/IoLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseLib.h>
+#include <Library/CacheMaintenanceLib.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
 #include "gpuping.h"
@@ -76,6 +77,10 @@ static uint32_t Rd32(void *C, uint32_t A) { return MmioRead32(A); }
 static void Wr32(void *C, uint32_t A, uint32_t V) { MmioWrite32(A, V); MemoryFence(); }
 static void Delay(void *C, uint32_t Us) { gBS->Stall(Us); }
 
+static VOID *mTestPage;
+static void PageSync(void *C) { if (mTestPage) WriteBackInvalidateDataCacheRange(mTestPage, 0x10000); }
+static uint64_t Ticks(void *C) { uint64_t V; __asm__ volatile ("isb; mrs %0, cntpct_el0" : "=r" (V)); return V; }
+
 static void Emit(CONST CHAR8 *Line)
 {
   UINTN N = AsciiStrLen(Line);
@@ -107,7 +112,8 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
   EFI_LOADED_IMAGE_PROTOCOL *Li;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
   EFI_FILE_PROTOCOL *Root = NULL;
-  gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log };
+  gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log, NULL, 0, PageSync, Ticks, 0 };
+  EFI_PHYSICAL_ADDRESS Pages = 0;
   uint32_t Boot0;
   gp_result R;
   int Mode;
@@ -123,7 +129,18 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
   Mode = HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
   Emit(Mode == GP_SOC ? "GpuPing 0.9.3 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.3 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.3 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.3 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.3 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.3 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.3 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.3 (info)\r\n"
        : Mode == GP_GO ? "GpuPing 0.9.3 (go)\r\n" : "GpuPing 0.9.3 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey' or 'soc')\r\n");
+  /* survey: a 64 KiB aligned page with a known pattern for the PRAMIN window test (32 pages to find the alignment) */
+  if (Mode == GP_SURVEY && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
+    UINT32 I, *P = (UINT32 *)(UINTN)((Pages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);
+    for (I = 0; I < 0x10000 / 4; I++) P[I] = 0x57340000u | I;
+    WriteBackInvalidateDataCacheRange(P, 0x10000);
+    Io.test_page = P;
+    mTestPage = P;
+    Io.test_page_addr = (UINTN)P;
+  }
+  { uint64_t F; __asm__ volatile ("mrs %0, cntfrq_el0" : "=r" (F)); Io.tick_hz = (uint32_t)F; }
   R = gp_run(&Io, Mode, &Boot0);
+  if (Pages) gBS->FreePages(Pages, 32);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);
   if (mLog) mLog->Close(mLog);

@@ -37,6 +37,10 @@
 #define PMC_ENABLE      (BAR0 + 0x000200u)
 #define PMC_ENABLE_PMU  (1u << 13)
 #define PMC_ENABLE_GR   (1u << 12)
+#define PMC_ENABLE_CE2  (1u << 21)             /* reset bit of the only copy engine in this console's PTOP */
+#define BAR0_WINDOW     (BAR0 + 0x001700u)     /* PBUS: bits 23:0 = address >> 16, bits 25:24 = target */
+#define PRAMIN          (BAR0 + 0x700000u)
+#define WINDOW_SYSMEM_NCOH (3u << 24)
 #define PTOP_INFO       (BAR0 + 0x022700u)    /* 64 words describing the engines */
 #define PMU             (BAR0 + 0x10a000u)    /* Falcon of the power management unit */
 #define FECS            (BAR0 + 0x409000u)    /* graphics front end Falcon */
@@ -88,6 +92,8 @@ static const mmio_op fecs_ops[] = {
     { 0x000200, 0 },                                                    /* PMC_ENABLE seen from inside */
     { 0x400100, 0 }, { 0x400500, 0 },                                   /* PGRAPH interrupt / FIFO control, read only */
     { 0x400080, 0 }, { 0x400088, 0 }, { 0x504038, 0 },                  /* seen non-zero by the host in survey (12/20): window vs host */
+    /* new blocks, read only: how far does a Falcon see inside graphics? Run survey first (host reads these too). */
+    { 0x405000, 0 }, { 0x410000, 0 }, { 0x501000, 0 }, { 0x503000, 0 },
 };
 static const mmio_op gpccs_ops[] = {
     { 0x000000, 0 },
@@ -95,6 +101,7 @@ static const mmio_op gpccs_ops[] = {
     { 0x502800, 0 }, { 0x502608, 0 },
     { 0x009400, 0 },                                                    /* PTIMER from the per-cluster Falcon */
     { 0x500380, 0 }, { 0x504038, 0 }, { 0x400080, 0 },                  /* GPC0 / TPC0 / PGRAPH, window vs host */
+    { 0x405000, 0 }, { 0x410000, 0 }, { 0x501000, 0 }, { 0x503000, 0 },
 };
 
 #define PTIMER_TIME_0   (BAR0 + 0x009400u)    /* free running ns counter, low word */
@@ -211,8 +218,10 @@ static int falcon_mmio(const gp_io *io, uint32_t base, const mmio_op *ops, uint3
         goto out;
     }
     caps = RD(FLCN_CAPS);
-    for (k = 0; k < n; k++)
+    for (k = 0; k < n; k++) {
+        SAY("mmio: host reading", BAR0 + (ops[k].cmd & ~MMIO_WRITE));
         SAY("mmio: host read before", RD(BAR0 + (ops[k].cmd & ~MMIO_WRITE)));
+    }
 
     WR(FLCN_IMEMC, 1u << 24);
     WR(FLCN_IMEMT, 0);
@@ -319,7 +328,7 @@ static void scan_block(const gp_io *io, const char *name, uint32_t base, uint32_
 
 /* What survey() scans. To look at another region, add one line: { name, offset from BOOT_0, length, PMC_ENABLE bits to set }.
  * Keep unsure or possibly gated blocks at the END: a hang loses everything after it, and the log shows which block it was.
- * All reads; nothing here writes except the PMC_ENABLE bits in the last column (restored afterwards). */
+ * All reads; the only write for these blocks is the PMC_ENABLE bits in the last column (restored afterwards). */
 typedef struct { const char *name; uint32_t base, len, enable; } survey_block;
 static const survey_block survey_blocks[] = {
     { "scan PRI ring",                0x120000, 0x100, 0 },
@@ -352,11 +361,130 @@ static const survey_block survey_blocks[] = {
     { "scan PFB MMU",                 0x100c00, 0x400, 0 },                  /* 0x100000-0x1003ff were all 0xBADF1100 */
     { "scan copy engine 0",           0x104000, 0x400, 0 },      /* enable bit not confirmed: last on purpose */
     { "scan FBPA",                    0x9a0000, 0x200, 0 },      /* likewise */
+    /* Added after the 0.9.2 logs; none of these has run on the console yet. */
+    { "scan PGRAPH 0x405000",         0x405000, 0x400, PMC_ENABLE_GR },
+    { "scan PGRAPH 0x410000",         0x410000, 0x400, PMC_ENABLE_GR },
+    { "scan GPC0 (0x501000)",         0x501000, 0x400, PMC_ENABLE_GR },
+    { "scan GPC0 (0x503000)",         0x503000, 0x400, PMC_ENABLE_GR },
+    /* PTOP (3-info.txt): 0x8000000F = engine type 3 (COPY2), 0x001060DD = registers at 0x106000,
+     * 0x8403AA3E = reset bit 21, which is clear in PMC_ENABLE 0xC0012020. */
+    { "scan copy engine 2",           0x106000, 0x400, PMC_ENABLE_CE2 },
 };
+
+/* Which other Falcons answer? Three control registers each, never the code / data ports. No engine is enabled, so
+ * an error value means "absent or disabled", not proof of absence. Unit names at these offsets are unconfirmed. */
+static const uint32_t falcon_probe[] = { 0x084000, 0x085000, 0x086000, 0x087000, 0x110000, 0x840000 };
+
+static void probe_falcons(const gp_io *io)
+{
+    static const uint32_t regs[] = { 0x100, 0x108, 0x12c };
+    uint32_t i, k, a;
+
+    for (i = 0; i < sizeof(falcon_probe) / sizeof(falcon_probe[0]); i++)
+        for (k = 0; k < sizeof(regs) / sizeof(regs[0]); k++) {
+            a = BAR0 + falcon_probe[i] + regs[k];
+            SAY("probe: reading", a);
+            SAY("probe: value", RD(a));
+        }
+}
+
+static uint64_t ptimer(const gp_io *io)
+{
+    uint32_t hi, lo, again = RD(PTIMER_TIME_1), i = 0;
+    do { hi = again; lo = RD(PTIMER_TIME_0); again = RD(PTIMER_TIME_1); } while (hi != again && ++i < 4);
+    return ((uint64_t)again << 32) | lo;
+}
+
+/* PTIMER rate measured against the ARM generic timer, three runs of about 1 s each. */
+static void ptimer_rate(const gp_io *io)
+{
+    uint64_t p, c, dp, dc;
+    uint32_t i;
+
+    if (!io->ticks || !io->tick_hz) { SAY("ptimer: no ARM timer, skipped", 0); return; }
+    SAY("ptimer: ARM timer frequency (Hz)", io->tick_hz);
+    for (i = 0; i < 3; i++) {
+        c = io->ticks(io->ctx); p = ptimer(io);
+        US(1000000);
+        dc = io->ticks(io->ctx) - c; dp = ptimer(io) - p;
+        SAY("ptimer: ARM ticks", (uint32_t)dc);
+        SAY("ptimer: PTIMER delta low", (uint32_t)dp);
+        SAY("ptimer: PTIMER delta high", (uint32_t)(dp >> 32));
+        if (dc) SAY("ptimer: PTIMER rate (kHz)", (uint32_t)(dp * io->tick_hz / dc / 1000u));
+    }
+}
+
+/* Point the PRAMIN window at a RAM page of our own and compare what the GPU sees with what the CPU wrote.
+ * Only if all 16 words match (so the window really is our page), write 16 words the other way and read them with the
+ * CPU. The window register is put back. */
+static void pramin_test(const gp_io *io)
+{
+    uint32_t old, want, got, i, match = 0;
+
+    if (!io->test_page || (io->test_page_addr & 0xffffu) || (io->test_page_addr >> 40)) {
+        SAY("pramin: no usable test page, skipped", 0);
+        return;
+    }
+    old = RD(BAR0_WINDOW);
+    want = WINDOW_SYSMEM_NCOH | (uint32_t)(io->test_page_addr >> 16);
+    SAY("pramin: BAR0_WINDOW before", old);
+    SAY("pramin: BAR0_WINDOW write", want);
+    WR(BAR0_WINDOW, want);
+    got = RD(BAR0_WINDOW);
+    SAY("pramin: BAR0_WINDOW read back", got);
+    if (got == want) {
+        for (i = 0; i < 16; i++) {
+            SAY("pramin: reading", PRAMIN + i * 4);
+            got = RD(PRAMIN + i * 4);
+            SAY("pramin: value", got);
+            if (got == io->test_page[i]) match++;
+        }
+        SAY("pramin: words matching RAM (of 16)", match);
+    }
+    if (match == 16 && io->page_sync) {
+        SAY("pramin: GPU writes our page at offset", 0x1000);
+        for (i = 0; i < 16; i++) WR(PRAMIN + 0x1000 + i * 4, 0xc0de0000u | i);
+        for (i = 0, match = 0; i < 16; i++) if (RD(PRAMIN + 0x1000 + i * 4) == (0xc0de0000u | i)) match++;
+        SAY("pramin: GPU reads back its writes (of 16)", match);
+        US(1000);
+        io->page_sync(io->ctx);
+        for (i = 0, match = 0; i < 16; i++) {
+            got = io->test_page[0x400 + i];
+            SAY("pramin: CPU sees", got);
+            if (got == (0xc0de0000u | i)) match++;
+        }
+        SAY("pramin: CPU sees GPU writes (of 16)", match);
+    }
+    WR(BAR0_WINDOW, old);
+    SAY("pramin: BAR0_WINDOW restored", RD(BAR0_WINDOW));
+}
 
 /* Read only. The PRI ring has been started by the caller. Order: always-on units first, then units that need an
  * engine enable bit; PGRAPH and the cluster come last and only while PMC_ENABLE has the graphics bit, so that
  * a hang loses nothing above it. PMC_ENABLE is put back at the end. */
+/* All three copy engines the same way: one read with nothing enabled, then only that engine's bit and a scan.
+ * CE2 (0x106000, bit 21) is the one in this console's PTOP, so it goes first as the reference. The CE0 / CE1 bits
+ * (6 / 7) are those of an earlier chip generation, from memory, unconfirmed. Very last: a hang loses nothing. */
+static void ce_probe(const gp_io *io)
+{
+    static const struct { const char *name; uint32_t base, bit; } ce[] = {
+        { "ce2: scan", 0x106000, 21 }, { "ce0: scan", 0x104000, 6 }, { "ce1: scan", 0x105000, 7 },
+    };
+    uint32_t enable0 = RD(PMC_ENABLE), i;
+
+    for (i = 0; i < sizeof(ce) / sizeof(ce[0]); i++) {
+        SAY("ce: reading with nothing enabled", BAR0 + ce[i].base);
+        SAY("ce: value", RD(BAR0 + ce[i].base));
+        SAY("ce: enable bit", ce[i].bit);
+        WR(PMC_ENABLE, enable0 | (1u << ce[i].bit));
+        US(100);
+        SAY("ce: PMC_ENABLE read back", RD(PMC_ENABLE));
+        scan_block(io, ce[i].name, BAR0 + ce[i].base, 0x400);
+        WR(PMC_ENABLE, enable0);
+        SAY("ce: PMC_ENABLE restored", RD(PMC_ENABLE));
+    }
+}
+
 static void survey(const gp_io *io)
 {
     uint32_t enable0 = RD(PMC_ENABLE), t0, t1, u0, u1, last = 0, i;
@@ -384,6 +512,8 @@ static void survey(const gp_io *io)
     t0 = RD(PTIMER_TIME_0); US(100000); u0 = RD(PTIMER_TIME_0);
     SAY("survey: PTIMER TIME_0 delta over 100 ms", u0 - t0);
 
+    ptimer_rate(io);
+
     for (i = 0; i < sizeof(survey_blocks) / sizeof(survey_blocks[0]); i++) {
         if (survey_blocks[i].enable != last) {           /* PMC_ENABLE bits this block needs, on top of the saved value */
             WR(PMC_ENABLE, enable0 | survey_blocks[i].enable);
@@ -394,6 +524,9 @@ static void survey(const gp_io *io)
     }
     WR(PMC_ENABLE, enable0);
     SAY("survey: PMC_ENABLE restored", RD(PMC_ENABLE));
+    probe_falcons(io);      /* least certain steps last */
+    pramin_test(io);
+    ce_probe(io);
 }
 
 /* ---- soc: the units around the GPU that rendering needs (display, Host1x, memory controller) ---------------------

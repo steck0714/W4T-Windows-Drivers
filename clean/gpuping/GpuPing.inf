@@ -15,6 +15,7 @@
   MdePkg/MdePkg.dec
 [LibraryClasses]
   BaseLib
+  CacheMaintenanceLib
   IoLib
   PrintLib
   UefiApplicationEntryPoint

@@ -13,6 +13,11 @@ typedef struct gp_io {
     int (*i2c_write)(void *ctx, uint8_t dev, uint8_t reg, uint8_t value);   /* 0 = ok */
     void (*delay_us)(void *ctx, uint32_t us);
     void (*log)(void *ctx, const char *msg, uint32_t value);   /* called BEFORE each risky step */
+    volatile uint32_t *test_page;   /* survey: 64 KiB aligned RAM filled by the caller and cleaned to DRAM, or NULL */
+    uint64_t test_page_addr;        /* its physical address */
+    void (*page_sync)(void *ctx);   /* clean + invalidate the CPU cache for the test page */
+    uint64_t (*ticks)(void *ctx);   /* ARM generic timer count, or NULL */
+    uint32_t tick_hz;               /* its frequency */
 } gp_io;
 
 typedef enum {
