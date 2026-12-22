@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: MIT
  *
- * T210 / T210B01 inherited NVDEC power, clock, reset and Host1x submission.
+ * Erista (T210) inherited NVDEC power, clock, reset and Host1x submission.
  *
  * Register contract:
  *  - PMC NVDEC/NVJPG ids 25/26, CLAMP_STATUS 0x2c, PWRGATE_TOGGLE 0x30,
@@ -10,11 +10,10 @@
  *    Linux v6.8 drivers/clk/tegra/{clk.h,clk-tegra-periph.c}.
  *  - T210 Host1x05: channel registers at 0x4000*channel, sync registers at
  *    0x2100, SYNCPT(id) at 0x2100+0xf80+4*id.  Linux drivers/gpu/host1x.
- * Noble powergate-t21x.c skips the SLCG/MBIST workaround on T210B01 and
- * retains a reference for already-powered partitions, including NVJPG.
+ * Noble powergate-t21x.c retains a reference for already-powered partitions, including NVJPG.
  *
  * Optional Erista cold power-up (owner->allow_erista_cold_power, off by
- * default, never run for T210B01): follows CTCaer/switch-l4t-kernel-4.9
+ * default): follows CTCaer/switch-l4t-kernel-4.9
  * drivers/platform/tegra/powergate/powergate-t21x.c __tegra1xx_unpowergate().
  *  - PMC REMOVE_CLAMPING 0x34. Partition order NVJPG, then NVDEC
  *    (tegra210_pg_nvdec_unpowergate). Order per partition: toggle, partition clock,
@@ -541,17 +540,14 @@ enum tg_nvdec_platform_result tg_nvdec_platform_init(
         return TG_NVDEC_PLATFORM_ARGUMENT;
     if (p->captured || p->host1x_lease || p->nvdec_touched)
         return TG_NVDEC_PLATFORM_OWNERSHIP;
-    /* T210 (0x2110) and T210B01 (0x2120) share the Host1x05/NVDEC layout.
-     * Both are admitted only through the same inherited-idle checks below. */
-    if ((owner->hidrev & 0xfff0u) != 0x2120u && (owner->hidrev & 0xfff0u) != 0x2110u)
+    /* Erista (T210, 0x2110) only. */
+    if ((owner->hidrev & 0xfff0u) != 0x2110u)
         return TG_NVDEC_PLATFORM_UNSUPPORTED;
     if ((owner->pllp_base & ((1u << 31) | (1u << 30) | (1u << 27))) !=
         ((1u << 30) | (1u << 27)))
         return TG_NVDEC_PLATFORM_CLOCK;
     if (owner->allow_erista_cold_power) {
         enum tg_nvdec_platform_result cold;
-        if ((owner->hidrev & 0xfff0u) != 0x2110u)
-            return TG_NVDEC_PLATFORM_UNSUPPORTED;
         cold = erista_cold_power_up(io);
         if (cold != TG_NVDEC_PLATFORM_OK)
             return cold;
@@ -627,7 +623,7 @@ enum tg_nvdec_platform_result tg_nvdec_platform_init(
     if (!poll_bit(io, TG_NVDEC_AP_CAR, CAR_RST_DEV_Y, CAR_NVDEC_BIT, false, 100))
         return TG_NVDEC_PLATFORM_RESET;
     io->delay_us(io->ctx, 10);
-    /* T210B01 has no T210 SLCG/MBIST workaround. NVJPG is only a retained
+    /* The inherited handoff was powered by firmware. NVJPG is only a retained
      * power dependency here, not an engine whose reset/clock we may change. */
     p->active = true;
     return TG_NVDEC_PLATFORM_OK;

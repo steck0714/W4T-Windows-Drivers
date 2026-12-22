@@ -16,7 +16,7 @@ TG_GPU_ADAPTER *volatile g_TgGpuAdapterForDump;
 static BOOLEAN mapped(const TG_GPU_ADAPTER *a)
 {
     if(a->Resources.LicMapping || a->Resources.DisplayRegisters || a->Resources.SpeedoRevisionMapping ||
-       a->Resources.DsiRegisters || a->Resources.BoardIdentity)return TRUE;
+       a->Resources.BoardIdentity)return TRUE;
     for(UINT i=0;i<TgGpuApertureCount;++i)if(a->Resources.Mapping[i])return TRUE;
     for(UINT i=0;i<TgNvdecApertureCount;++i)if(a->Resources.NvdecMapping[i])return TRUE;
     for(UINT i=0;i<TgDockApertureCount;++i)if(a->Resources.DockMapping[i])return TRUE;

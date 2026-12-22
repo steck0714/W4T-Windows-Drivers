@@ -184,8 +184,8 @@ enum tg_dock_clock_result tg_dock_clock_stop(struct tg_dock_clock *c)
 bool tg_dock_clock_pad(void *p,bool v){(void)p;(void)v;return true;}
 bool tg_dock_clock_spread(void *p,bool v){(void)p;(void)v;return true;}
 bool tg_dock_clock_macro(struct tg_dock_clock *p,bool v){(void)p;(void)v;return true;}
-enum tg_dpaux_result tg_dpaux_open(struct tg_dpaux *p,const struct tg_dpaux_io *io,bool b01)
-{CHECK(a.Dock.Clock.ready&&b01==(a.Resources.DockBoard!=0));p->io=*io;BOOLEAN ok=stage(2);if(ok||stage_partial)p->owned=true;p->ready=ok;return ok?TG_AUX_OK:TG_AUX_IO_ERROR;}
+enum tg_dpaux_result tg_dpaux_open(struct tg_dpaux *p,const struct tg_dpaux_io *io)
+{CHECK(a.Dock.Clock.ready);p->io=*io;BOOLEAN ok=stage(2);if(ok||stage_partial)p->owned=true;p->ready=ok;return ok?TG_AUX_OK:TG_AUX_IO_ERROR;}
 enum tg_dpaux_result tg_dpaux_close(struct tg_dpaux *p)
 {CHECK(!a.Dock.Sor.owned&&!a.Dock.Link.owned);if(!stage(9))return TG_AUX_IO_ERROR;p->owned=p->ready=false;return TG_AUX_OK;}
 enum tg_dpaux_result tg_dpaux_quiesce(struct tg_dpaux *p){CHECK(p->owned);return TG_AUX_OK;}
@@ -259,7 +259,7 @@ static void clean(void)
 }
 void start(void)
 {
-    for(unsigned b=0;b<4;++b)if(b!=1) {
+    for(unsigned b=0;b<1;++b) {
         setup(b);poll_port(&a.Dock);CHECK(TgGpuDockConnected(&a)&&a.Dock.ModeMask==3&&claims==1&&sink_power==1);
         a.Dock.NotifyReady=TRUE;notify(&a.Dock);CHECK(notifications==1);notify(&a.Dock);CHECK(notifications==1);
         CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_SUCCESS&&a.Dock.Published&&a.Dock.Selected&&park_calls==1&&!a.Panel.TargetActive);
@@ -297,69 +297,69 @@ void start(void)
     }
     // A timed-out first primary is retired by a confirmed disabled Window A.
     // It has UNKNOWN format, so visibility cannot re-enable the failed backing.
-    setup(2);poll_port(&a.Dock);CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_SUCCESS);
+    setup(0);poll_port(&a.Dock);CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_SUCCESS);
     TG_DOCK_FLIP first={.Address=0x98000000,.Pitch=7680,.PresentId=90,.Visible=TRUE,.Format=D3DDDIFMT_X8R8G8B8};
     auto_latch=FALSE;latch_on_restore=TRUE;
     CHECK(TgGpuDockFlip(&a,&first,TRUE)==STATUS_IO_TIMEOUT&&!a.Dock.Pending.Address);
     CHECK(!a.Dock.Displayed.Visible&&a.Dock.Displayed.Format==D3DDDIFMT_UNKNOWN);
     CHECK(TgGpuDockSetVisibility(&a,TRUE)==STATUS_SUCCESS&&!active.Visible&&!queued.Address);
     latch_on_restore=FALSE;clean();
-    setup(2);hpd=FALSE;poll_port(&a.Dock);CHECK(a.Dock.Aux.ready&&!TgGpuDockConnected(&a)&&claims==1);
+    setup(0);hpd=FALSE;poll_port(&a.Dock);CHECK(a.Dock.Aux.ready&&!TgGpuDockConnected(&a)&&claims==1);
     hpd=TRUE;poll_port(&a.Dock);CHECK(TgGpuDockConnected(&a)&&claims==1);clean();
-    setup(2);edid[7]=1;poll_port(&a.Dock);CHECK(!TgGpuDockConnected(&a)&&claims==1&&releases==1);
+    setup(0);edid[7]=1;poll_port(&a.Dock);CHECK(!TgGpuDockConnected(&a)&&claims==1&&releases==1);
     poll_port(&a.Dock);CHECK(claims==1);clean();
-    setup(2);dma_config=1;dma_asid=0x80000000;poll_port(&a.Dock);CHECK(!a.Dock.Clock.owned&&releases==1&&!TgGpuDockConnected(&a));clean();
-    setup(2);battery_status.Board=3;poll_port(&a.Dock);CHECK(!claims&&!TgGpuDockConnected(&a));clean();
-    setup(2);battery_status.SampleAgeMs=2001;poll_port(&a.Dock);CHECK(!claims);clean();
+    setup(0);dma_config=1;dma_asid=0x80000000;poll_port(&a.Dock);CHECK(!a.Dock.Clock.owned&&releases==1&&!TgGpuDockConnected(&a));clean();
+    setup(0);battery_status.Board=2;poll_port(&a.Dock);CHECK(!claims&&!TgGpuDockConnected(&a));clean();
+    setup(0);battery_status.SampleAgeMs=2001;poll_port(&a.Dock);CHECK(!claims);clean();
     for(unsigned op=1;op<=5;++op)for(unsigned partial=0;partial<2;++partial) {
-        setup(2);stage_fail=op;stage_partial=partial;
+        setup(0);stage_fail=op;stage_partial=partial;
         poll_port(&a.Dock);
         if(op>2)CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)!=STATUS_SUCCESS);
         CHECK(!a.Dock.Published&&!owned(&a.Dock)&&releases==1);clean();
     }
     for(unsigned op=6;op<=10;++op) {
-        setup(2);poll_port(&a.Dock);CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_SUCCESS);
+        setup(0);poll_port(&a.Dock);CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_SUCCESS);
         stage_fail=op;cache_disconnected(&a.Dock);CHECK(retire(&a.Dock)!=STATUS_SUCCESS&&owned(&a.Dock)&&!releases);
         CHECK(TgGpuDockConnected(&a)==(op==6)); /* never free the live primary */
         clean();CHECK(!TgGpuDockConnected(&a));
     }
-    setup(2);defer_op=TG_GPU_PMIC_DP_CLAIM;poll_port(&a.Dock);
+    setup(0);defer_op=TG_GPU_PMIC_DP_CLAIM;poll_port(&a.Dock);
     CHECK(request_live&&a.Dock.Request&&rail_token&&!a.Dock.Token&&!releases);
     CHECK(retire(&a.Dock)==STATUS_IO_TIMEOUT&&!releases);
     receipt.complete=TRUE;CHECK(retire(&a.Dock)==STATUS_SUCCESS&&!owned(&a.Dock)&&releases==1);clean();
-    setup(2);bad_claim=TRUE;poll_port(&a.Dock);CHECK(!owned(&a.Dock)&&releases==1);clean();
-    setup(2);fail_op=TG_GPU_PMIC_DP_CLAIM;poll_port(&a.Dock);CHECK(!owned(&a.Dock)&&releases==1);clean();
-    setup(2);defer_op=TG_GPU_PMIC_DP_CLAIM;poll_port(&a.Dock);receipt.complete=TRUE;bad_claim=TRUE;
+    setup(0);bad_claim=TRUE;poll_port(&a.Dock);CHECK(!owned(&a.Dock)&&releases==1);clean();
+    setup(0);fail_op=TG_GPU_PMIC_DP_CLAIM;poll_port(&a.Dock);CHECK(!owned(&a.Dock)&&releases==1);clean();
+    setup(0);defer_op=TG_GPU_PMIC_DP_CLAIM;poll_port(&a.Dock);receipt.complete=TRUE;bad_claim=TRUE;
     ((struct tg_gpu_pmic_request*)receipt.data)->address=TG_GPU_RAIL_STATE_ACK|9;rail_seq=rail_token=9;
     CHECK(retire(&a.Dock)==STATUS_DEVICE_BUSY&&a.Dock.ClaimUncertain&&!releases);
     rail_seq=rail_token=a.Dock.ExpectedToken;clean();
-    setup(2);defer_op=TG_GPU_PMIC_DP_ENABLE;poll_port(&a.Dock);CHECK(request_live&&a.Dock.Token&&rail_enabled&&!a.Dock.Clock.owned);
+    setup(0);defer_op=TG_GPU_PMIC_DP_ENABLE;poll_port(&a.Dock);CHECK(request_live&&a.Dock.Token&&rail_enabled&&!a.Dock.Clock.owned);
     receipt.complete=TRUE;clean();CHECK(releases==1);
-    setup(2);CHECK(TgGpuDockStart(&a)==STATUS_SUCCESS);poll_port(&a.Dock);
+    setup(0);CHECK(TgGpuDockStart(&a)==STATUS_SUCCESS);poll_port(&a.Dock);
     join_status=STATUS_TIMEOUT;CHECK(TgGpuDockStop(&a)==STATUS_IO_TIMEOUT&&a.Dock.Thread&&owned(&a.Dock)&&provider_refs);
     join_status=STATUS_SUCCESS;close_status=STATUS_IO_DEVICE_ERROR;
     CHECK(TgGpuDockStop(&a)==STATUS_IO_DEVICE_ERROR&&a.Dock.Thread&&!owned(&a.Dock)&&!provider_refs);
     close_status=STATUS_SUCCESS;CHECK(TgGpuDockStop(&a)==STATUS_SUCCESS&&!a.Dock.Thread);
-    setup(2);create_status=STATUS_NO_MEMORY;CHECK(TgGpuDockStart(&a)==STATUS_NO_MEMORY&&!a.Dock.Thread);clean();
-    setup(2);busy_gate=&a.Dock.Gate;CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_IO_TIMEOUT&&!claims);busy_gate=NULL;clean();
-    setup(2);poll_port(&a.Dock);busy_gate=&a.Queue.DispatchGate;
+    setup(0);create_status=STATUS_NO_MEMORY;CHECK(TgGpuDockStart(&a)==STATUS_NO_MEMORY&&!a.Dock.Thread);clean();
+    setup(0);busy_gate=&a.Dock.Gate;CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_IO_TIMEOUT&&!claims);busy_gate=NULL;clean();
+    setup(0);poll_port(&a.Dock);busy_gate=&a.Queue.DispatchGate;
     CHECK(retire(&a.Dock)==STATUS_IO_TIMEOUT&&a.Dock.Clock.owned&&rail_token&&!releases);
     busy_gate=NULL;clean();
-    setup(2);a.Dock.Notified=TRUE;a.Dock.NotifyReady=TRUE;wake_stop=TRUE;
+    setup(0);a.Dock.Notified=TRUE;a.Dock.NotifyReady=TRUE;wake_stop=TRUE;
     CHECK(TgGpuDockStart(&a)==STATUS_SUCCESS);thread_routine(thread_context);
     CHECK(thread_done&&notifications==2&&!owned(&a.Dock)&&!provider_refs);
     CHECK(TgGpuDockStop(&a)==STATUS_SUCCESS&&!a.Dock.Thread);
     /* Lite has no dock. A failed external publish can also retain cleanup
      * ownership with Selected still false. Neither case may enter video
      * register access or take a PASSIVE/DISPATCH lock at DIRQL. */
-    setup(1);a.Resources.DockAvailable=FALSE;a.Dock.Reported=FALSE;
+    setup(0);a.Resources.DockAvailable=FALSE;a.Dock.Reported=FALSE;
     level=3;
     unsigned writes=vblank_writes;
     CHECK(TgGpuDockControlVblank(&a)==STATUS_SUCCESS && vblank_writes==writes);
     a.Dock.Published=TRUE;
     CHECK(TgGpuDockControlVblank(&a)==STATUS_SUCCESS && vblank_writes==writes);
     a.Dock.Published=FALSE;level=0;
-    setup(2);poll_port(&a.Dock);a.Panel.NotifyMpoVBlank=TRUE;
+    setup(0);poll_port(&a.Dock);a.Panel.NotifyMpoVBlank=TRUE;
     CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_SUCCESS && a.Dock.Video.irq);
     level=3;
     for(UINT i=0;i<TG_GPU_VBLANK_LIMIT;++i){irq=TRUE;CHECK(TgGpuDockInterrupt(&a));}
@@ -370,15 +370,15 @@ void start(void)
     CHECK(!a.Dock.Video.irq && a.Panel.DockRate.Masked && a.Engine.FaultIsr.DockStormCount==1);
     CHECK(TgGpuDockControlVblank(&a)==STATUS_SUCCESS && !a.Dock.Video.irq);
     level=0;clean();
-    setup(2);a.Dock.Selected=TRUE;select_panel_on_gate=TRUE;
+    setup(0);a.Dock.Selected=TRUE;select_panel_on_gate=TRUE;
     CHECK(TgGpuDockSetVisibility(&a,FALSE)==STATUS_SUCCESS&&panel_visibility_calls==1&&!a.Panel.SourceVisible);clean();
-    setup(2);poll_port(&a.Dock);a.Panel.NotifyMpoVBlank=TRUE;
+    setup(0);poll_port(&a.Dock);a.Panel.NotifyMpoVBlank=TRUE;
     CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_SUCCESS&&a.Dock.Video.irq);
     irq_disable_fail=TRUE;cache_disconnected(&a.Dock);unsigned before=stage_count;
     CHECK(retire(&a.Dock)==STATUS_IO_DEVICE_ERROR&&a.Dock.Published&&a.Dock.Video.ready&&TgGpuDockConnected(&a)&&stage_count==before);
     level=3;irq=TRUE;CHECK(TgGpuDockInterrupt(&a));level=0;
     irq_disable_fail=FALSE;clean();
-    setup(2);poll_port(&a.Dock);a.Panel.NotifyMpoVBlank=TRUE;irq_enable_fail=irq_disable_fail=TRUE;
+    setup(0);poll_port(&a.Dock);a.Panel.NotifyMpoVBlank=TRUE;irq_enable_fail=irq_disable_fail=TRUE;
     CHECK(TgGpuDockSetTarget(&a,0,2,TRUE)==STATUS_IO_DEVICE_ERROR&&a.Dock.Published&&owned(&a.Dock)&&!a.Dock.Selected);
     level=3;irq=TRUE;CHECK(TgGpuDockInterrupt(&a));level=0;
     irq_enable_fail=irq_disable_fail=FALSE;clean();

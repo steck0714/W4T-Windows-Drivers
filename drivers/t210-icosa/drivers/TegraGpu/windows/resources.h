@@ -63,8 +63,7 @@ typedef struct _TG_GPU_RESOURCES {
      * scanout state. Panel ownership is negotiated separately.
      */
     PVOID DisplayRegisters;
-    PVOID DsiRegisters, BoardIdentity;
-    BOOLEAN AulaBrightness;
+    PVOID BoardIdentity;
     BOOLEAN PanelAvailable; /* POST range, writable registers and display IRQ. */
     CM_PARTIAL_RESOURCE_DESCRIPTOR DockMemory[TgDockApertureCount];
     PVOID DockMapping[TgDockApertureCount];

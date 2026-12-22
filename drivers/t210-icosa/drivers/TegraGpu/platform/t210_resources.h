@@ -30,10 +30,7 @@
 #define T210_GPU_DC_BASE          0x54200000
 #define T210_GPU_DC_SIZE          0x00004000
 #define T210_GPU_DC_GSI           105
-/* Optional Aula DCS owner. DSIA span: Linux v6.12 tegra210.dtsi.
- * A read-only ODM4 resource is paired with it to verify the actual board. */
-#define T210_GPU_DSIA_BASE        0x54300000
-#define T210_GPU_DSIA_SIZE        0x00040000
+/* Read-only ODM4, part of the dock bundle: verifies the board is Erista. */
 #define T210_GPU_ODM4_BASE        0x7000F9D8
 #define T210_GPU_ODM4_SIZE        4
 
@@ -81,7 +78,7 @@
     X(CarOvr,    0x60006554, 0x00000004, 1)
 #define T210_NVDEC_RESOURCE_COUNT 14
 
-/* Optional cold external-display bundle, Icosa/Iowa/Aula only. DCB/SOR1/
+/* Optional cold external-display bundle, Icosa (Erista) only. DCB/SOR1/
  * DPAUX1 from the fixed Switchroot SoC DTS. Narrow CAR/PMC/MC slices cover
  * the source-proven display lease; the CPU owner's first CAR page is read
  * through SwitchFan. The last three slices also occur in the NVDEC bundle

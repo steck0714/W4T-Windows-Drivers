@@ -1,8 +1,8 @@
 /* SPDX-License-Identifier: GPL-2.0-only
- * Fixed Switchroot kernel 2d0059fd: clk-tegra210{,b01}.c, clk-pll.c,
+ * Fixed Switchroot kernel 2d0059fd: clk-tegra210.c, clk-pll.c,
  * powergate-t21x.c and pmc.c. No CPU/EMC PLL, voltage or memory timing writes.
  * PLLD2=594MHz for exact 74.25/148.5MHz display divisors; PLLDP=270MHz.
- * B01's 42/1/6 SDM f600 is distinct from T210's 28/1/4 SDM f400.
+ * Erista (T210) only: PLLDP is 28/1/4 with SDM f400.
  */
 #include "t210_dock_clock.h"
 #define BIT(n) (1u<<(n))
@@ -67,21 +67,20 @@ static bool partition(struct tg_dock_clock *s,bool on)
 }
 static bool pll_on(struct tg_dock_clock *s,unsigned n)
 {
-    unsigned i=n*6;bool b01=s->board!=0;uint32_t base=pll_regs[i];
+    unsigned i=n*6;uint32_t base=pll_regs[i];
     uint32_t cfg=n?0x80000000u:0x90000000u;
-    uint32_t ctrl1=n?(b01?0xf600f200:0xf400f0da):0xf6e0f620;
-    uint32_t ctrl2=n?(b01?0x2005f600:0x2004f400):0x00010e00;
-    unsigned divn=n?(b01?42:28):30,divp=n?(b01?5:3):1;
+    uint32_t ctrl1=n?0xf400f0da:0xf6e0f620;
+    uint32_t ctrl2=n?0x2004f400:0x00010e00;
+    unsigned divn=n?28:30,divp=n?3:1;
     /* Disabled, IDDQ, ref=pll_ref, lock override off, N/M/P and defaults. */
     if(!change(s,TG_DOCK_CAR,base,0xc7fcffffu,IDDQ|(divp<<19)|(divn<<8)|1)||
-       !writer(s,TG_DOCK_CAR,pll_regs[i+1],b01?0x40000000:0x40000020)||
+       !writer(s,TG_DOCK_CAR,pll_regs[i+1],0x40000020)||
        !writer(s,TG_DOCK_CAR,pll_regs[i+2],cfg)||
        !writer(s,TG_DOCK_CAR,pll_regs[i+3],ctrl1)||!writer(s,TG_DOCK_CAR,pll_regs[i+4],ctrl2))return false;
-    if(b01&&!writer(s,TG_DOCK_CAR,pll_regs[i+5],0))return false;
     if(!change(s,TG_DOCK_CAR,base,IDDQ,0))return false;delay(s,5);
-    if(!b01&&!change(s,TG_DOCK_CAR,pll_regs[i+2],BIT(27),BIT(27)))return false;
+    if(!change(s,TG_DOCK_CAR,pll_regs[i+2],BIT(27),BIT(27)))return false;
     if(!change(s,TG_DOCK_CAR,base,ENABLE,ENABLE))return false;delay(s,1);
-    if(!b01&&!change(s,TG_DOCK_CAR,pll_regs[i+2],BIT(27),0))return false;
+    if(!change(s,TG_DOCK_CAR,pll_regs[i+2],BIT(27),0))return false;
     if(!poll(s,TG_DOCK_CAR,base,LOCK,LOCK,600,false))return false;
     delay(s,2);return true;
 }
@@ -91,8 +90,7 @@ static bool pll_off(struct tg_dock_clock *s,unsigned n)
     if(n&&!change(s,TG_DOCK_CAR,pll_regs[i+2],BIT(30),0))return false;
     if(!change(s,TG_DOCK_CAR,pll_regs[i],ENABLE,0))return false;delay(s,1);
     if(!change(s,TG_DOCK_CAR,pll_regs[i],IDDQ,IDDQ))return false;delay(s,2);
-    for(unsigned j=1;j<6;++j) {
-        if(j==5&&s->board==0)continue;
+    for(unsigned j=1;j<5;++j) { /* word 5 does not exist on T210 */
         if(!change(s,TG_DOCK_CAR,pll_regs[i+j],UINT32_MAX,s->pll[i+j]))return false;
     }
     return change(s,TG_DOCK_CAR,pll_regs[i],~LOCK,s->pll[i]);
@@ -169,16 +167,16 @@ static bool restore_slcg(struct tg_dock_clock *s)
 }
 enum tg_dock_clock_result tg_dock_clock_start(struct tg_dock_clock *s,const struct tg_dock_clock_io *io,unsigned board)
 {
-    if(!s||!io||!io->read32||!io->write32||!io->now_us||!io->delay_us||(board!=0&&board!=2&&board!=3))return TG_DOCK_CLOCK_INVALID;
+    if(!s||!io||!io->read32||!io->write32||!io->now_us||!io->delay_us||board!=0)return TG_DOCK_CLOCK_INVALID;
     if(s->owned)return TG_DOCK_CLOCK_BUSY;s->io=*io;s->board=board;s->error=TG_DOCK_CLOCK_OK;
     uint32_t osc,power,clamp,r0,rx,ry;
     if(!readr(s,TG_DOCK_CAR,0x50,&osc)||!readr(s,TG_DOCK_PMC,0x38,&power)||!readr(s,TG_DOCK_PMC,0x2c,&clamp)||
        !readr(s,TG_DOCK_CAR,4,&r0)||!readr(s,TG_DOCK_CAR,0x28c,&rx)||!readr(s,TG_DOCK_CAR,0x2a4,&ry))return s->error;
     if((osc&0xfc000000u)!=0x50000000u)return TG_DOCK_CLOCK_CONFIGURATION;
     if((power&(BIT(17)|BIT(18)))!=(BIT(17)|BIT(18))||(clamp&BIT(17))||
-       !(r0&DCB)||!(rx&SOR)||!(ry&AUX)||(board==0&&!(rx&BIT(22)))||
+       !(r0&DCB)||!(rx&SOR)||!(ry&AUX)||!(rx&BIT(22))||
        ((power&BIT(19))&&(clamp&BIT(19))))return TG_DOCK_CLOCK_BUSY;
-    for(unsigned i=0;i<12;++i){if(board==0&&(i==5||i==11))continue;if(!readr(s,TG_DOCK_CAR,pll_regs[i],&s->pll[i]))return s->error;}
+    for(unsigned i=0;i<12;++i){if(i==5||i==11)continue;if(!readr(s,TG_DOCK_CAR,pll_regs[i],&s->pll[i]))return s->error;}
     if((s->pll[0]|s->pll[6])&ENABLE)return TG_DOCK_CLOCK_BUSY;
     for(unsigned i=0;i<4;++i)if(!readr(s,TG_DOCK_CAR,gate_regs[i],&s->gates[i]))return s->error;
     if(!readr(s,TG_DOCK_CAR,0x410,&s->source[0])||!readr(s,TG_DOCK_CAR,0x13c,&s->source[1])||
@@ -197,7 +195,7 @@ enum tg_dock_clock_result tg_dock_clock_start(struct tg_dock_clock *s,const stru
     if(!writer(s,TG_DOCK_PMC,0x34,BIT(19))||!poll(s,TG_DOCK_PMC,0x2c,BIT(19),0,1000,false))return s->error;
     delay(s,10);if(!resets(s,false))return s->error;delay(s,10);
     if(!change(s,TG_DOCK_MC,0x200,BIT(3),0))return s->error;delay(s,10);
-    if(board==0&&!s->disb_on) {
+    if(!s->disb_on) {
         s->slcg_dirty=true;
         if(!gate(s,0,BIT(28),true)||!gate(s,1,BIT(12),true)||!gate(s,2,BIT(7)|BIT(8),true)||
            !gate(s,3,BIT(8)|BIT(9),true)||!change(s,TG_DOCK_CAR,0xf8,BIT(2),BIT(2))||!restore_slcg(s))return s->error;

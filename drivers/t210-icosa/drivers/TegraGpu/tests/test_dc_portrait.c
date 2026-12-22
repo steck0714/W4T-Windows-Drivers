@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 #include "../platform/t210_dc.h"
-#include "../platform/aula_dsi.h"
 #include "../platform/t210_resources.h"
+#define TG_DC_FRAME_END (1u<<1)
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,7 +40,7 @@ int main(void)
         m.assembly[T210_DC_INT_MASK]=(i&1u) ? UINT32_MAX : 0x200u;
         const uint32_t enable=(i&1u) ? 0x400u : UINT32_MAX;
         m.assembly[T210_DC_INT_ENABLE]=enable;
-        const uint32_t foreign=0x600u|TG_DC_FRAME_END; /* FRAME_END is polled by Aula */
+        const uint32_t foreign=0x600u|TG_DC_FRAME_END; /* FRAME_END is polled, not routed */
         m.assembly[T210_DC_INT_STATUS]=foreign|expected;
         assert(tg_t210_dc_ack_interrupt(&dc)==(foreign|expected));
         assert(dc.invalid_route_count==i+1 && m.assembly[T210_DC_INT_STATUS]==foreign &&

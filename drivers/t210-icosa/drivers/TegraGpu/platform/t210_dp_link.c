@@ -7,13 +7,13 @@
 #include <string.h>
 #include "t210_dp_drive_tables.h"
 
-static bool board_ok(unsigned b){return b==TG_DP_ICOSA||b==TG_DP_IOWA||b==TG_DP_AULA;}
+static bool board_ok(unsigned b){return b==TG_DP_ICOSA;}
 bool tg_dp_drive_config(unsigned board,unsigned vs,unsigned pe,unsigned pc,struct tg_dp_drive *d)
 {
     static const unsigned row[]={0,4,7,9};
     if(!d||!board_ok(board)||vs>3||pe>3||pc>3||vs+pe>3)return false;
     unsigned i=row[vs]+pe;
-    *d=(struct tg_dp_drive){board==TG_DP_AULA?dp_aula_vs[pc][i]:dp_vs[pc][i],
+    *d=(struct tg_dp_drive){dp_vs[pc][i],
         dp_pe[pc][i],dp_pc[pc][i],dp_pu[pc][i]};return true;
 }
 static enum tg_dp_link_result failed(struct tg_dp_link *d,enum tg_dp_link_result r)
@@ -73,7 +73,7 @@ enum tg_dp_link_result tg_dp_link_begin(struct tg_dp_link *d,struct tg_dpaux *au
     const struct tg_dp_link_io *io,unsigned board,unsigned lanes,unsigned pixel_khz)
 {
     if(!d||!aux||!aux->ready||!io||!io->configure||!io->pattern||!io->drive||!io->now_us||!io->delay_us||
-       !board_ok(board)||(lanes!=1&&lanes!=2&&lanes!=4)||(board!=TG_DP_AULA&&lanes>2)||
+       !board_ok(board)||(lanes!=1&&lanes!=2)||
        !pixel_khz||d->owned)return TG_DP_INVALID;
     memset(d,0,sizeof(*d));d->io=*io;d->aux=aux;d->board=board;d->pixel_khz=pixel_khz;
     uint8_t caps[16];enum tg_dp_link_result r=read_aux(d,0,caps,sizeof(caps));if(r!=TG_DP_OK)return r;

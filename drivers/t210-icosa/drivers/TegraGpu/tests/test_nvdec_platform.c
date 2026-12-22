@@ -185,7 +185,7 @@ static bool release_clock(void *ctx)
 static bool clock_live(void *ctx) { CHECK(ctx == &m); return m.held; }
 static const struct tg_nvdec_platform_io io = {&m, model_read, model_write, model_delay};
 static const struct tg_nvdec_platform_owner owner = {
-    &m, 0x00012127u, 0x48005504u, acquire_clock, release_clock, clock_live, false
+    &m, 0x00012114u, 0x48005504u, acquire_clock, release_clock, clock_live, false
 };
 static void prepare(void)
 {
@@ -288,7 +288,7 @@ static void test_refuse_foreign_or_unknown_state(void)
         CHECK(m.acquire_calls == (bad >= 10 ? 1u : 0u));
     }
     struct tg_nvdec_platform p = {0}; struct tg_nvdec_platform_owner invalid = owner;
-    prepare(); invalid.hidrev = 0x2130;
+    prepare(); invalid.hidrev = 0x2120; /* T210B01 is refused */
     CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &invalid) == TG_NVDEC_PLATFORM_UNSUPPORTED);
     /* Erista is admitted only with the same inherited-idle state; a cold
      * (power-gated) partition still fails without any write. */
@@ -299,8 +299,7 @@ static void test_refuse_foreign_or_unknown_state(void)
         CHECK(r == TG_NVDEC_PLATFORM_OK);
         CHECK(tg_nvdec_platform_shutdown(&io, &pe) == TG_NVDEC_PLATFORM_OK && !m.held);
     }
-    prepare(); invalid = owner; invalid.hidrev = 0x2110;
-    invalid = owner; invalid.pllp_base = 0;
+    prepare(); invalid = owner; invalid.pllp_base = 0;
     CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &invalid) == TG_NVDEC_PLATFORM_CLOCK);
     invalid = owner; invalid.acquire_host1x = NULL;
     CHECK(tg_nvdec_platform_init(&io, &p, CHANNEL, SYNCPT, &invalid) == TG_NVDEC_PLATFORM_ARGUMENT);

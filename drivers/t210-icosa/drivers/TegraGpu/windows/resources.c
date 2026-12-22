@@ -164,7 +164,7 @@ TgGpuReleaseResources(const DXGKRNL_INTERFACE *Dxgk,
                 result = status;
         }
     }
-    PVOID *optional[]={&Resources->DsiRegisters,&Resources->BoardIdentity};
+    PVOID *optional[]={&Resources->BoardIdentity};
     for(i=0;i<RTL_NUMBER_OF(optional);++i)if(*optional[i]){
         NTSTATUS status=Dxgk->DxgkCbUnmapMemory(Dxgk->DeviceHandle,*optional[i]);
         if(NT_SUCCESS(status))*optional[i]=NULL;
@@ -197,7 +197,6 @@ TgGpuReleaseResources(const DXGKRNL_INTERFACE *Dxgk,
                 result = status;
         }
     }
-    if(!Resources->DsiRegisters && !Resources->BoardIdentity)Resources->AulaBrightness=FALSE;
     return result;
 }
 
@@ -207,14 +206,14 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
 {
     DXGK_DEVICE_INFO info = {0};
     PCM_PARTIAL_RESOURCE_LIST list;
-    const CM_PARTIAL_RESOURCE_DESCRIPTOR *display = NULL,*dsi=NULL,*odm4=NULL;
+    const CM_PARTIAL_RESOURCE_DESCRIPTOR *display = NULL,*odm4=NULL;
     ULONG i, memoryMask = 0, interruptCount = 0;
     BOOLEAN hasPostFramebuffer = FALSE,hasDock=FALSE,dockInvalid=FALSE;
     NTSTATUS status;
     PAGED_CODE();
 
     if(Resources->LicMapping || Resources->SpeedoRevisionMapping || Resources->DisplayRegisters ||
-       Resources->DsiRegisters || Resources->BoardIdentity) return STATUS_INVALID_DEVICE_STATE;
+       Resources->BoardIdentity) return STATUS_INVALID_DEVICE_STATE;
     for (i = 0; i < TgGpuApertureCount; ++i)
         if (Resources->Mapping[i])
             return STATUS_INVALID_DEVICE_STATE;
@@ -258,14 +257,12 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                 /* CAR-Y/PMC/SMMU also describe the existing optional decoder.
                  * Classify the same descriptor there, without mapping twice. */
             }
-            if(resource->u.Memory.Start.QuadPart==T210_GPU_DSIA_BASE ||
-               resource->u.Memory.Start.QuadPart==T210_GPU_ODM4_BASE){
-                BOOLEAN identity=resource->u.Memory.Start.QuadPart==T210_GPU_ODM4_BASE;
-                if((identity?odm4:dsi) || resource->ShareDisposition!=CmResourceShareDeviceExclusive ||
-                   resource->u.Memory.Length!=(identity?T210_GPU_ODM4_SIZE:T210_GPU_DSIA_SIZE) ||
+            if(resource->u.Memory.Start.QuadPart==T210_GPU_ODM4_BASE){
+                if(odm4 || resource->ShareDisposition!=CmResourceShareDeviceExclusive ||
+                   resource->u.Memory.Length!=T210_GPU_ODM4_SIZE ||
                    (resource->Flags&(CM_RESOURCE_MEMORY_READ_ONLY|CM_RESOURCE_MEMORY_WRITE_ONLY))!=
-                        (identity?CM_RESOURCE_MEMORY_READ_ONLY:0))return STATUS_DEVICE_CONFIGURATION_ERROR;
-                if(identity)odm4=resource;else dsi=resource;
+                        CM_RESOURCE_MEMORY_READ_ONLY)return STATUS_DEVICE_CONFIGURATION_ERROR;
+                odm4=resource;
                 continue;
             }
             ULONG n;
@@ -363,7 +360,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
     Resources->PanelAvailable = interruptCount >= 3;
     if((hasDock&&(dockInvalid||Resources->DockMask!=DOCK_ALL_RESOURCES||interruptCount!=4||!odm4))||
        (!hasDock&&interruptCount==4))return STATUS_DEVICE_CONFIGURATION_ERROR;
-    if((dsi&&!odm4) || (odm4&&!dsi&&!hasDock) || ((dsi||hasDock) && !Resources->PanelAvailable))
+    if((odm4&&!hasDock) || (hasDock && !Resources->PanelAvailable))
         return STATUS_DEVICE_CONFIGURATION_ERROR;
 
     for (i = 0; i < TgGpuApertureCount; ++i) {
@@ -416,20 +413,13 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
         if(NT_SUCCESS(status)){
             ULONG chip=READ_REGISTER_ULONG((PULONG)Resources->Mapping[TgGpuHidrev])&0xfff0;
             ULONG board=READ_REGISTER_ULONG((PULONG)Resources->BoardIdentity)&0xf0104;
-            if(chip==0x2110&&board==4)Resources->DockBoard=0;
-            else if(chip==0x2120&&board==0x10000)Resources->DockBoard=2;
-            else if(chip==0x2120&&board==0x40000)Resources->DockBoard=3;
+            if(chip==0x2110&&board==4)Resources->DockBoard=0; /* TG_DP_ICOSA */
             else status=STATUS_DEVICE_CONFIGURATION_ERROR;
-            if(dsi&&(chip!=0x2120||board!=0x40000))status=STATUS_DEVICE_CONFIGURATION_ERROR;
         }
-        if(NT_SUCCESS(status)&&dsi)status=Dxgk->DxgkCbMapMemory(Dxgk->DeviceHandle,dsi->u.Memory.Start,
-            T210_GPU_DSIA_SIZE,FALSE,FALSE,MmNonCached,&Resources->DsiRegisters);
-        if(NT_SUCCESS(status)&&dsi&&!Resources->DsiRegisters)status=STATUS_DEVICE_CONFIGURATION_ERROR;
         if(!NT_SUCCESS(status)){
             NTSTATUS cleanup=TgGpuReleaseResources(Dxgk,Resources);
             return NT_SUCCESS(cleanup)?status:cleanup;
         }
-        Resources->AulaBrightness=dsi!=NULL;
     }
     map_nvdec_resources(Dxgk, Resources);
     if(hasDock){

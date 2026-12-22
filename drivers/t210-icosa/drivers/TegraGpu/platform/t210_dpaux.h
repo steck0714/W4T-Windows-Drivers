@@ -42,8 +42,7 @@ struct tg_dpaux {
  * exclusive resource, and a validated SoC identity (B01 or T210).
  * An incomplete open or close retains owned=true until close succeeds.
  */
-enum tg_dpaux_result tg_dpaux_open(struct tg_dpaux *,const struct tg_dpaux_io *,
-                                   bool is_b01);
+enum tg_dpaux_result tg_dpaux_open(struct tg_dpaux *,const struct tg_dpaux_io *);
 enum tg_dpaux_result tg_dpaux_close(struct tg_dpaux *);
 /* Retirement remains bounded but ignores the parent's normal-work cancel
  * flag. Reconcile an interrupted transaction before restoring sink state. */

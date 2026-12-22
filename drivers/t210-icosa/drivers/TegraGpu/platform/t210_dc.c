@@ -150,13 +150,13 @@ uint32_t tg_t210_dc_ack_interrupt(struct tg_t210_dc *dc)
     if (pending & ~expected) {
         /* Acquire requires no effective IRQ routes. An unexpected source can
          * drive the owned DC line only when both MASK and ENABLE are set.
-         * Preserve masked status (notably Aula's polled FRAME_END), producer
+         * Preserve masked status (for example a polled FRAME_END), producer
          * enables, and unrelated routes when both route reads are valid. */
         const uint32_t mask = read_reg(io, T210_DC_INT_MASK);
         const uint32_t enable = read_reg(io, T210_DC_INT_ENABLE);
         if (mask == UINT32_MAX || enable == UINT32_MAX) {
             /* Report the observed anomaly, but W1C only our owned status:
-             * Aula polls FRAME_END independently of interrupt delivery. */
+             * polled status is independent of interrupt delivery. */
             write_reg(io, T210_DC_INT_MASK, expected);
             pending &= expected;
             ++dc->invalid_route_count;

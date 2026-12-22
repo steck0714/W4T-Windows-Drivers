@@ -1,114 +1,50 @@
 /* SPDX-License-Identifier: MIT */
+/* Erista LCD brightness: the Windows brightness interface forwarded to
+ * switchfan.sys (see switchfan_brightness.h). */
 #include "adapter.h"
 #include "dispatch_wait.h"
+#include "switchfan_brightness.h"
 
-typedef struct {
-    TG_GPU_ADAPTER *Adapter;
-    ULONG Word,Mask,Value;
-    BOOLEAN Write,Update,Invoked;
-} BRIGHT_DC;
-static BOOLEAN dc_access(PVOID context)
-{
-    BRIGHT_DC *c=context;
-    if(!c->Adapter->Panel.Dc.owned || !c->Adapter->Resources.DisplayRegisters)return TRUE;
-    const struct tg_t210_dc_io *io=&c->Adapter->Panel.Dc.io;
-    if(!io->read32||!io->write32)return TRUE;
-    if(c->Write){
-        ULONG value=c->Value;
-        if(c->Update){ULONG old=io->read32(io->context,c->Word);if(old==MAXULONG)return TRUE;value=(old&~c->Mask)|(value&c->Mask);}
-        io->write32(io->context,c->Word,value);
-    }else c->Value=io->read32(io->context,c->Word);
-    c->Invoked=TRUE;
-    return TRUE;
-}
-static uint32_t dc_read(void *context,uint32_t word)
-{
-    BRIGHT_DC c={.Adapter=context,.Word=word,.Value=MAXULONG};
-    return NT_SUCCESS(TgGpuPanelSynchronize(context,dc_access,&c))&&c.Invoked?c.Value:MAXULONG;
-}
-static bool dc_write(void *context,uint32_t word,uint32_t value)
-{
-    BRIGHT_DC c={.Adapter=context,.Word=word,.Value=value,.Write=TRUE};
-    return NT_SUCCESS(TgGpuPanelSynchronize(context,dc_access,&c))&&c.Invoked;
-}
-static bool dc_update(void *context,uint32_t word,uint32_t mask,uint32_t value)
-{
-    BRIGHT_DC c={.Adapter=context,.Word=word,.Mask=mask,.Value=value,.Write=TRUE,.Update=TRUE};
-    return NT_SUCCESS(TgGpuPanelSynchronize(context,dc_access,&c))&&c.Invoked;
-}
-static uint32_t dsi_read(void *context,uint32_t word)
-{
-    TG_GPU_ADAPTER *a=context;
-    return a->Resources.DsiRegisters?READ_REGISTER_ULONG((PULONG)a->Resources.DsiRegisters+word):MAXULONG;
-}
-static bool dsi_write(void *context,uint32_t word,uint32_t value)
-{
-    TG_GPU_ADAPTER *a=context;
-    if(!a->Resources.DsiRegisters)return false;
-    WRITE_REGISTER_ULONG((PULONG)a->Resources.DsiRegisters+word,value);
-    return true;
-}
-static uint64_t time_us(void *context){UNREFERENCED_PARAMETER(context);return KeQueryInterruptTime()/10;}
-static void delay_us(void *context,uint32_t us)
-{
-    UNREFERENCED_PARAMETER(context);
-    if(us<1000)KeStallExecutionProcessor(us);
-    else {LARGE_INTEGER interval={.QuadPart=-(LONGLONG)us*10};(VOID)KeDelayExecutionThread(KernelMode,FALSE,&interval);}
-}
-static NTSTATUS result_status(enum tg_aula_dsi_result result)
-{
-    switch(result){
-    case TG_AULA_DSI_OK:return STATUS_SUCCESS;
-    case TG_AULA_DSI_INVALID:return STATUS_NOT_SUPPORTED;
-    case TG_AULA_DSI_BUSY:return STATUS_DEVICE_BUSY;
-    case TG_AULA_DSI_TIMEOUT:return STATUS_IO_TIMEOUT;
-    default:return STATUS_DEVICE_HARDWARE_ERROR;
-    }
-}
 static NTSTATUS lock(TG_GPU_ADAPTER *a){return TgGpuWaitForGate(&a->Brightness.Gate,NULL);}
 static void unlock(TG_GPU_ADAPTER *a){(VOID)KeReleaseMutex(&a->Brightness.Gate,FALSE);}
+
+/* Gate held. */
+static NTSTATUS probe(TG_GPU_ADAPTER *a)
+{
+    UCHAR current=0;
+    NTSTATUS status=TgGpuSwitchFanBrightnessGet(&current);
+    a->Brightness.Available=NT_SUCCESS(status)?TRUE:FALSE;
+    return status;
+}
 
 NTSTATUS TgGpuBrightnessStart(TG_GPU_ADAPTER *a)
 {
     PAGED_CODE();
     if(!a)return STATUS_INVALID_PARAMETER;
-    if(!a->Resources.AulaBrightness)return STATUS_SUCCESS;
+    if(!TgGpuSwitchFanBrightnessBoard(a))return STATUS_SUCCESS;
     NTSTATUS status=lock(a);if(!NT_SUCCESS(status))return status;
-    const struct tg_aula_dsi_io io={a,dsi_read,dsi_write,dc_read,dc_write,dc_update,time_us,delay_us};
-    status=result_status(tg_aula_dsi_acquire(&a->Brightness.Dsi,&io));
-    if(NT_SUCCESS(status)){
-        a->Brightness.Stopping=FALSE;a->Brightness.Available=TRUE;
-        if(!a->Brightness.RequestedValid){
-            a->Brightness.Requested=(UCHAR)((a->Brightness.Dsi.boot_duty*100u+127u)/255u);
-            a->Brightness.RequestedValid=TRUE;
-        }else status=result_status(tg_aula_dsi_set(&a->Brightness.Dsi,
-                    (a->Brightness.Requested*255u+50u)/100u));
-    }
+    // A new start ends a previous stop, so a later query can probe again.
+    a->Brightness.Stopping=FALSE;
+    status=probe(a);
     unlock(a);return status;
 }
 
+/* switchfan keeps the user's level: nothing to restore. */
 NTSTATUS TgGpuBrightnessStop(TG_GPU_ADAPTER *a)
 {
     PAGED_CODE();
     if(!a)return STATUS_INVALID_PARAMETER;
-    if(!a->Brightness.Available && !a->Brightness.Dsi.valid && !a->Brightness.Dsi.dirty)return STATUS_SUCCESS;
     NTSTATUS status=lock(a);if(!NT_SUCCESS(status))return status;
-    a->Brightness.Stopping=TRUE;
-    status=result_status(tg_aula_dsi_release(&a->Brightness.Dsi));
-    if(NT_SUCCESS(status))a->Brightness.Available=FALSE;
-    unlock(a);return status;
+    a->Brightness.Stopping=TRUE;a->Brightness.Available=FALSE;
+    unlock(a);return STATUS_SUCCESS;
 }
 
+/* switchfan follows the console display state (off/dimmed) by itself. */
 NTSTATUS TgGpuBrightnessPower(TG_GPU_ADAPTER *a,BOOLEAN active)
 {
     PAGED_CODE();
-    if(!a)return STATUS_INVALID_PARAMETER;
-    if(!a->Brightness.Available)return STATUS_SUCCESS;
-    NTSTATUS status=lock(a);if(!NT_SUCCESS(status))return status;
-    status=a->Brightness.Stopping?STATUS_DEVICE_NOT_READY:
-        result_status(tg_aula_dsi_set(&a->Brightness.Dsi,
-            active?(a->Brightness.Requested*255u+50u)/100u:0));
-    unlock(a);return status;
+    UNREFERENCED_PARAMETER(active);
+    return a?STATUS_SUCCESS:STATUS_INVALID_PARAMETER;
 }
 
 static VOID reference(PVOID context){TG_GPU_ADAPTER*a=context;InterlockedIncrement(&a->Brightness.References);}
@@ -131,10 +67,8 @@ static NTSTATUS get(PVOID context,PUCHAR value)
     PAGED_CODE();
     if(!a||!value)return STATUS_INVALID_PARAMETER;
     NTSTATUS status=lock(a);if(!NT_SUCCESS(status))return status;
-    if(!a->Brightness.Available||a->Brightness.Stopping)status=STATUS_DEVICE_NOT_READY;
-    else if(!a->Panel.TargetActive)*value=a->Brightness.Requested;
-    else if(!a->Brightness.Dsi.applied_valid)status=STATUS_DEVICE_HARDWARE_ERROR;
-    else *value=(UCHAR)((a->Brightness.Dsi.applied_duty*100u+127u)/255u);
+    status=(!a->Brightness.Available||a->Brightness.Stopping)?STATUS_DEVICE_NOT_READY:
+        TgGpuSwitchFanBrightnessGet(value);
     unlock(a);return status;
 }
 static NTSTATUS set(PVOID context,UCHAR value)
@@ -143,9 +77,8 @@ static NTSTATUS set(PVOID context,UCHAR value)
     PAGED_CODE();
     if(!a||value>100)return STATUS_INVALID_PARAMETER;
     NTSTATUS status=lock(a);if(!NT_SUCCESS(status))return status;
-    if(!a->Brightness.Available||a->Brightness.Stopping)status=STATUS_DEVICE_NOT_READY;
-    else if(a->Panel.TargetActive)status=result_status(tg_aula_dsi_set(&a->Brightness.Dsi,(value*255u+50u)/100u));
-    if(NT_SUCCESS(status)){a->Brightness.Requested=value;a->Brightness.RequestedValid=TRUE;}
+    status=(!a->Brightness.Available||a->Brightness.Stopping)?STATUS_DEVICE_NOT_READY:
+        TgGpuSwitchFanBrightnessSet(value);
     unlock(a);return status;
 }
 
@@ -160,11 +93,15 @@ NTSTATUS TgGpuBrightnessQuery(TG_GPU_ADAPTER *a,PQUERY_INTERFACE query)
        query->Version!=DXGK_BRIGHTNESS_INTERFACE_VERSION_1)return STATUS_NOT_SUPPORTED;
     if(query->Size<sizeof(DXGK_BRIGHTNESS_INTERFACE))return STATUS_BUFFER_TOO_SMALL;
     if(!query->Interface)return STATUS_INVALID_PARAMETER;
-    if(!a->Resources.AulaBrightness || !a->Panel.ChildReported ||
+    if(!a->Panel.ChildReported ||
        (query->DeviceUid!=a->Panel.Boot.TargetId && query->DeviceUid!=DISPLAY_ADAPTER_HW_ID))
         return STATUS_NOT_SUPPORTED;
     NTSTATUS status=lock(a);if(!NT_SUCCESS(status))return status;
-    if(!a->Brightness.Available||a->Brightness.Stopping)status=STATUS_DEVICE_NOT_READY;
+    // switchfan may start after the display adapter: probe again here, under
+    // the gate so that a concurrent stop is never undone.
+    if(!a->Brightness.Available && !a->Brightness.Stopping && TgGpuSwitchFanBrightnessBoard(a))
+        (VOID)probe(a);
+    if(!a->Brightness.Available)status=STATUS_NOT_SUPPORTED;
     else {
         DXGK_BRIGHTNESS_INTERFACE value={.Size=sizeof(value),.Version=DXGK_BRIGHTNESS_INTERFACE_VERSION_1,
             .Context=a,.InterfaceReference=reference,.InterfaceDereference=dereference,

@@ -15,7 +15,7 @@
   実機未確認。Aula 専用の設計変更はまだ無い。
 
 ## Erista 内の Aula コード
-- `platform/aula_dsi.*` と有機EL輝度は ruje 版の共通ツリー由来。SoC/ボードIDで実行時に判定し、Erista では有効にならない。削除していない。
+- Erista 専用化のため `platform/aula_dsi.*` と有機EL輝度は削除した。明るさは SwitchFan(`\Device\SwitchBacklight`)経由。テストは `tests/test_brightness.c`(ホスト)。
 
 ## 未対応
 - ruje0504-2/mesa-switch-woa の `tegra-x1-wddm`(`6ce0293`)と W4T の GPU ドライバの差分は未移植

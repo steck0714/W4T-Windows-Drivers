@@ -61,12 +61,12 @@ static void reset(void)
     for(unsigned i=0;i<sizeof(m.edid);++i)m.edid[i]=(uint8_t)(i*7+i/128);
     for(unsigned i=0;i<sizeof(m.dpcd);++i)m.dpcd[i]=(uint8_t)(i^0xa5);
 }
-static void open_aux(void){assert(tg_dpaux_open(&a,&io,false)==TG_AUX_OK);assert(a.owned&&a.ready);assert(m.regs[TG_AUX_PAD]==0xa50024c2&&m.regs[TG_AUX_SPARE]==0x52);assert(m.regs[TG_AUX_HPD_CONFIG]==(250u|(2000u<<16))&&m.regs[TG_AUX_HPD_IRQ_CONFIG]==250);}
+static void open_aux(void){assert(tg_dpaux_open(&a,&io)==TG_AUX_OK);assert(a.owned&&a.ready);assert(m.regs[TG_AUX_PAD]==0xa50024c2&&m.regs[TG_AUX_SPARE]==0x52);assert(m.regs[TG_AUX_HPD_CONFIG]==(250u|(2000u<<16))&&m.regs[TG_AUX_HPD_IRQ_CONFIG]==250);}
 static void close_aux(void){assert(tg_dpaux_close(&a)==TG_AUX_OK);assert(!a.owned&&!a.ready);assert(m.regs[TG_AUX_PAD]==0xa500c001&&m.regs[TG_AUX_SPARE]==0x53&&m.regs[TG_AUX_CONTROL]==0x200&&m.regs[TG_AUX_ADDRESS]==0x45);assert(m.regs[TG_AUX_HPD_CONFIG]==0x12345678&&m.regs[TG_AUX_HPD_IRQ_CONFIG]==0x55);}
 #ifndef TEST_DPAUX_MODEL_ONLY
 int main(void)
 {
-    uint8_t b[132],v[40];reset();assert(tg_dpaux_open(&a,&io,true)==TG_AUX_OK&&m.regs[TG_AUX_PAD]==0xa50023a2);close_aux();
+    uint8_t b[132],v[40];reset();assert(tg_dpaux_open(&a,&io)==TG_AUX_OK&&m.regs[TG_AUX_PAD]==0xa50024c2);close_aux();
     reset();open_aux();assert(tg_dpaux_read(&a,0x123,b,40)==TG_AUX_OK);assert(!memcmp(b,m.dpcd+0x123,40));
     memset(v,0x3a,sizeof(v));assert(tg_dpaux_write(&a,0x220,v,40)==TG_AUX_OK);assert(!memcmp(v,m.dpcd+0x220,40));close_aux();
     for(unsigned block=0;block<4;++block){reset();open_aux();memset(b,0xe5,sizeof(b));assert(tg_dpaux_edid_block(&a,block,b+2)==TG_AUX_OK);assert(b[0]==0xe5&&b[1]==0xe5&&b[130]==0xe5&&b[131]==0xe5);assert(!memcmp(b+2,m.edid+block*128,128));assert(!a.mot&&!a.segment&&!m.segment);close_aux();}
@@ -80,14 +80,14 @@ int main(void)
     reset();open_aux();m.busy=1;assert(tg_dpaux_read(&a,0,b,1)==TG_AUX_TIMEOUT&&a.pending&&m.requests==1&&m.time==1000000);assert(tg_dpaux_write(&a,0,v,1)==TG_AUX_BUSY&&m.requests==1);assert(tg_dpaux_close(&a)==TG_AUX_TIMEOUT&&a.owned);m.busy=0;close_aux();
     reset();open_aux();m.cancel=1;assert(tg_dpaux_read(&a,0,b,1)==TG_AUX_CANCELLED&&!m.requests);close_aux();
     reset();open_aux();m.unplug_at=2;assert(tg_dpaux_edid_block(&a,0,b)==TG_AUX_UNPLUGGED);assert(!a.mot&&!a.pending);close_aux();
-    reset();m.regs[TG_AUX_CONTROL]|=TG_AUX_PENDING;m.busy=1;assert(tg_dpaux_open(&a,&io,false)==TG_AUX_BUSY&&!a.owned&&!m.writes);
-    reset();m.regs[TG_AUX_INTR_ENABLE]=1;assert(tg_dpaux_open(&a,&io,false)==TG_AUX_BUSY&&!m.writes);
+    reset();m.regs[TG_AUX_CONTROL]|=TG_AUX_PENDING;m.busy=1;assert(tg_dpaux_open(&a,&io)==TG_AUX_BUSY&&!a.owned&&!m.writes);
+    reset();m.regs[TG_AUX_INTR_ENABLE]=1;assert(tg_dpaux_open(&a,&io)==TG_AUX_BUSY&&!m.writes);
     reset();open_aux();unsigned before=m.ops;assert(tg_dpaux_read(&a,0xfffff,b,2)==TG_AUX_INVALID&&m.ops==before);assert(tg_dpaux_edid_block(&a,256,b)==TG_AUX_INVALID&&m.ops==before);close_aux();
     /* Every read/write failure in acquisition, E-DDC segment+MOT data+STOP,
      * and restoration, before and after a write's side effect. */
     reset();open_aux();assert(tg_dpaux_edid_block(&a,3,b)==TG_AUX_OK);close_aux();unsigned steps=m.ops,controls=0;
     for(unsigned effect=0;effect<2;++effect)for(unsigned f=1;f<=steps;++f){
-        reset();m.fail_at=f;m.after=effect;enum tg_dpaux_result r=tg_dpaux_open(&a,&io,false);
+        reset();m.fail_at=f;m.after=effect;enum tg_dpaux_result r=tg_dpaux_open(&a,&io);
         if(r==TG_AUX_OK)r=tg_dpaux_edid_block(&a,3,b);
         if(r==TG_AUX_OK)r=tg_dpaux_close(&a);
         assert(r!=TG_AUX_OK);m.fail_at=0;

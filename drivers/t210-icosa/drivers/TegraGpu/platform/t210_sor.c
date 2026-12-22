@@ -25,11 +25,10 @@
 #define S_PAD 0x5cu
 #define S_SPARE 0x60u
 #define S_PATTERN 0x6du
-#define S_PLL4_B01 0x72u
-#define S_PAD2_B01 0x73u
 
 static const uint32_t regs[]={S_CLK,S_PLL0,S_PLL1,S_PLL2,S_PLL3,S_LVDS,S_XBAR,S_POLARITY,
-    S_LINK,S_CURRENT,S_PRE,S_POST,S_PAD,S_SPARE,S_PATTERN,0x58,S_PLL4_B01,S_PAD2_B01};
+    S_LINK,S_CURRENT,S_PRE,S_POST,S_PAD,S_SPARE,S_PATTERN,0x58};
+#define SAVED_COUNT (sizeof(regs)/sizeof(regs[0]))
 static bool rd(struct tg_sor *s,uint32_t r,uint32_t *v)
 {if(s->io.read32(s->io.context,r,v))return true;s->error=TG_SOR_IO_ERROR;return false;}
 static bool wr(struct tg_sor *s,uint32_t r,uint32_t v)
@@ -73,14 +72,8 @@ static bool lanes(struct tg_sor *s,unsigned n,bool up)
 }
 static bool prods(struct tg_sor *s)
 {
-    if(s->board==TG_DP_ICOSA) {
-        if(!update(s,S_PLL0,0x0f000f10,0x01000310)||
-           !update(s,S_PLL1,0x03f00100,0x00400100)||!update(s,S_PLL3,0x2000,0x2000))return false;
-    }else {
-        if(!update(s,S_PLL0,0x000f0000,0x00050000)||
-           !update(s,S_PLL1,0x00f00100,0x00400100)||!update(s,S_PAD,0x2000,0x2000)||
-           !update(s,S_PLL4_B01,0x00400000,0)||!update(s,S_PAD2_B01,0xff000000,0x34000000))return false;
-    }
+    if(!update(s,S_PLL0,0x0f000f10,0x01000310)||
+       !update(s,S_PLL1,0x03f00100,0x00400100)||!update(s,S_PLL3,0x2000,0x2000))return false;
     return update(s,S_CLK,3,3)&&wr(s,S_LVDS,0)&&update(s,S_SPARE,7,5)&&
         update(s,0x58,1u<<28,1u<<28); /* external panel, macro clock, idle until attach */
 }
@@ -114,13 +107,12 @@ static bool power_up(struct tg_sor *s)
 enum tg_sor_result tg_sor_open(struct tg_sor *s,const struct tg_sor_io *io,unsigned board)
 {
     if(!s||!io||!io->read32||!io->write32||!io->pad_power||!io->link_spread||!io->link_clock||!io->now_us||!io->delay_us||
-       (board!=TG_DP_ICOSA&&board!=TG_DP_IOWA&&board!=TG_DP_AULA))return TG_SOR_INVALID;
+       board!=TG_DP_ICOSA)return TG_SOR_INVALID;
     if(s->owned)return TG_SOR_BUSY;s->io=*io;s->board=board;s->error=TG_SOR_OK;
     uint32_t test,link,pll,padctl;
     if(!rd(s,S_TEST,&test)||!rd(s,S_LINK,&link)||!rd(s,S_PLL0,&pll)||!rd(s,S_PAD,&padctl))return s->error;
     if((test&(1u<<10))||(link&1)||(padctl&15)||(pll&5)!=5)return TG_SOR_BUSY;
-    unsigned count=board==TG_DP_ICOSA?16:18;
-    for(unsigned i=0;i<count;++i)if(!rd(s,regs[i],&s->saved[i]))return s->error;
+    for(unsigned i=0;i<SAVED_COUNT;++i)if(!rd(s,regs[i],&s->saved[i]))return s->error;
     /* Calibration/pad power waits for configure's negotiated link clock.
      * This follows prepare_pad: rate, common PROD, calibration, power-up. */
     s->owned=s->ready=true;return TG_SOR_OK;
@@ -128,8 +120,7 @@ enum tg_sor_result tg_sor_open(struct tg_sor *s,const struct tg_sor_io *io,unsig
 bool tg_sor_configure(void *context,unsigned rate,unsigned n,bool enhanced,bool spread)
 {
     struct tg_sor *s=context;uint32_t test;
-    if(!s||!s->ready||(rate!=6&&rate!=10&&rate!=20)||(n!=1&&n!=2&&n!=4)||
-       (s->board!=TG_DP_AULA&&n>2)){if(s)s->error=TG_SOR_INVALID;return false;}
+    if(!s||!s->ready||(rate!=6&&rate!=10&&rate!=20)||(n!=1&&n!=2)){if(s)s->error=TG_SOR_INVALID;return false;}
     if(!rd(s,S_TEST,&test))return false;
     if(test&(1u<<10)){s->error=TG_SOR_BUSY;return false;}
     s->dirty=true;
@@ -145,7 +136,6 @@ bool tg_sor_configure(void *context,unsigned rate,unsigned n,bool enhanced,bool 
         if(!update(s,S_XBAR,0x1ffffu,(2u<<2)|(1u<<5)|(3u<<11)|(4u<<14))||!wr(s,S_POLARITY,0))return false;
         s->powered=true;
     }
-    if(s->board!=TG_DP_ICOSA&&!update(s,S_PAD,rate==20?0x2000:0x1000,rate==20?0x2000:0x1000))return false;
     if(!lanes(s,n,true)||!update(s,S_LINK,1u<<14,enhanced?1u<<14:0))return false;
     if(!s->io.link_clock(s->io.context,true)){s->error=TG_SOR_IO_ERROR;return false;}
     uint32_t bits;if(!rd(s,S_PAD,&bits)||!update(s,S_PAD,15u<<4,(bits&15)<<4))return false;
@@ -155,14 +145,14 @@ bool tg_sor_configure(void *context,unsigned rate,unsigned n,bool enhanced,bool 
 bool tg_sor_pattern(void *context,unsigned p,unsigned n)
 {
     struct tg_sor *s=context;
-    if(!s||!s->owned||p>3||(n!=1&&n!=2&&n!=4)||(s->board!=TG_DP_AULA&&n>2)){if(s)s->error=TG_SOR_INVALID;return false;}
+    if(!s||!s->owned||p>3||(n!=1&&n!=2)){if(s)s->error=TG_SOR_INVALID;return false;}
     uint32_t value=0;for(unsigned i=0;i<n;++i)value|=(0x40u|(p?0:0x10u)|p)<<(i*8);
     return wr(s,S_PATTERN,value);
 }
 bool tg_sor_drive(void *context,const struct tg_dp_drive *cfg,unsigned n)
 {
     struct tg_sor *s=context;static const unsigned shift[]={0,8,16,24};
-    if(!s||!s->ready||!s->powered||!cfg||n!=s->lanes||(n!=1&&n!=2&&n!=4)){if(s)s->error=TG_SOR_INVALID;return false;}
+    if(!s||!s->ready||!s->powered||!cfg||n!=s->lanes||(n!=1&&n!=2)){if(s)s->error=TG_SOR_INVALID;return false;}
     unsigned pu=0;
     for(unsigned i=0;i<n;++i) {
         uint32_t mask=255u<<shift[i];
@@ -185,8 +175,7 @@ enum tg_sor_result tg_sor_close(struct tg_sor *s)
     if(!update(s,S_PLL0,5,5)||!update(s,S_PLL2,(1u<<17)|(1u<<24),(1u<<17)|(1u<<24)))return s->error;
     delay(s,25);if(!update(s,S_PLL2,1u<<22,1u<<22)||!update(s,S_PAD,1u<<23,1u<<23))return s->error;
     delay(s,70);if(!pad(s,false))return s->error;delay(s,70);
-    unsigned count=s->board==TG_DP_ICOSA?16:18;
-    for(unsigned i=0;i<count;++i) {
+    for(unsigned i=0;i<SAVED_COUNT;++i) {
         uint32_t mask=regs[i]==S_PLL1?~(1u<<15):UINT32_MAX;
         if(!update(s,regs[i],mask,s->saved[i]))return s->error;
     }

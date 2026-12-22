@@ -3,13 +3,10 @@
 #define TG_PANEL_BRIGHTNESS_H
 #include <ntddk.h>
 #include <dispmprt.h>
-#include "../platform/aula_dsi.h"
 typedef struct {
     KMUTEX Gate; // initialized in AddDevice, never cleared by PanelStart
     volatile LONG References;
-    struct tg_aula_dsi Dsi;
-    BOOLEAN Stopping,Available,RequestedValid;
-    UCHAR Requested;
+    BOOLEAN Stopping,Available; // switchfan.sys owns the Erista backlight
 } TG_GPU_BRIGHTNESS;
 struct _TG_GPU_ADAPTER;
 NTSTATUS TgGpuBrightnessStart(struct _TG_GPU_ADAPTER *);

@@ -3,8 +3,8 @@
 #define TG_T210_DP_LINK_H
 #include "t210_dpaux.h"
 
-/* Values match the Battery dock-status v1 board field. Hoag=1 has no DP. */
-enum tg_dp_board { TG_DP_ICOSA=0,TG_DP_IOWA=2,TG_DP_AULA=3 };
+/* Value matches the Battery dock-status v1 board field. Erista only. */
+enum tg_dp_board { TG_DP_ICOSA=0 };
 struct tg_dp_drive { uint8_t current,pre,post,tx_pu; };
 bool tg_dp_drive_config(unsigned board,unsigned vs,unsigned pe,unsigned pc,struct tg_dp_drive *);
 struct tg_dp_link_io {

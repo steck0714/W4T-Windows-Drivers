@@ -30,12 +30,11 @@ enum tg_dpaux_result tg_dpaux_hpd(struct tg_dpaux *a,bool *connected)
     if(!rd(a,TG_AUX_STATUS,&status))return TG_AUX_IO_ERROR;
     *connected=(status&TG_AUX_HPD)!=0;return TG_AUX_OK;
 }
-enum tg_dpaux_result tg_dpaux_open(struct tg_dpaux *a,const struct tg_dpaux_io *io,
-                                   bool is_b01)
+enum tg_dpaux_result tg_dpaux_open(struct tg_dpaux *a,const struct tg_dpaux_io *io)
 {
     /* SoC DTS 3125ad611fe2bb8ad635db9e6b239d96d32652cb:
-     * tegra210-prods vs tegra210b01-soc-prods, prod_c_dpaux_dp. */
-    const uint32_t mask=0x37fe,value=is_b01?0x23a2:0x24c2;
+     * tegra210-prods, prod_c_dpaux_dp (Erista). */
+    const uint32_t mask=0x37fe,value=0x24c2;
     if(!a||!io||!io->read32||!io->write32||!io->now_us||!io->delay_us)return TG_AUX_INVALID;
     if(a->owned)return TG_AUX_BUSY;
     a->io=*io;uint32_t ctl,stat,intr;

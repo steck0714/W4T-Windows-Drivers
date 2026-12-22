@@ -143,11 +143,10 @@ subprocess.run([args.cc, "-std=c11", "-O2", "-Wall", "-Wextra", "-Werror",
                 str(root / "platform/t210_dc.c"), str(root / "tests/test_dc_portrait.c"),
                 "-o", str(dc_test)], check=True)
 subprocess.run([str(dc_test.resolve())], check=True)
-dsi_test=args.out / "test-aula-dsi"
-subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
-                str(root / "platform/aula_dsi.c"),str(root / "tests/test_aula_dsi.c"),
-                "-o",str(dsi_test)],check=True)
-subprocess.run([str(dsi_test.resolve())],check=True)
+brightness_test=args.out / "test-brightness-host"
+subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",f"-I{root / 'tests/brightness_host'}",
+                str(root / "tests/test_brightness.c"),"-o",str(brightness_test)],check=True)
+subprocess.run([str(brightness_test.resolve())],check=True)
 dpaux_test=args.out / "test-dpaux"
 subprocess.run([args.cc,"-std=c11","-O2","-Wall","-Wextra","-Werror",
                 str(root / "platform/t210_dpaux.c"),str(root / "tests/test_dpaux.c"),
@@ -347,8 +346,8 @@ flags = ["--target=aarch64-pc-windows-msvc", "/nologo", "/c", "/kernel",
 objects = []
 for source in [*core, power, clock, *nvdec_core, root / "platform/t210_nvdec.c",
                root / "windows/nvdec_backend.c", root / "windows/nvdec_adapter.c",
-               root / "platform/t210_dc.c", root / "platform/aula_dsi.c", root / "platform/t210_dpaux.c", root / "platform/t210_dp_link.c", root / "platform/t210_sor.c", root / "platform/t210_dock_clock.c", root / "platform/t210_dp_video.c", root / "windows/resources.c",
-               root / "windows/panel_brightness.c", root / "windows/dock_request.c", root / "windows/dock.c", root / "windows/dock_modes.c",
+               root / "platform/t210_dc.c", root / "platform/t210_dpaux.c", root / "platform/t210_dp_link.c", root / "platform/t210_sor.c", root / "platform/t210_dock_clock.c", root / "platform/t210_dp_video.c", root / "windows/resources.c",
+               root / "windows/panel_brightness.c", root / "windows/switchfan_brightness.c", root / "windows/dock_request.c", root / "windows/dock.c", root / "windows/dock_modes.c",
                root / "windows/panel.c", root / "windows/panel_vidpn.c",
                root / "windows/panel_scanout.c",
                root / "windows/private_memory.c", root / "windows/nvdec_memory.c", root / "windows/paging.c",
@@ -463,16 +462,6 @@ if args.windows_tests:
                     f"/out:{args.out / 'test-panel-scanout.exe'}", *map(str, scanout_models),
                     str(args.out / "t210_dc.obj"), str(inactive_dock), str(args.out / "dock_modes.obj"),
                     str(args.out / "t210_dp_video.obj"), str(sdk_lib)], check=True)
-    brightness_models=[]
-    for source in [root / "tests/test_brightness_windows.c",root / "windows/panel_brightness.c"]:
-        obj=args.out / (source.stem + "_model.obj")
-        subprocess.run([args.clang_cl,*flags,"/DRELOCATABLE_USER_SHARED_DATA",
-                        "/clang:-funwind-tables",f"/Fo{obj}","--",str(source)],check=True)
-        brightness_models.append(obj)
-    subprocess.run([args.link,"/nologo","/machine:arm64","/subsystem:console,10.0",
-                    "/entry:start","/include:_load_config_used","/nodefaultlib","/release","/opt:ref","/timestamp:0",
-                    f"/out:{args.out / 'test-brightness.exe'}",*map(str,brightness_models),
-                    str(args.out / "aula_dsi.obj"),str(sdk_lib)],check=True)
     hardware_test=args.out / "test_hardware_windows.obj"
     subprocess.run([args.clang_cl,*flags,"/clang:-funwind-tables",f"/Fo{hardware_test}","--",
                     str(root / "tests/test_hardware_windows.c")],check=True)

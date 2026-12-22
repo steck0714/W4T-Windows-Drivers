@@ -54,7 +54,7 @@ static bool exercise(unsigned board){
  if(tg_dock_clock_start(&s,&io,board)!=TG_DOCK_CLOCK_OK)return false;
  assert(R(1,0x38)&B(19));assert(!(R(0,4)&B(26))&&!(R(0,0x28c)&B(23))&&!(R(0,0x2a4)&B(15)));
  assert((R(0,0x4b8)&0x00f8ffff)==((1u<<19)|(30<<8)|1));
- assert((R(0,0x590)&0x00f8ffff)==((board==0?3u:5u)<<19|(board==0?28:42)<<8|1));
+ assert((R(0,0x590)&0x00f8ffff)==(3u<<19|28<<8|1));
  if(!tg_dock_clock_pad(&s,true)||!tg_dock_clock_spread(&s,true)||!tg_dock_clock_macro(&s,true))return false;
  assert(!(R(1,0x1bc)&B(28))&&R(0,0x598)&B(30));
  if(!tg_dock_clock_macro(&s,false)||!tg_dock_clock_pad(&s,false))return false;
@@ -62,23 +62,23 @@ static bool exercise(unsigned board){
 }
 int main(void){
  unsigned cases=0;
- for(unsigned board=0;board<4;++board)if(board!=1)for(unsigned power=0;power<2;++power){init(power);assert(exercise(board));restored();}
- init(false);R(0,0x28)=0x20003310;R(0,0x80)=B(30)|B(27)|(85<<10)|6;R(0,0x84)=3;R(0,0x30)=3;assert(exercise(2));restored();
+ for(unsigned board=0;board<1;++board)for(unsigned power=0;power<2;++power){init(power);assert(exercise(board));restored();}
+ init(false);R(0,0x28)=0x20003310;R(0,0x80)=B(30)|B(27)|(85<<10)|6;R(0,0x84)=3;R(0,0x30)=3;assert(exercise(0));restored();
  /* No write/ownership when a shared or live resource cannot be acquired. */
  for(unsigned f=0;f<8;++f){init(false);switch(f){case 0:R(1,0x38)&=~B(17);break;case 1:R(0,4)&=~B(26);break;case 2:R(0,0x28c)&=~B(23);break;case 3:R(0,0x2a4)&=~B(15);break;case 4:R(0,0x590)|=B(30);break;case 5:R(1,0x20)=1;break;case 6:R(0,0x50)=0;break;case 7:R(0,0x28)=0x20005555;break;}assert(tg_dock_clock_start(&s,&io,0)!=TG_DOCK_CLOCK_OK&&!m.writes&&!s.owned);}
- init(false);m.pll_stuck=true;assert(tg_dock_clock_start(&s,&io,2)==TG_DOCK_CLOCK_TIMEOUT&&s.owned);m.pll_stuck=false;assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
- init(false);m.pg_stuck=true;assert(tg_dock_clock_start(&s,&io,2)==TG_DOCK_CLOCK_TIMEOUT&&s.owned);assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_TIMEOUT&&s.owned);m.pg_stuck=false;R(1,0x30)&=~B(8);R(1,0x38)|=B(19);assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
- init(false);assert(tg_dock_clock_start(&s,&io,3)==TG_DOCK_CLOCK_OK);m.dpd_stuck=true;assert(!tg_dock_clock_pad(&s,true)&&s.owned);m.dpd_stuck=false;assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
+ init(false);m.pll_stuck=true;assert(tg_dock_clock_start(&s,&io,0)==TG_DOCK_CLOCK_TIMEOUT&&s.owned);m.pll_stuck=false;assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
+ init(false);m.pg_stuck=true;assert(tg_dock_clock_start(&s,&io,0)==TG_DOCK_CLOCK_TIMEOUT&&s.owned);assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_TIMEOUT&&s.owned);m.pg_stuck=false;R(1,0x30)&=~B(8);R(1,0x38)|=B(19);assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
+ init(false);assert(tg_dock_clock_start(&s,&io,0)==TG_DOCK_CLOCK_OK);m.dpd_stuck=true;assert(!tg_dock_clock_pad(&s,true)&&s.owned);m.dpd_stuck=false;assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
  init(false);assert(tg_dock_clock_start(&s,&io,0)==TG_DOCK_CLOCK_OK);m.flush_stuck=true;m.cancel=true;assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_TIMEOUT&&s.owned);m.flush_stuck=false;assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
  /* Once the short SLCG workaround retired, other engine votes are preserved. */
  init(false);assert(tg_dock_clock_start(&s,&io,0)==TG_DOCK_CLOCK_OK);R(0,0x18)|=B(12);R(0,0x280)|=B(7);m.old[0][0x18/4]|=B(12);m.old[0][0x280/4]|=B(7);assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();
- for(unsigned board=0;board<4;++board)if(board!=1){
+ for(unsigned board=0;board<1;++board){
   init(false);assert(exercise(board));unsigned count=m.ops;
   for(unsigned effect=0;effect<2;++effect)for(unsigned fail=1;fail<=count;++fail){
    init(false);m.fail=fail;m.effect=effect;assert(!exercise(board));m.fail=0;
    if(s.owned){assert(tg_dock_clock_stop(&s)==TG_DOCK_CLOCK_OK);restored();}else assert(!m.writes);++cases;
   }
  }
- printf("DP clocks: source T210/B01 PLLs, DISB-only power, shared DSI intact, DPD timing/readback, stop/timeout/retry, SLCG vote preservation and %u before/after I/O fault controls PASS (model)\n",cases);
+ printf("DP clocks: source T210 PLLs, DISB-only power, shared DSI intact, DPD timing/readback, stop/timeout/retry, SLCG vote preservation and %u before/after I/O fault controls PASS (model)\n",cases);
  return 0;
 }

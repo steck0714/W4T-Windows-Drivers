@@ -34,15 +34,15 @@ static void init(unsigned threshold){
  m.regs[0x13]=0;m.regs[0x16]=m.regs[0x21]=0;m.regs[0x17]|=5;m.regs[0x18]&=~(1u<<15);
  m.regs[0x4c]=0;m.regs[0x5c]=(1u<<23);memcpy(m.before,m.regs,sizeof(m.regs));
 }
-static void restored(unsigned b){
- const unsigned list[]={0x13,0x17,0x18,0x19,0x1a,0x1c,0x4a,0x4b,0x4c,0x4e,0x52,0x56,0x5c,0x60,0x6d,0x58,0x72,0x73};
- for(unsigned i=0;i<(b==0?16:18);++i)assert(m.regs[list[i]]==m.before[list[i]]);
+static void restored(void){
+ const unsigned list[]={0x13,0x17,0x18,0x19,0x1a,0x1c,0x4a,0x4b,0x4c,0x4e,0x52,0x56,0x5c,0x60,0x6d,0x58};
+ for(unsigned i=0;i<16;++i)assert(m.regs[list[i]]==m.before[list[i]]);
  assert(!sor.owned&&!sor.ready&&!m.pad&&!m.macro);
 }
 int main(void){
  struct tg_dp_drive levels[4];unsigned controls=0;
- for(unsigned b=0;b<4;++b)if(b!=1)for(unsigned threshold=0;threshold<=16;++threshold){
-  init(threshold);unsigned n=b==3?4:2;assert(tg_sor_open(&sor,&io,b)==TG_SOR_OK&&!m.writes);
+ for(unsigned b=0;b<1;++b)for(unsigned threshold=0;threshold<=16;++threshold){
+  init(threshold);unsigned n=2;assert(tg_sor_open(&sor,&io,b)==TG_SOR_OK&&!m.writes);
   assert(tg_sor_configure(&sor,20,n,true,true));assert(sor.powered&&m.pad&&m.spread&&sor.lanes==n);
   assert((m.regs[0x60]&7)==5&&(m.regs[0x58]&(1u<<28)));
   assert(((m.regs[0x18]>>9)&15)==(threshold?threshold-1:0));
@@ -54,23 +54,23 @@ int main(void){
   if(n==4)assert(((m.regs[0x4e]>>16)&255)==levels[2].current&&(m.regs[0x4e]>>24)==levels[3].current);
   assert(tg_sor_configure(&sor,6,2,true,true)&&sor.lanes==2); /* stop lanes before rate fallback */
   m.regs[0x16]=1u<<10;unsigned old=m.writes;assert(tg_sor_close(&sor)==TG_SOR_BUSY&&sor.owned&&m.writes==old);
-  m.regs[0x16]=0;m.cancel=true;assert(tg_sor_close(&sor)==TG_SOR_OK);restored(b);
+  m.regs[0x16]=0;m.cancel=true;assert(tg_sor_close(&sor)==TG_SOR_OK);restored();
  }
  init(7);assert(tg_sor_open(&sor,&io,1)==TG_SOR_INVALID&&!m.ops);
- for(unsigned which=0;which<4;++which){init(7);if(which==0)m.regs[0x16]=1u<<10;if(which==1)m.regs[0x4c]=1;if(which==2)m.regs[0x5c]|=1;if(which==3)m.regs[0x17]&=~1u;assert(tg_sor_open(&sor,&io,2)==TG_SOR_BUSY&&!sor.owned&&!m.writes);}
- init(7);assert(tg_sor_open(&sor,&io,2)==TG_SOR_OK);assert(!tg_sor_configure(&sor,20,4,true,false)&&!m.writes);assert(tg_sor_close(&sor)==TG_SOR_OK&&!m.writes);
- init(7);assert(tg_sor_open(&sor,&io,2)==TG_SOR_OK);m.sequence_stuck=1;
+ for(unsigned which=0;which<4;++which){init(7);if(which==0)m.regs[0x16]=1u<<10;if(which==1)m.regs[0x4c]=1;if(which==2)m.regs[0x5c]|=1;if(which==3)m.regs[0x17]&=~1u;assert(tg_sor_open(&sor,&io,0)==TG_SOR_BUSY&&!sor.owned&&!m.writes);}
+ init(7);assert(tg_sor_open(&sor,&io,0)==TG_SOR_OK);assert(!tg_sor_configure(&sor,20,4,true,false)&&!m.writes);assert(tg_sor_close(&sor)==TG_SOR_OK&&!m.writes);
+ init(7);assert(tg_sor_open(&sor,&io,0)==TG_SOR_OK);m.sequence_stuck=1;
  assert(!tg_sor_configure(&sor,20,2,true,false)&&sor.error==TG_SOR_TIMEOUT&&sor.owned&&sor.lanes_dirty);
- assert(tg_sor_close(&sor)==TG_SOR_TIMEOUT&&sor.owned);m.sequence_stuck=0;assert(tg_sor_close(&sor)==TG_SOR_OK);restored(2);
- init(7);assert(tg_sor_open(&sor,&io,3)==TG_SOR_OK);assert(tg_sor_configure(&sor,20,4,true,false));assert(tg_sor_close(&sor)==TG_SOR_OK);unsigned total=m.ops;
+ assert(tg_sor_close(&sor)==TG_SOR_TIMEOUT&&sor.owned);m.sequence_stuck=0;assert(tg_sor_close(&sor)==TG_SOR_OK);restored();
+ init(7);assert(tg_sor_open(&sor,&io,0)==TG_SOR_OK);assert(tg_sor_configure(&sor,20,2,true,false));assert(tg_sor_close(&sor)==TG_SOR_OK);unsigned total=m.ops;
  for(unsigned e=0;e<2;++e)for(unsigned f=1;f<=total;++f){
-  init(7);m.fail_at=f;m.effect=e;enum tg_sor_result r=tg_sor_open(&sor,&io,3);
-  if(r==TG_SOR_OK&&!tg_sor_configure(&sor,20,4,true,false))r=sor.error;
+  init(7);m.fail_at=f;m.effect=e;enum tg_sor_result r=tg_sor_open(&sor,&io,0);
+  if(r==TG_SOR_OK&&!tg_sor_configure(&sor,20,2,true,false))r=sor.error;
   if(r==TG_SOR_OK)r=tg_sor_close(&sor);
   assert(r!=TG_SOR_OK);m.fail_at=0;
-  if(sor.owned){assert(tg_sor_close(&sor)==TG_SOR_OK);restored(3);}else assert(!m.writes);
+  if(sor.owned){assert(tg_sor_close(&sor)==TG_SOR_OK);restored();}else assert(!m.writes);
   ++controls;
  }
- printf("SOR1: real PROD values/term comparator, 51 board/calibration cases, physical lane mapping, pattern/drive, fallback, live-owner rejection, sequencer timeout and %u partial I/O faults PASS (model)\n",controls);
+ printf("SOR1: real PROD values/term comparator, 17 Erista calibration cases, physical lane mapping, pattern/drive, fallback, live-owner rejection, sequencer timeout and %u partial I/O faults PASS (model)\n",controls);
  return 0;
 }

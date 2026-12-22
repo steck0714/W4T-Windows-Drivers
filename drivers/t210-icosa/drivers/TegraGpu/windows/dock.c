@@ -258,7 +258,7 @@ static NTSTATUS open_port(TG_GPU_DOCK *d)
     enum tg_dock_clock_result cr=tg_dock_clock_start(&d->Clock,&clock,d->Adapter->Resources.DockBoard);
     unlock(&d->Adapter->Queue.DispatchGate);if(cr!=TG_DOCK_CLOCK_OK)return STATUS_IO_DEVICE_ERROR;
     const struct tg_dpaux_io aux={d,aux_read,aux_write,now_us,delay_us,cancelled};
-    return tg_dpaux_open(&d->Aux,&aux,d->Adapter->Resources.DockBoard!=TG_DP_ICOSA)==TG_AUX_OK?
+    return tg_dpaux_open(&d->Aux,&aux)==TG_AUX_OK?
         STATUS_SUCCESS:STATUS_IO_DEVICE_ERROR;
 }
 static NTSTATUS discover(TG_GPU_DOCK *d)
@@ -323,7 +323,7 @@ static VOID poll_port(TG_GPU_DOCK *d)
     const TG_DOCK_STATUS *b=&d->BatteryReply;
     BOOLEAN valid=d->LastStatus==STATUS_SUCCESS&&b->Version==1&&b->Board==d->Adapter->Resources.DockBoard&&
         !b->Reserved&&(b->Flags&3)==3&&b->SampleAgeMs<=2000&&
-        (b->Lanes==1||b->Lanes==2||(b->Lanes==4&&b->Board==TG_DP_AULA));
+        (b->Lanes==1||b->Lanes==2);
     if(!valid||b->Epoch!=d->Epoch||b->Lanes!=d->Lanes) {
         cache_disconnected(d);d->LastStatus=retire(d);if(owned(d))return;
         if(!valid) {
