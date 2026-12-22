@@ -6,18 +6,18 @@
   {
    "path": "SwitchWOA-Test.cer",
    "size": 804,
-   "sha256": "ae8c3b76d441fc42216dee6b25dbf6b2126727152bffb47cbc1870b51974c47c"
+   "sha256": "060d7a40cd72dfc218439171efa98822466fa0b0c602e31b1eb5373aff1e0975"
   },
   {
    "path": "drivers/Switch-Audio/switchaudio.cat",
    "size": 2443,
-   "sha256": "8f77b15f6cc9a7c8b0924a17cf1ea96f0394d8a2c888366e08d746fc17df08b9"
+   "sha256": "d770044e60d9630cea0b593ce94038e0cd77007e6c4862baabc8f67e13ec79a1"
   },
   {
    "path": "drivers/Switch-Audio/switchaudio.inf",
    "size": 3221,
-   "sha256": "1ddd58d4e6393c77babed064cee1a4e08ddfcde4530eaa32a7d6607942fa0731",
-   "driver_ver": "12/22/2026,1.1.3.117",
+   "sha256": "20c2096bca4e5af7b257d81b4f576c9588377f299165ea0b1ed2309a36a537fa",
+   "driver_ver": "12/22/2026,1.1.3.118",
    "hardware_ids": [
     "ACPI\\SWOA0C01"
    ]
@@ -25,18 +25,18 @@
   {
    "path": "drivers/Switch-Audio/switchaudio.sys",
    "size": 40360,
-   "sha256": "866b84009f70d6e495001e7e809a333998c6d764b9d9022b897f0c7bd7dd722b"
+   "sha256": "d6a95c78baba70601cbed221fd76d72ac97e996998ef823972e667a63fb064ac"
   },
   {
    "path": "drivers/Switch-Battery/switchbattery.cat",
    "size": 2459,
-   "sha256": "19d0f8cf0cdd2765c2507ad0148d9616d07fef1819e677e08d90ad8f9f5d85f1"
+   "sha256": "afe07106518915e1a2f9d17d0c14bedb97ff3413e89d7a2a253caa4e02025ef9"
   },
   {
    "path": "drivers/Switch-Battery/switchbattery.inf",
    "size": 1182,
-   "sha256": "02315b65b81b29a4c66249745462f39e3c1ef784049c9ccadd8012b981b1745e",
-   "driver_ver": "12/22/2026,1.0.0.127",
+   "sha256": "4482701a581deca97cc815af54a867ccf29460490c518ec207af0eaa6a7a14eb",
+   "driver_ver": "12/22/2026,1.0.0.128",
    "hardware_ids": [
     "ACPI\\SWOA0301"
    ]
@@ -44,18 +44,18 @@
   {
    "path": "drivers/Switch-Battery/switchbattery.sys",
    "size": 37288,
-   "sha256": "4f4d839f62b6ed0b117e2f127bfa8435ee76baebee0a79e54880f0ef79cc75c6"
+   "sha256": "460d8b6cdbbd0ee43ddf3aef3430fb757f9508ff8fb53f496131c74d8087089a"
   },
   {
    "path": "drivers/Switch-Bluetooth/switchbt.cat",
    "size": 2419,
-   "sha256": "9a8f148ca4f0e2bda8db76dc02cbb2ce5fc97fa1922000baaa7f6d54f98af96a"
+   "sha256": "6a5ccd1c7a5f1c6780c4ec274e06c13509ff97140d6d318c15206118c99aa667"
   },
   {
    "path": "drivers/Switch-Bluetooth/switchbt.inf",
    "size": 1115,
-   "sha256": "177979e3e58348e845f164e667dde934f999471a72ab3fc835e82642b6708dd5",
-   "driver_ver": "12/22/2026,1.0.0.136",
+   "sha256": "7bad8286605e43983221a48bfe10f277b0c4231b158adf27ebe6a5d85089f0b6",
+   "driver_ver": "12/22/2026,1.0.0.137",
    "hardware_ids": [
     "ACPI\\SWOA0B01"
    ]
@@ -63,18 +63,18 @@
   {
    "path": "drivers/Switch-Bluetooth/switchbt.sys",
    "size": 42408,
-   "sha256": "b466314696dfeb433937a4def7f7b2ec4a88612ed98f1b52e3b955553b5ac68d"
+   "sha256": "8a070a5bc2f8f30ac3d4ff389be1c3423931eff39c9ad84f1e97f60870864f3e"
   },
   {
    "path": "drivers/Switch-CpuClock/switchcpu.cat",
    "size": 2427,
-   "sha256": "ac781975aa8ac6a9ec95cb5ef510fb9df8f25edbbd767a55ccb574397bd65bf0"
+   "sha256": "43b936b7de80d62bbc10fece9c8483a8719622aeac33de6653dc26975bb76081"
   },
   {
    "path": "drivers/Switch-CpuClock/switchcpu.inf",
    "size": 1408,
-   "sha256": "5c7ca31791e7524e5721eaa2f0bd857f83025b7cbb2c6eed5e77627e6895ee05",
-   "driver_ver": "12/22/2026,1.0.0.123",
+   "sha256": "ed0a54575812388f01f15fc83b4d373152d42265344ff1fa0d0df9cb44a54a7d",
+   "driver_ver": "12/22/2026,1.0.0.124",
    "hardware_ids": [
     "ACPI\\SWOA0701"
    ]
@@ -82,18 +82,18 @@
   {
    "path": "drivers/Switch-CpuClock/switchcpu.sys",
    "size": 30120,
-   "sha256": "62d7f495905965683bc9669ec325a745cd34869f80d9c2f78886bd023c438ac8"
+   "sha256": "c741ad98a41631b9889aa4316c17c021a85ac5d1f84a4200d4a85369f56fde6c"
   },
   {
    "path": "drivers/Switch-Display/switchdisplay.cat",
    "size": 2459,
-   "sha256": "466770c3246b275046adf327d6b1035a97f1d5346d5f400884180a03df1b1206"
+   "sha256": "ae0ad599a12c46a0e855df6c44884fc70e4a97aec36744665b063f60d2bc1df6"
   },
   {
    "path": "drivers/Switch-Display/switchdisplay.inf",
    "size": 1378,
-   "sha256": "116f7b4d2e6518b206ac0d30c633d2b063657257277a0d0c413b34fd3f54c2df",
-   "driver_ver": "12/22/2026,1.13.47.117",
+   "sha256": "1c35903d942072c82b19b69339d34532fed652246cf52e3eea041300bfb4561b",
+   "driver_ver": "12/22/2026,1.13.47.118",
    "hardware_ids": [
     "ACPI\\SWOA0E01"
    ]
@@ -101,18 +101,18 @@
   {
    "path": "drivers/Switch-Display/switchdisplay.sys",
    "size": 164264,
-   "sha256": "90c97fcebc4894e07f3c850fffde21c407cf81ae58e079df9c89fd99a043775d"
+   "sha256": "2b2d9e764d5bf329c4b4a75efd2af051734b5bbe3bce58d74918ea2306f5243e"
   },
   {
    "path": "drivers/Switch-Fan/switchfan.cat",
    "size": 2427,
-   "sha256": "87d03c97c188da08ebd9afabd5217926ad05254feeaf75600036c306ef925f42"
+   "sha256": "7f27d9a5e770291fd7d468d1dbdb4fa2c6aaa5f671b95bd1d5c9316d63c8388a"
   },
   {
    "path": "drivers/Switch-Fan/switchfan.inf",
    "size": 1377,
-   "sha256": "7ab4dd83e8243da022c144f93d59caa705d215f3600041131cab41a70ef491d7",
-   "driver_ver": "12/22/2026,1.0.0.122",
+   "sha256": "4018204edb7e4a4ce8608ed7b5d1c7eb241647fd18c6db1e932969cbf2d48de1",
+   "driver_ver": "12/22/2026,1.0.0.123",
    "hardware_ids": [
     "ACPI\\SWOA0401"
    ]
@@ -120,18 +120,18 @@
   {
    "path": "drivers/Switch-Fan/switchfan.sys",
    "size": 20904,
-   "sha256": "4b95058a67457a1ea9bb3cb00eaec185c1d0a9ed887993a11df4d2067818ceeb"
+   "sha256": "c3a73192abfa2290fd28696ce8005060d3b1fbe6ae180736a4281eb9d53b6eb0"
   },
   {
    "path": "drivers/Switch-Gpu/switchgpu.cat",
    "size": 2427,
-   "sha256": "4d0771c6bb40a2514a8141f293396500fab571501e3040f20df13c50601ed75f"
+   "sha256": "85abe317ab37698d32b93d00784695465f7c384b11a9995ee1c2141065ed3408"
   },
   {
    "path": "drivers/Switch-Gpu/switchgpu.inf",
    "size": 1432,
-   "sha256": "823450e7a2f07b2bda60ec138bb53466ba7549ea989e61d121d4057b7c5a027e",
-   "driver_ver": "12/22/2026,0.23.19.117",
+   "sha256": "39173ee72befb59f41240145ed0d62098a459afad59c59eb42f0fcb63d480f2d",
+   "driver_ver": "12/22/2026,0.23.19.118",
    "hardware_ids": [
     "ACPI\\SWOA0F01"
    ]
@@ -139,18 +139,18 @@
   {
    "path": "drivers/Switch-Gpu/switchgpu.sys",
    "size": 760744,
-   "sha256": "c0d9b23ece2c4d14278b1bc2c636198cedb28548a559b908d33422652ce47d8e"
+   "sha256": "56cab238fa510fa84fd65b6425f95dfde3445f1168d0564dc4b075207ebaf6c6"
   },
   {
    "path": "drivers/Switch-Joy/switchjoy.cat",
    "size": 2941,
-   "sha256": "140d3474920435d34d8a43b2ff4671640e54303c0822b1677bcd0684d4e01e4f"
+   "sha256": "55096929fded15caa7a8cbb1884ff1f92b3dc283b2df143c0e399afafdf3ad4c"
   },
   {
    "path": "drivers/Switch-Joy/switchjoy.inf",
    "size": 2155,
-   "sha256": "afd77804ce92682de000a8f10c7db197e6f34108f0b0e12b320c76c8b75b7902",
-   "driver_ver": "12/22/2026,0.6.0.117",
+   "sha256": "58e1b22060d46df12396147acd2712831cb349256696814541101f1e87a8d575",
+   "driver_ver": "12/22/2026,0.6.0.118",
    "hardware_ids": [
     "ACPI\\NVDA0100",
     "ACPI\\SWOA0A01"
@@ -159,23 +159,23 @@
   {
    "path": "drivers/Switch-Joy/switchjoy.sys",
    "size": 53160,
-   "sha256": "150fbfdd56afcf2d29fa8c798079de4a82b9c16db96332e7580205295883b04f"
+   "sha256": "93cf53064bc76b707b92dbac2831d33573d485250d49b069a3ff05f6371a3107"
   },
   {
    "path": "drivers/Switch-Joy/switchjoysvc.exe",
    "size": 171432,
-   "sha256": "491c1839fcf50d92716a5e9eb41ba68d3d57fdc9f94ce3479787ddaec910b998"
+   "sha256": "1e55f81e8e20997e3e0e7f8dd37a92adc64d17bf041631d696a1c45f718606d0"
   },
   {
    "path": "drivers/Switch-PowerButton/switchpwrbtn.cat",
    "size": 2451,
-   "sha256": "bf0a1a8b50d7563a3608d3646225d089730a762d0950c764b8b2f08598447432"
+   "sha256": "bc9833395f44eaafbad5cbefa1b5952d06319f15327e2cd47ce62438a3888633"
   },
   {
    "path": "drivers/Switch-PowerButton/switchpwrbtn.inf",
    "size": 1408,
-   "sha256": "7d5907a50b0d7159df97d7f29bcff2acc5043c5212a5c659c58a19c168c51c93",
-   "driver_ver": "12/22/2026,1.0.4.118",
+   "sha256": "5c5102b47f4fc31d205e2c1bd07aca01f225c4d8fcfd19c8359b4b2cb85ed222",
+   "driver_ver": "12/22/2026,1.0.4.119",
    "hardware_ids": [
     "ACPI\\SWOA0601"
    ]
@@ -183,37 +183,37 @@
   {
    "path": "drivers/Switch-PowerButton/switchpwrbtn.sys",
    "size": 33704,
-   "sha256": "43f5c2aa44e885fac360dce7df0bea25231e27d88785d12b7885f59ee1374888"
+   "sha256": "174049ed34b2b3ff9f3d2a01e5be56b82f177fef2086b8bdcfe80209569fe323"
   },
   {
    "path": "drivers/Switch-Rtc/switchrtc.cat",
    "size": 2427,
-   "sha256": "53a5649579a3fb15e455b500ad97135a56313ad1945fc40b9bda2ea235945ebb"
+   "sha256": "cd93afae9cfebd5a227755bad5aab06ff781125e796143bc3525dcbf1d4e1f73"
   },
   {
    "path": "drivers/Switch-Rtc/switchrtc.inf",
    "size": 1122,
-   "sha256": "ddd13d31723e194fb1a9b7c04922bb5ec756183a1c40132f4d65c44ce361f409",
-   "driver_ver": "12/22/2026,1.0.0.119",
+   "sha256": "63eb40f2818144516ebaa7769a735851b3540ceee823413146eb45628d51dd9c",
+   "driver_ver": "12/22/2026,1.0.0.120",
    "hardware_ids": [
     "ACPI\\SWOA0801"
    ]
   },
   {
    "path": "drivers/Switch-Rtc/switchrtc.sys",
-   "size": 16808,
-   "sha256": "91f373c4e8789dbaf331e34dc96ff255adb1b513730981ed118100c6c3d4691f"
+   "size": 17320,
+   "sha256": "e045ec4cf7cec453b5da618533d2c3df1bd6ee05cb08f6a5fd14768cff6db031"
   },
   {
    "path": "drivers/Switch-Sd/nvtsdhc.cat",
    "size": 2411,
-   "sha256": "05fb539bb057e79abf227c6bca5b14430e291f0541fa82561cdd9eed0f65a27a"
+   "sha256": "3526cbc6ab50a417e15c6d66333f2f06058d4f771b67339dfc81bec92a8b17a4"
   },
   {
    "path": "drivers/Switch-Sd/nvtsdhc.inf",
    "size": 1519,
-   "sha256": "19aa61d7c730ec3fa1d7a466abdcc60a156ecc1e312970f7b7ec55800fe33057",
-   "driver_ver": "12/22/2026,0.3.2.118",
+   "sha256": "a3691d531cfb0551fb6e2b003bc7459ea0dca3484bc97ea5aee857b790cd8e83",
+   "driver_ver": "12/22/2026,0.3.2.119",
    "hardware_ids": [
     "ACPI\\NVDA0101"
    ]
@@ -221,18 +221,18 @@
   {
    "path": "drivers/Switch-Sd/nvtsdhc.sys",
    "size": 18856,
-   "sha256": "2dbfec6e79e9ddbc6388e392514eb93877691d9e7d6d9c6b086f857f4ca9fb24"
+   "sha256": "34c8cf852062e607b10157147339308384e2b18abf53a682ab893660f0682f45"
   },
   {
    "path": "drivers/Switch-Sensor/switchsensor.cat",
    "size": 2451,
-   "sha256": "071aa8fa236c07b01f1cb0ce82e1c6240708b6ccd01821a98ab0677f78b346a3"
+   "sha256": "21050e469544d0b76a458cf179b79932d36ec2974d34fa651c99ed0f2cdc74ce"
   },
   {
    "path": "drivers/Switch-Sensor/switchsensor.inf",
    "size": 1447,
-   "sha256": "4aa789840348951c2a0c42c999eb4b680420fde0716b60d6701276a5c388cc9b",
-   "driver_ver": "12/22/2026,1.0.0.119",
+   "sha256": "735a412860c72debf9d9dc678728a1bb7736704a6aeb1727c3f45f4e611acb6d",
+   "driver_ver": "12/22/2026,1.0.0.120",
    "hardware_ids": [
     "ACPI\\SWOA0901"
    ]
@@ -240,47 +240,47 @@
   {
    "path": "drivers/Switch-Sensor/switchsensor.sys",
    "size": 20392,
-   "sha256": "2effb40fea8f0adb48c10f5283250f758ce680d8332fed92592f97883ece4e48"
+   "sha256": "440fa43014cc93dd08f63d392f6f4edd783d91626e0a4fc7431c020fc09d7f15"
   },
   {
    "path": "drivers/Switch-Stage0/SwitchWOA-Test.cer",
    "size": 804,
-   "sha256": "ae8c3b76d441fc42216dee6b25dbf6b2126727152bffb47cbc1870b51974c47c"
+   "sha256": "060d7a40cd72dfc218439171efa98822466fa0b0c602e31b1eb5373aff1e0975"
   },
   {
    "path": "drivers/Switch-Stage0/swoahello.sys",
    "size": 9128,
-   "sha256": "adaa3f7e27e1b3742e6ff60f370d69f8d04e5ec25d1bc0a9b8b6a0d1f404d503"
+   "sha256": "c999752341cf963de699a482457f3136a0ca2d3db29a4000c7d84daea9e1f00a"
   },
   {
    "path": "drivers/Switch-Stage1/tegra210gpio.cat",
    "size": 2451,
-   "sha256": "c481bcb3f5f314c6cba46e00782ce94624662593fd93316234e80e32a87fc2de"
+   "sha256": "794e524c0d44d284eedb8fa35dcd87cb1e18d2ee64960f3b5d0e5ad029fc068a"
   },
   {
    "path": "drivers/Switch-Stage1/tegra210gpio.inf",
    "size": 1177,
-   "sha256": "285eb1b621c71cff45aa1aad06ad9ab75255bae3cd4cb4de69a7fce5cab3ed04",
-   "driver_ver": "12/22/2026,1.0.1.117",
+   "sha256": "710fc90aaec97ed31204b22f950711c5f35f4c951eae76f00915d4f11119bf0a",
+   "driver_ver": "12/22/2026,1.0.1.118",
    "hardware_ids": [
     "ACPI\\SWOA0101"
    ]
   },
   {
    "path": "drivers/Switch-Stage1/tegra210gpio.sys",
-   "size": 19880,
-   "sha256": "136118597f715af5a23a34ebe03b6d09f6c30bd0f74623d95a7f362bc0eb6613"
+   "size": 23464,
+   "sha256": "a2bd2a09dc30a4f433fa92575d51903cbc68a4d8f55cd2f64cc22b5822e78deb"
   },
   {
    "path": "drivers/Switch-Stage3/tegra210i2c.cat",
    "size": 2443,
-   "sha256": "ed44c8e03162e2d23eb6d44d27143ddacb36215361c482846f4870348864e983"
+   "sha256": "ba1a53a2e3ddf063f39d8fe1269f67396d68662326115cda11d773f6e1651495"
   },
   {
    "path": "drivers/Switch-Stage3/tegra210i2c.inf",
    "size": 1147,
-   "sha256": "66c2942b586fc41690c7fdd6559386b369523b3c11df4f3431460b9501c2a40e",
-   "driver_ver": "12/22/2026,1.0.0.123",
+   "sha256": "2a83ce63377f6f716f1a6460ce32f933862775f369382bdecf017bb9fdca24ca",
+   "driver_ver": "12/22/2026,1.0.0.124",
    "hardware_ids": [
     "ACPI\\SWOA0201"
    ]
@@ -288,18 +288,18 @@
   {
    "path": "drivers/Switch-Stage3/tegra210i2c.sys",
    "size": 23464,
-   "sha256": "82917670fba481c5960c42ada7e51470be73f5fee3e92a9e2823bf58278cba73"
+   "sha256": "2ebde915572fa5fc6e1b54b9493a1512c204c50d2abcb130572c2ffbc8d6d37f"
   },
   {
    "path": "drivers/Switch-Touch/switchtouch.cat",
    "size": 2443,
-   "sha256": "0ff50d76a0e7816d9121d43cf9db2f227a59ab7a5bad9a8e7d17caaa9211f652"
+   "sha256": "d078278def6df25ae484fb453058bd3eb5d84f7a3ac924d7ebcd30021cbb5f93"
   },
   {
    "path": "drivers/Switch-Touch/switchtouch.inf",
    "size": 1332,
-   "sha256": "14e3c49e7dc07b2b996e606c1e33b49469079a81c471e0cb6743613e257357f6",
-   "driver_ver": "12/22/2026,1.0.0.126",
+   "sha256": "d700ea8faf76f3185404e35b8823d7fc573b00f6fc3a0b4ff9c9ac44da24a32e",
+   "driver_ver": "12/22/2026,1.0.0.127",
    "hardware_ids": [
     "ACPI\\SWOA0501"
    ]
@@ -307,23 +307,23 @@
   {
    "path": "drivers/Switch-Touch/switchtouch.sys",
    "size": 33192,
-   "sha256": "24e768bca97d5f9dbbd9b39f97b59dc9a76eba3d84ff41a1438bbc125a47ae88"
+   "sha256": "f7739f6716190b41ac39621e11fd08bd7f6c67fe73e4c9e73246032ed0dd9327"
   },
   {
    "path": "drivers/Switch-UsbDiag/swoadiag.sys",
    "size": 13736,
-   "sha256": "97792427ca9466cef6c79a5fde91feaf400e604f039ba90f506e61e90148a085"
+   "sha256": "eb6ced0112dfda0430a15d19d10246b85ea54512da5408eed39a06bb32765112"
   },
   {
    "path": "drivers/Switch-Wifi-Probe/switchwprobe.cat",
    "size": 2451,
-   "sha256": "e456e8ebe2f9bb77d2739c490f1fb24230ce62d4834bafc2bb0c2b177f36ba4b"
+   "sha256": "091eb89638d1b9248067e0551302e91adbd134ee29b5471aa3e854c9889b2bef"
   },
   {
    "path": "drivers/Switch-Wifi-Probe/switchwprobe.inf",
    "size": 1257,
-   "sha256": "aed72a831501399aee39a59af3a49af7627c2370145d0d65127432a688232db9",
-   "driver_ver": "12/22/2026,0.4.0.117",
+   "sha256": "a87413559a86f4fd7c13283188db00dc0335e684b80aee41cc245dc08bf2ebc6",
+   "driver_ver": "12/22/2026,0.4.0.118",
    "hardware_ids": [
     "ACPI\\SWOA0D01"
    ]
@@ -331,18 +331,18 @@
   {
    "path": "drivers/Switch-Wifi-Probe/switchwprobe.sys",
    "size": 61352,
-   "sha256": "3a51fa132a95a83547d97c9f3ed23b98c6bf743fa6df18660f53ebb43815db31"
+   "sha256": "8f38a43a82aace0e63e93752bf2379ad09586b613b343d90ad341f3e02b65596"
   },
   {
    "path": "drivers/Switch-Wlan/switchwlan.cat",
    "size": 2435,
-   "sha256": "3602876eb905606dff89d337fabc768b596595b3de28fd87fd78996eebf69e9c"
+   "sha256": "003d38c10f895a26f67a5d10012c25c0120eda7d4fef010c2fc7c853f1ea3802"
   },
   {
    "path": "drivers/Switch-Wlan/switchwlan.inf",
    "size": 2138,
-   "sha256": "8cdbd70748b0ea7dae6266462d75ae9fe5a548fa1a3baf5f241ad3aba2fff41b",
-   "driver_ver": "12/22/2026,0.6.16.117",
+   "sha256": "398113177d3a4e1ffabad711fe49b08c95fc92ec72c231c77d71c34d38a1f3a3",
+   "driver_ver": "12/22/2026,0.6.16.118",
    "hardware_ids": [
     "ACPI\\SWOA0D01"
    ]
@@ -350,7 +350,7 @@
   {
    "path": "drivers/Switch-Wlan/switchwlan.sys",
    "size": 158632,
-   "sha256": "1f5e4dfe36f8a5925c0598c7f9d631c043c7d8ba2117fdd5d875e373ad7abac4"
+   "sha256": "df954ea02a0a3525edfd648bc6ddf3b7b2ef9d728426717a8609b7f6145d60dc"
   }
  ]
 }
