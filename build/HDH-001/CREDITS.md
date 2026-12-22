@@ -113,3 +113,8 @@ Broadcom ファームウェア、NVIDIA の GPU / XUSB ファームウェア、`
   （MIT、`codex/sc7-neon-fixes`）を Erista 向けに改名・チップ判定変更し、`EnableIdle` ゲート
   （既定オフ）を追加したもの。元作者: ruje0504-2。
 - 2026-12-21: hayato41200/Windows-for-Switch-Drivers main `93709a6`(`19e1826` 以降の 2026.12.21: 画面 1.13.43 の GPU モード〈実験的・初期値オフ〉、GPU 0.23.13、SwitchCenter 0.15.1、SwitchPatcher 0.7.2、タッチ 1.0.0.9、Switch-Watch / Switch-Render / Switch-Display キット、mesa のライセンス一覧)を `drivers/t210-icosa` へ、W4T の独自修正を残して(ファイルごとの 3-way)取り込んだ。README / README-ja は従来どおり適用していない。ruje0504-2/mesa-switch-woa tgd3d-vulkan `f5327b6f` → `6ce02936`(KMD の通常割り当て上限を RAM から決める、DVFS の PMIC をDispatchGate の外へ、runtime 所有コンテキストの間接パケット。ハード未使用の候補)は、`reference/ruje-0504-2/mesa-switch-woa/` を無改変で更新し、`tools/ci/mesa-switch-woa.rev` を同じコミットにした(`external/mesa-switch-woa/` の 11 ファイルは新旧で同一)。詳細は `_UPSTREAM-SYNC-20261221-ja.md`(Claude による作業。ユーザー steck0714 の指示)
+
+## ios-on-switch-lmao を基にした修正 (2026-12-22)
+| 出典 | 作者 | 使った部分 | ライセンス |
+|---|---|---|---|
+| [ios-on-switch-lmao](https://github.com/steck0714/ios-on-switch-lmao/) | [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn) | `drivers/SwitchBluetooth/SwitchBluetooth.cpp` の UART-D FIFO リセット手順 → `drivers/t210-icosa`・`drivers/t214-hoag` の `SwitchBluetooth/src/switchbt.c`（`SwBtUartInit`） | GPL-2.0-only |
