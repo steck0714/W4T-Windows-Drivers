@@ -158,6 +158,7 @@ NTSYSAPI ULONG NTAPI RtlRandomEx(PULONG Seed);     /* ntoskrnl export, declared 
 #define UART_LCR          (0x0C / 4)
 #define UART_MCR          (0x10 / 4)
 #define UART_LSR          (0x14 / 4)
+#define UART_SCR          (0x1C / 4)
 #define UART_DLL          (0x00 / 4)
 #define UART_DLM          (0x04 / 4)
 #define UART_LSR_DR       0x01u
@@ -472,7 +473,23 @@ static VOID SwBtUartInit(PSWBT_DEVICE Dev, ULONG Divisor, ULONG Mcr)
     SwBtWrite(Dev, UART_DLL, Divisor & 0xFF);
     SwBtWrite(Dev, UART_DLM, (Divisor >> 8) & 0xFF);
     SwBtWrite(Dev, UART_LCR, 0x03);                 /* 8N1 */
-    SwBtWrite(Dev, UART_FCR, 0x87);                 /* FIFOs on and cleared, RX trigger 8 bytes (+ RX timeout) */
+    /*
+     * T210 / T210B01 cannot clear the FIFOs while FIFO mode is on, so turn it
+     * off, clear, then turn it back on (RX trigger 8 bytes, + RX timeout).
+     * Based on the UART-D bring-up by
+     * [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn)
+     * (drivers/SwitchBluetooth/SwitchBluetooth.cpp, GPL-2.0-only), which
+     * follows Linux serial-tegra.c tegra_uart_fifo_reset().
+     * Changed for W4T on 2026-12-22.
+     */
+    SwBtWrite(Dev, UART_MCR, 0);                    /* drop RTS while resetting */
+    SwBtWrite(Dev, UART_FCR, 0x00);
+    KeStallExecutionProcessor(30);
+    KeStallExecutionProcessor(30);                  /* 60 us in total */
+    SwBtWrite(Dev, UART_FCR, 0x86);                 /* clear RX and TX */
+    SwBtWrite(Dev, UART_FCR, 0x81);                 /* FIFOs on */
+    (VOID)SwBtRead(Dev, UART_SCR);                  /* post the writes */
+    KeStallExecutionProcessor(30);
     SwBtWrite(Dev, UART_MCR, Mcr);
 }
 

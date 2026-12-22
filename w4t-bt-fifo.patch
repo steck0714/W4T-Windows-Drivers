@@ -1,0 +1,87 @@
+diff --git a/CREDITS.md b/CREDITS.md
+index a446bc5b..415409d3 100644
+--- a/CREDITS.md
++++ b/CREDITS.md
+@@ -113,3 +113,8 @@ Broadcom ファームウェア、NVIDIA の GPU / XUSB ファームウェア、`
+   （MIT、`codex/sc7-neon-fixes`）を Erista 向けに改名・チップ判定変更し、`EnableIdle` ゲート
+   （既定オフ）を追加したもの。元作者: ruje0504-2。
+ - 2026-12-21: hayato41200/Windows-for-Switch-Drivers main `93709a6`(`19e1826` 以降の 2026.12.21: 画面 1.13.43 の GPU モード〈実験的・初期値オフ〉、GPU 0.23.13、SwitchCenter 0.15.1、SwitchPatcher 0.7.2、タッチ 1.0.0.9、Switch-Watch / Switch-Render / Switch-Display キット、mesa のライセンス一覧)を `drivers/t210-icosa` へ、W4T の独自修正を残して(ファイルごとの 3-way)取り込んだ。README / README-ja は従来どおり適用していない。ruje0504-2/mesa-switch-woa tgd3d-vulkan `f5327b6f` → `6ce02936`(KMD の通常割り当て上限を RAM から決める、DVFS の PMIC をDispatchGate の外へ、runtime 所有コンテキストの間接パケット。ハード未使用の候補)は、`reference/ruje-0504-2/mesa-switch-woa/` を無改変で更新し、`tools/ci/mesa-switch-woa.rev` を同じコミットにした(`external/mesa-switch-woa/` の 11 ファイルは新旧で同一)。詳細は `_UPSTREAM-SYNC-20261221-ja.md`(Claude による作業。ユーザー steck0714 の指示)
++
++## ios-on-switch-lmao を基にした修正 (2026-12-22)
++| 出典 | 作者 | 使った部分 | ライセンス |
++|---|---|---|---|
++| [ios-on-switch-lmao](https://github.com/steck0714/ios-on-switch-lmao/) | [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn) | `drivers/SwitchBluetooth/SwitchBluetooth.cpp` の UART-D FIFO リセット手順 → `drivers/t210-icosa`・`drivers/t214-hoag` の `SwitchBluetooth/src/switchbt.c`（`SwBtUartInit`） | GPL-2.0-only |
+diff --git a/drivers/t210-icosa/drivers/SwitchBluetooth/src/switchbt.c b/drivers/t210-icosa/drivers/SwitchBluetooth/src/switchbt.c
+index 0f348133..6493d18a 100644
+--- a/drivers/t210-icosa/drivers/SwitchBluetooth/src/switchbt.c
++++ b/drivers/t210-icosa/drivers/SwitchBluetooth/src/switchbt.c
+@@ -158,6 +158,7 @@ NTSYSAPI ULONG NTAPI RtlRandomEx(PULONG Seed);     /* ntoskrnl export, declared
+ #define UART_LCR          (0x0C / 4)
+ #define UART_MCR          (0x10 / 4)
+ #define UART_LSR          (0x14 / 4)
++#define UART_SCR          (0x1C / 4)
+ #define UART_DLL          (0x00 / 4)
+ #define UART_DLM          (0x04 / 4)
+ #define UART_LSR_DR       0x01u
+@@ -472,7 +473,23 @@ static VOID SwBtUartInit(PSWBT_DEVICE Dev, ULONG Divisor, ULONG Mcr)
+     SwBtWrite(Dev, UART_DLL, Divisor & 0xFF);
+     SwBtWrite(Dev, UART_DLM, (Divisor >> 8) & 0xFF);
+     SwBtWrite(Dev, UART_LCR, 0x03);                 /* 8N1 */
+-    SwBtWrite(Dev, UART_FCR, 0x87);                 /* FIFOs on and cleared, RX trigger 8 bytes (+ RX timeout) */
++    /*
++     * T210 / T210B01 cannot clear the FIFOs while FIFO mode is on, so turn it
++     * off, clear, then turn it back on (RX trigger 8 bytes, + RX timeout).
++     * Based on the UART-D bring-up by
++     * [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn)
++     * (drivers/SwitchBluetooth/SwitchBluetooth.cpp, GPL-2.0-only), which
++     * follows Linux serial-tegra.c tegra_uart_fifo_reset().
++     * Changed for W4T on 2026-12-22.
++     */
++    SwBtWrite(Dev, UART_MCR, 0);                    /* drop RTS while resetting */
++    SwBtWrite(Dev, UART_FCR, 0x00);
++    KeStallExecutionProcessor(30);
++    KeStallExecutionProcessor(30);                  /* 60 us in total */
++    SwBtWrite(Dev, UART_FCR, 0x86);                 /* clear RX and TX */
++    SwBtWrite(Dev, UART_FCR, 0x81);                 /* FIFOs on */
++    (VOID)SwBtRead(Dev, UART_SCR);                  /* post the writes */
++    KeStallExecutionProcessor(30);
+     SwBtWrite(Dev, UART_MCR, Mcr);
+ }
+ 
+diff --git a/drivers/t214-hoag/SwitchBluetooth/src/switchbt.c b/drivers/t214-hoag/SwitchBluetooth/src/switchbt.c
+index 1b77a5a5..38e7f0ff 100644
+--- a/drivers/t214-hoag/SwitchBluetooth/src/switchbt.c
++++ b/drivers/t214-hoag/SwitchBluetooth/src/switchbt.c
+@@ -158,6 +158,7 @@ NTSYSAPI ULONG NTAPI RtlRandomEx(PULONG Seed);     /* ntoskrnl export, declared
+ #define UART_LCR          (0x0C / 4)
+ #define UART_MCR          (0x10 / 4)
+ #define UART_LSR          (0x14 / 4)
++#define UART_SCR          (0x1C / 4)
+ #define UART_DLL          (0x00 / 4)
+ #define UART_DLM          (0x04 / 4)
+ #define UART_LSR_DR       0x01u
+@@ -472,7 +473,23 @@ static VOID SwBtUartInit(PSWBT_DEVICE Dev, ULONG Divisor, ULONG Mcr)
+     SwBtWrite(Dev, UART_DLL, Divisor & 0xFF);
+     SwBtWrite(Dev, UART_DLM, (Divisor >> 8) & 0xFF);
+     SwBtWrite(Dev, UART_LCR, 0x03);                 /* 8N1 */
+-    SwBtWrite(Dev, UART_FCR, 0x87);                 /* FIFOs on and cleared, RX trigger 8 bytes (+ RX timeout) */
++    /*
++     * T210 / T210B01 cannot clear the FIFOs while FIFO mode is on, so turn it
++     * off, clear, then turn it back on (RX trigger 8 bytes, + RX timeout).
++     * Based on the UART-D bring-up by
++     * [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn)
++     * (drivers/SwitchBluetooth/SwitchBluetooth.cpp, GPL-2.0-only), which
++     * follows Linux serial-tegra.c tegra_uart_fifo_reset().
++     * Changed for W4T on 2026-12-22.
++     */
++    SwBtWrite(Dev, UART_MCR, 0);                    /* drop RTS while resetting */
++    SwBtWrite(Dev, UART_FCR, 0x00);
++    KeStallExecutionProcessor(30);
++    KeStallExecutionProcessor(30);                  /* 60 us in total */
++    SwBtWrite(Dev, UART_FCR, 0x86);                 /* clear RX and TX */
++    SwBtWrite(Dev, UART_FCR, 0x81);                 /* FIFOs on */
++    (VOID)SwBtRead(Dev, UART_SCR);                  /* post the writes */
++    KeStallExecutionProcessor(30);
+     SwBtWrite(Dev, UART_MCR, Mcr);
+ }
+ 
