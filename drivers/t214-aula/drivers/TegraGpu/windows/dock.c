@@ -333,6 +333,7 @@ static VOID poll_port(TG_GPU_DOCK *d)
             return;
         }
         d->Epoch=b->Epoch;d->Lanes=b->Lanes;d->FailedEpoch=FALSE;
+        tg_dock_relink_reset(&d->Relink);
     }
     if(d->FailedEpoch&&d->BlockedEpoch==d->Epoch)return;
     if(!d->Aux.ready) {
@@ -341,6 +342,7 @@ static VOID poll_port(TG_GPU_DOCK *d)
     bool hpd=false;
     if(tg_dpaux_hpd(&d->Aux,&hpd)!=TG_AUX_OK){d->LastStatus=STATUS_IO_DEVICE_ERROR;goto failed;}
     if(!hpd) {
+        tg_dock_relink_reset(&d->Relink);
         if(TgGpuDockConnected(d->Adapter)) {
             cache_disconnected(d);d->LastStatus=retire(d);
         }
@@ -349,8 +351,17 @@ static VOID poll_port(TG_GPU_DOCK *d)
     if(!TgGpuDockConnected(d->Adapter)) {
         d->LastStatus=discover(d);if(d->LastStatus!=STATUS_SUCCESS)goto failed;
     }
-    if(d->Link.trained&&tg_dp_link_step(&d->Link)!=TG_DP_OK) {
-        d->LastStatus=STATUS_IO_DEVICE_ERROR;goto failed;
+    if(d->Link.trained) {
+        const enum tg_dp_link_result link=tg_dp_link_step(&d->Link);
+        if(link==TG_DP_OK)tg_dock_relink_good(&d->Relink);
+        else {
+            d->LastStatus=STATUS_IO_DEVICE_ERROR;
+            /* Lost lane status only: retire as for an unplug, so the next
+             * poll rediscovers the sink and Windows sets the mode again. */
+            if(link!=TG_DP_TRAINING_FAILED||!tg_dock_relink_take(&d->Relink))goto failed;
+            cache_disconnected(d);d->LastStatus=retire(d);
+            if(d->LastStatus!=STATUS_SUCCESS)goto failed;
+        }
     }
     return;
 failed:

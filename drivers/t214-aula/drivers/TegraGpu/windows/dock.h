@@ -9,6 +9,7 @@
 #include "../platform/t210_dpaux.h"
 #include "../platform/t210_sor.h"
 #include "../platform/t210_dp_video.h"
+#include "dock_relink.h"
 
 struct _TG_GPU_ADAPTER;
 #define TG_DOCK_EDID_BYTES 1024u
@@ -52,6 +53,7 @@ typedef struct _TG_GPU_DOCK {
     struct tg_sor Sor;
     struct tg_dp_link Link;
     struct tg_dp_video Video;
+    struct tg_dock_relink Relink;
 } TG_GPU_DOCK;
 
 VOID TgGpuDockInitialize(struct _TG_GPU_ADAPTER *);
