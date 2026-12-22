@@ -13,7 +13,9 @@
  * ACPI device BAT0 (ACPI\SWOA0301) has two I2cSerialBus connections on I2C1:
  *   0: MAX17050 fuel gauge (0x36): RepSOC 0x06 (1/256 %), VCELL 0x09
  *      (bits 15:3 x 0.625 mV), Current 0x0A (signed, 1.5625 uV / 5 mOhm =
- *      0.3125 mA, + = charging), Temp 0x08 (signed 1/256 C)
+ *      0.15625 mA: the gauge gain (CGAIN) is 2, so the effective sense
+ *      resistance is 10 mOhm, hekate max17050.c; + = charging), Temp 0x08
+ *      (signed 1/256 C)
  *   1: BQ24193 charger (0x6B): SYS_STAT 0x08 (VBUS_STAT 7:6: 1 USB host,
  *      2 adapter, 3 OTG; CHRG_STAT 5:4: 1 pre, 2 fast, 3 done; PG bit 2)
  * Capacity is reported relative (0-100 %), like the gauge's RepSOC. Values
@@ -59,16 +61,20 @@
  * plug-in. A partner without USB PD just fails Discover Identity (step 2).
  *
  * v9: every battery poll (10 s) also reads the gauge's Current (0x0A) and
- * AvgCurrent (0x0B, signed, 0.3125 mA with the 5 mOhm sense resistor, + =
+ * AvgCurrent (0x0B, signed, 0.15625 mA: 5 mOhm sense resistor x CGAIN 2, + =
  * charging) and writes them to Parameters as LastCurrentMa / LastAvgCurrentMa
  * (REG_DWORD holding a signed value), and LastPowerMw = AvgCurrent x VCELL.
  * Only for measuring standby power (sleep stage S4); Windows still gets an
  * unknown rate, as before.
- * v10: also LastQh (0x4D, the gauge's coulomb counter, signed, 1 mAh with
- * 5 mOhm) and LastRepCapMah (0x05), with LastGaugeTick (100 ns, interrupt
+ * v10: also LastQh (0x4D, the gauge's coulomb counter, raw signed counts,
+ * 0.5 mAh each) and LastRepCapMah (0x05, converted to mAh), with LastGaugeTick (100 ns, interrupt
  * time) of the read: a test script compares two readings to get the average
  * current over a stretch Windows spent in modern standby, when user-mode
  * scripts are paused.
+ * v11: currents and RepCap were reported at twice their value (CGAIN was not
+ * applied). USB-C: VBUS is no longer switched on when the charger status
+ * cannot be read, a failed VBUS-off is retried, and a failed sink setup is
+ * retried instead of being taken as done.
  */
 #include <ntddk.h>
 #include <ntstrsafe.h>
@@ -731,7 +737,10 @@ static VOID SwBatUsbcPoll(PSWBAT_DEVICE Dev)
         Dev->HostStreak = Dev->SinkStreak = 0;
         return;
     }
-    (VOID)SwBatReadRegs(Dev->Charger, CHARGER_SYSSTAT, &Sys, 1);
+    if (!NT_SUCCESS(SwBatReadRegs(Dev->Charger, CHARGER_SYSSTAT, &Sys, 1))) {
+        Dev->HostStreak = Dev->SinkStreak = 0;     /* input power unknown: change no role */
+        return;
+    }
     Inserted = (S1 & BM_INSERT) != 0;
     HostSeen = (S1 & (BM_INSERT | BM_SRC_MODE)) == (BM_INSERT | BM_SRC_MODE) && (S2 & BM_OTG_INSERT) != 0;
     SinkSeen = (S1 & (BM_INSERT | BM_VSAFE)) == (BM_INSERT | BM_VSAFE) && (S1 & BM_SRC_MODE) == 0 &&
@@ -752,8 +761,10 @@ static VOID SwBatUsbcPoll(PSWBAT_DEVICE Dev)
         if (Dev->SinkStreak >= USBC_STREAK) {
             Status = SwBatConfigureSink(Dev);
             SwBatTrace(L"UsbcSinkStatus", (ULONG)Status);
-            Dev->Usbc = UsbcSink;
-            SwBatDpAltCheck(Dev);
+            if (NT_SUCCESS(Status)) {
+                Dev->Usbc = UsbcSink;
+                SwBatDpAltCheck(Dev);
+            }
         } else if (Dev->HostStreak >= USBC_STREAK) {
             if ((S1 & BM_VSAFE) != 0 || PartnerPower) {
                 SwBatTrace(L"UsbcVbusRefused", S1);         /* the partner already powers VBUS */
@@ -778,7 +789,11 @@ static VOID SwBatUsbcPoll(PSWBAT_DEVICE Dev)
                 SwBatDpSetUp(Dev, FALSE, 0);
             }
             if (Dev->Usbc == UsbcHost) {
-                SwBatTrace(L"UsbcVbusOffStatus", (ULONG)SwBatSetBqMode(Dev, BQ_MODE_CHARGE));
+                Status = SwBatSetBqMode(Dev, BQ_MODE_CHARGE);
+                SwBatTrace(L"UsbcVbusOffStatus", (ULONG)Status);
+                if (!NT_SUCCESS(Status)) {
+                    break;                      /* stay host and retry until the boost is off */
+                }
             }
             Dev->Usbc = UsbcIdle;
             Dev->HostStreak = Dev->SinkStreak = Dev->GoneStreak = Dev->StuckPolls = 0;
@@ -857,17 +872,17 @@ static VOID SwBatTraceCurrent(PSWBAT_DEVICE Dev, ULONG VoltageMv)
         !NT_SUCCESS(SwBatRead16(Dev->Gauge, GAUGE_AVGCURRENT, &Avg))) {
         return;
     }
-    /* 1 LSB = 0.3125 mA = 5/16 mA */
-    CurMa = ((LONG)(SHORT)Cur * 5) / 16;
-    AvgMa = ((LONG)(SHORT)Avg * 5) / 16;
+    /* 1 LSB = 0.15625 mA = 5/32 mA (5 mOhm x CGAIN 2) */
+    CurMa = ((LONG)(SHORT)Cur * 5) / 32;
+    AvgMa = ((LONG)(SHORT)Avg * 5) / 32;
     SwBatTrace(L"LastCurrentMa", (ULONG)CurMa);
     SwBatTrace(L"LastAvgCurrentMa", (ULONG)AvgMa);
     SwBatTrace(L"LastPowerMw", (ULONG)(LONG)(((LONGLONG)AvgMa * (LONGLONG)VoltageMv) / 1000));
-    /* v10: coulomb counter and remaining capacity, 1 mAh per LSB with 5 mOhm */
+    /* v10: coulomb counter and remaining capacity, 0.5 mAh per LSB */
     if (NT_SUCCESS(SwBatRead16(Dev->Gauge, GAUGE_QH, &Qh)) && NT_SUCCESS(SwBatRead16(Dev->Gauge, GAUGE_REPCAP, &RepCap))) {
         Tick = KeQueryInterruptTime();
         SwBatTrace(L"LastQh", (ULONG)(LONG)(SHORT)Qh);
-        SwBatTrace(L"LastRepCapMah", RepCap);
+        SwBatTrace(L"LastRepCapMah", RepCap / 2u);
         SwBatTrace(L"LastGaugeTickLo", (ULONG)Tick);
         SwBatTrace(L"LastGaugeTickHi", (ULONG)(Tick >> 32));
     }
@@ -1356,7 +1371,7 @@ NTSTATUS DriverEntry(PDRIVER_OBJECT DriverObject, PUNICODE_STRING RegistryPath)
         RtlCopyMemory(&SwBatParamsPath[RegistryPath->Length / sizeof(WCHAR)], L"\\Parameters", sizeof(L"\\Parameters"));
         (VOID)RtlCreateRegistryKey(RTL_REGISTRY_ABSOLUTE, SwBatParamsPath);
     }
-    SwBatTrace(L"DriverVersion", 10);
+    SwBatTrace(L"DriverVersion", 11);
 
     WDF_DRIVER_CONFIG_INIT(&Config, SwBatEvtDeviceAdd);
     return WdfDriverCreate(DriverObject, RegistryPath, WDF_NO_OBJECT_ATTRIBUTES, &Config, WDF_NO_HANDLE);

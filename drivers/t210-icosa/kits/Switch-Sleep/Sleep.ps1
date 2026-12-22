@@ -115,7 +115,7 @@ function Get-Battery {
   if ($t -and $t.LastVoltage) { $o.Mv = [int]$t.LastVoltage }
   # switchbattery 1.0.0.9+: gauge AvgCurrent (signed, - = discharging) and power, every 10 s
   if ($t -and ($t.PSObject.Properties.Name -contains 'LastAvgCurrentMa')) { $o.Ma = To-Signed $t.LastAvgCurrentMa; $o.Mw = To-Signed $t.LastPowerMw }
-  # switchbattery 1.0.0.10+: coulomb counter (mAh) and remaining capacity, for averages across modern standby
+  # switchbattery 1.0.0.10+: coulomb counter (raw, 0.5 mAh per count) and remaining capacity (mAh; 1.0.0.11+), for averages across modern standby
   if ($t -and ($t.PSObject.Properties.Name -contains 'LastQh')) { $o.Qh = To-Signed $t.LastQh; $o.RepCap = [int]$t.LastRepCapMah }
   return $o
 }
@@ -271,6 +271,7 @@ function Run-Drain {
   if ($null -ne $bt0.Qh -and $null -ne $bt1.Qh) {
     $dq = $bt1.Qh - $bt0.Qh
     if ($dq -gt 32767) { $dq -= 65536 } elseif ($dq -lt -32768) { $dq += 65536 }
+    $dq = $dq * 0.5   # QH counts to mAh
     $h = ($bt1.Time - $bt0.Time).TotalHours
     $mv = ($bt0.Mv + $bt1.Mv) / 2.0
     if ($h -gt 0) {
@@ -320,9 +321,10 @@ function Run-Power {
   if ($null -ne $bt0.Qh -and $null -ne $bt1.Qh) {
     $dq = $bt1.Qh - $bt0.Qh
     if ($dq -gt 32767) { $dq -= 65536 } elseif ($dq -lt -32768) { $dq += 65536 }
+    $dq = $dq * 0.5   # QH counts to mAh
     $h = ($bt1.Time - $bt0.Time).TotalHours
     $mv = ($bt0.Mv + $bt1.Mv) / 2.0
-    Sum ('{0}: coulomb counter {1} mAh in {2:N1} min = about {3:N0} mW (1 mAh steps: rough for short runs)' -f $Label, $dq, ($h * 60), ($dq / $h * $mv / 1000))
+    Sum ('{0}: coulomb counter {1} mAh in {2:N1} min = about {3:N0} mW (0.5 mAh steps: rough for short runs)' -f $Label, $dq, ($h * 60), ($dq / $h * $mv / 1000))
   }
 }
 
