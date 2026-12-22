@@ -213,6 +213,17 @@ def test_end_to_end(tmp_path, monkeypatch):
                 assert struct.unpack_from("<Q", device, 32)[0] == offset
                 assert struct.unpack_from("<I", device, 56)[0] == 0xAE420040
             assert os.path.isfile(ws.ipath(mnt, ws.WINX_PREFIX + "/EFI/BOOT/BOOTAA64.EFI"))
+        # with the hekate partition (a directory here) and the UEFI
+        card = tmp_path / "card"
+        (card / "bootloader").mkdir(parents=True)
+        uefi = tmp_path / "bl.bin"
+        uefi.write_bytes(b"U" * 5000)
+        extra = ["--hekate", str(card), "--bl33", str(uefi), "--bl31", str(uefi)]
+        assert ws.main(args + extra + ["--yes"]) == 0
+        assert (card / "switchroot/switchwoa/bl33.bin").read_bytes() == b"U" * 5000
+        assert b"[Windows (SwitchWOA)]" in (card / "bootloader/hekate_ipl.ini").read_bytes()
+        with pytest.raises(ws.SetupError, match="go together"):
+            ws.main(args + ["--bl33", str(uefi), "--check"])
         # run again: existing boot files are backed up
         assert ws.main(args + ["--yes"]) == 0
         with ws.mounted(esp, "vfat") as mnt:

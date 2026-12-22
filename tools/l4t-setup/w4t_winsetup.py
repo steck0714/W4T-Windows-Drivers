@@ -501,6 +501,78 @@ def prepare_windows(mnt, drivers_root, infs, cer):
             f.write(UNATTEND)
 
 
+HEKATE_PREFIX = "switchroot/switchwoa"
+HEKATE_ENTRY = ["[Windows (SwitchWOA)]", "l4t=1", f"boot_prefixes={HEKATE_PREFIX}/", "id=SWOAHKT"]
+
+
+def find_bl31(hekate_dir, explicit):
+    """The user's own bl31.bin: given, already next to the Windows entry, or the one of their L4T Ubuntu."""
+    if explicit:
+        return explicit
+    for rel in (f"{HEKATE_PREFIX}/bl31.bin", "switchroot/ubuntu/bl31.bin"):
+        path = ipath(hekate_dir, rel, must=False)
+        if os.path.isfile(path):
+            return path
+    raise SetupError("no bl31.bin found on the hekate partition; give --bl31")
+
+
+def check_uefi_files(bl33, bl31):
+    for label, path in (("bl33", bl33), ("bl31", bl31)):
+        if not os.path.isfile(path) or os.path.getsize(path) < 4096:
+            raise SetupError(f"{label}: {path} is missing or too small")
+
+
+def install_hekate(hekate_dir, bl33, bl31):
+    """Puts bl31/bl33 on the FAT partition hekate reads and adds one menu entry. Old files are kept."""
+    if not os.path.isdir(ipath(hekate_dir, "bootloader", must=False)):
+        raise SetupError(f"{hekate_dir}: no bootloader folder, this is not the hekate partition")
+    target = ipath(hekate_dir, HEKATE_PREFIX, must=False)
+    os.makedirs(target, exist_ok=True)
+    for name, source in (("bl33.bin", bl33), ("bl31.bin", bl31)):
+        dest = ipath(target, name, must=False)
+        if os.path.exists(dest) and os.path.samefile(source, dest):
+            continue
+        backup_once(dest)
+        shutil.copyfile(source, dest)
+    ini = ipath(hekate_dir, "bootloader/hekate_ipl.ini", must=False)
+    old = open(ini, "rb").read() if os.path.exists(ini) else b""
+    if f"boot_prefixes={HEKATE_PREFIX}/".encode() in old.lower():
+        print("hekate_ipl.ini already has the entry")
+        return
+    backup_once(ini)
+    newline = b"\r\n" if b"\r\n" in old or not old else b"\n"
+    gap = (b"" if not old or old.endswith(b"\n") else newline) + (newline if old else b"")
+    with open(ini, "wb") as f:
+        f.write(old + gap + newline.join(x.encode() for x in HEKATE_ENTRY) + newline)
+
+
+@contextlib.contextmanager
+def hekate_directory(where):
+    """A directory is used as it is; an unmounted FAT partition is mounted for the duration."""
+    if os.path.isdir(where):
+        yield where
+    else:
+        with mounted(where, "vfat") as point:
+            yield point
+
+
+def fetch_firmware(fwfetch, win_mnt, search, out_dir, download):
+    """Firmware we may not ship, taken from the user's own card / official downloads, into the new Windows."""
+    drivers = ipath(win_mnt, "Windows/System32/drivers")
+    cmd = [fwfetch, "--profile", "erista", "--out-dir", out_dir,
+           "--deploy-drivers", drivers, "--deploy-gpu", os.path.join(drivers, "TegraGpu")]
+    for root in search:
+        cmd += ["--search-root", root]
+    if download:
+        cmd.append("--download")
+    print("+ " + " ".join(cmd), flush=True)
+    code = subprocess.run(cmd).returncode
+    if code == 2:
+        print("WARNING: some firmware was not found (see the MISS lines above).")
+    elif code:
+        print(f"WARNING: fwfetch failed ({code}); Windows is installed without firmware.")
+
+
 def backup_once(path):
     if os.path.exists(path) and not os.path.exists(path + ".w4t-bak"):
         shutil.copyfile(path, path + ".w4t-bak")
@@ -554,6 +626,15 @@ def main(argv=None):
     ap.add_argument("--set-active", action="store_true",
                     help="set the MBR active flag on the ESP (Windows needs it to open its BCD)")
     ap.add_argument("--allow-24h2", action="store_true")
+    ap.add_argument("--hekate", metavar="DEV_OR_DIR",
+                    help="FAT partition hekate boots from (device or mount point): add the UEFI and a menu entry")
+    ap.add_argument("--bl33", help="bl33.bin (UEFI, winx-test build); used with --hekate")
+    ap.add_argument("--bl31", help="bl31.bin; default: the one already on the hekate partition")
+    ap.add_argument("--fwfetch", metavar="PROGRAM", help="Linux build of tools/fwfetch: put firmware into Windows")
+    ap.add_argument("--fw-search", action="append", default=[], metavar="DIR",
+                    help="where fwfetch looks, e.g. the mounted FAT partition (repeatable)")
+    ap.add_argument("--fw-out", default="/var/lib/w4t-fw", help="fwfetch staging folder")
+    ap.add_argument("--fw-download", action="store_true", help="let fwfetch download from the official sources")
     ap.add_argument("--check", action="store_true", help="only check; write nothing")
     ap.add_argument("--yes", action="store_true", help="do not ask before writing")
     args = ap.parse_args(argv)
@@ -576,6 +657,24 @@ def main(argv=None):
     for part in (win, boot):
         if sysfs(part["name"], "dev") == f"{os.major(wim_dev)}:{os.minor(wim_dev)}":
             raise SetupError("the image file is on a target partition")
+
+    if bool(args.hekate) != bool(args.bl33):
+        raise SetupError("--hekate and --bl33 go together")
+    if args.hekate:
+        if not os.path.isdir(args.hekate):
+            part = partition_info(args.hekate)
+            if part["name"] in (win["name"], boot["name"]):
+                raise SetupError("--hekate must be another partition than --windows / --esp")
+        with hekate_directory(args.hekate) as folder:   # fail before anything is formatted
+            if not os.path.isdir(ipath(folder, "bootloader", must=False)):
+                raise SetupError(f"{args.hekate}: no bootloader folder, this is not the hekate partition")
+            check_uefi_files(args.bl33, find_bl31(folder, args.bl31))
+    if args.fwfetch:
+        if not os.access(args.fwfetch, os.X_OK):
+            raise SetupError(f"{args.fwfetch} is not an executable")
+        for folder in args.fw_search:
+            if not os.path.isdir(folder):
+                raise SetupError(f"--fw-search {folder}: not a directory")
 
     print(f"\nimage    : {args.wim} index {args.index} (build {build})")
     print(f"Windows  : {win['dev']}  {win['size'] // MIB} MiB at {win['offset'] // MIB} MiB  -> FORMATTED")
@@ -603,10 +702,17 @@ def main(argv=None):
         with mounted(boot["dev"], "vfat") as esp_mnt:
             install_boot_files(win_mnt, esp_mnt, mbr["signature"], win["offset"], boot["offset"],
                                args.locale, not args.no_winx_layout)
+        if args.fwfetch:
+            fetch_firmware(args.fwfetch, win_mnt, args.fw_search, args.fw_out, args.fw_download)
+    if args.hekate:
+        with hekate_directory(args.hekate) as folder:
+            install_hekate(folder, args.bl33, find_bl31(folder, args.bl31))
     if args.set_active and not active:
         set_active(win["disk"], boot["number"])
     os.sync()
-    print("\nDone. Not verified on a Switch. Boot it with the winx bl33 (winx-test branch).")
+    print("\nDone. Not verified on a Switch." +
+          (" Choose 'Windows (SwitchWOA)' in hekate." if args.hekate else
+           " Boot it with the winx bl33 (winx-test branch)."))
     return 0
 
 
