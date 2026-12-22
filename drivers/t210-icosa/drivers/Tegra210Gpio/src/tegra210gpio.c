@@ -51,6 +51,8 @@
 #define REG_INT_ENB  0x50
 #define REG_INT_LVL  0x60
 #define REG_INT_CLR  0x70
+#define REG_DBC_EN   0xB0
+#define REG_DBC_CNT  0xF0
 #define REG_MASKED   0x80
 
 #define LVL_LEVEL_LOW    0x000000
@@ -60,11 +62,19 @@
 #define LVL_EDGE_BOTH    0x010100
 #define LVL_PIN_MASK     0x010101
 
+/* Ported on 2026-12-22 from W4T t214-hoag Tegra210Gpio (save/restore across system sleep). */
+typedef struct _TEGRA_GPIO_PORT_STATE {
+    ULONG Cnf, Oe, Out, InterruptEnable, InterruptLevel;
+    ULONG DebounceEnable, DebounceCount;
+} TEGRA_GPIO_PORT_STATE;
+
 typedef struct _TEGRA_GPIO_CONTEXT {
     volatile UCHAR *Base;
     ULONG Length;
     ULONG ActiveBoth[TEGRA_GPIO_BANKS];     /* pins whose ActiveBoth is emulated with level flips */
     WDFTIMER TraceTimer;
+    TEGRA_GPIO_PORT_STATE Saved[TEGRA_GPIO_BANKS][4];
+    BOOLEAN SavedValid;
 } TEGRA_GPIO_CONTEXT, *PTEGRA_GPIO_CONTEXT;
 
 typedef struct _TEGRA_GPIO_TIMER_CONTEXT {
@@ -239,6 +249,7 @@ static NTSTATUS TegraGpioPrepareController(WDFDEVICE Device, PVOID Context, WDFC
     NTSTATUS Status = STATUS_SUCCESS;
     UNREFERENCED_PARAMETER(ResourcesRaw);
 
+    Ctx->SavedValid = FALSE;
     TegraGpioTrace(L"PrepareResourceCount", Count);
     for (Index = 0; Index < Count; ++Index) {
         PCM_PARTIAL_RESOURCE_DESCRIPTOR Desc = WdfCmResourceListGetDescriptor(ResourcesTranslated, Index);
@@ -283,6 +294,7 @@ static NTSTATUS TegraGpioReleaseController(WDFDEVICE Device, PVOID Context)
 {
     PTEGRA_GPIO_CONTEXT Ctx = (PTEGRA_GPIO_CONTEXT)Context;
     UNREFERENCED_PARAMETER(Device);
+    Ctx->SavedValid = FALSE;
     if (Ctx->TraceTimer != NULL) {
         WdfTimerStop(Ctx->TraceTimer, TRUE);
         WdfObjectDelete(Ctx->TraceTimer);
@@ -297,18 +309,68 @@ static NTSTATUS TegraGpioReleaseController(WDFDEVICE Device, PVOID Context)
 
 static NTSTATUS TegraGpioStartController(PVOID Context, BOOLEAN RestoreContext, WDF_POWER_DEVICE_STATE PreviousPowerState)
 {
-    UNREFERENCED_PARAMETER(Context);
-    TegraGpioTrace(L"StartCalled", 1);
-    UNREFERENCED_PARAMETER(RestoreContext);
+    PTEGRA_GPIO_CONTEXT Ctx = (PTEGRA_GPIO_CONTEXT)Context;
+    ULONG Bank, Port;
     UNREFERENCED_PARAMETER(PreviousPowerState);
+    if (Ctx->Base == NULL) return STATUS_DEVICE_NOT_READY;
+    if (!RestoreContext) {
+        Ctx->SavedValid = FALSE;
+        TegraGpioTrace(L"StartCalled", 1);
+        return STATUS_SUCCESS;
+    }
+    if (!Ctx->SavedValid) return STATUS_INVALID_DEVICE_STATE;
+
+    /* No registry I/O here: storage can depend on GPIO during resume.
+     * GpioClx serializes the power callbacks with pin operations. Preserve
+     * pending wake status: do not acknowledge INT_STA/INT_CLR here. Switchroot
+     * saves the same CNF/OUT/OE/interrupt/debounce state across system sleep.
+     * Restore output latches before enabling drivers, and interrupts last. */
+    for (Bank = 0; Bank < TEGRA_GPIO_BANKS; ++Bank)
+        for (Port = 0; Port < 4; ++Port)
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_INT_ENB), 0);
+    for (Bank = 0; Bank < TEGRA_GPIO_BANKS; ++Bank) {
+        for (Port = 0; Port < 4; ++Port) {
+            const TEGRA_GPIO_PORT_STATE *Saved = &Ctx->Saved[Bank][Port];
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_OUT), Saved->Out);
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_CNF), Saved->Cnf);
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_OE), Saved->Oe);
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_DBC_CNT), Saved->DebounceCount);
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_DBC_EN),
+                                 0xFF00u | (Saved->DebounceEnable & 0xFFu));
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_INT_LVL), Saved->InterruptLevel);
+        }
+    }
+    for (Bank = 0; Bank < TEGRA_GPIO_BANKS; ++Bank)
+        for (Port = 0; Port < 4; ++Port)
+            WRITE_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_INT_ENB),
+                                 Ctx->Saved[Bank][Port].InterruptEnable);
+    Ctx->SavedValid = FALSE;
     return STATUS_SUCCESS;
 }
 
 static NTSTATUS TegraGpioStopController(PVOID Context, BOOLEAN SaveContext, WDF_POWER_DEVICE_STATE TargetState)
 {
-    UNREFERENCED_PARAMETER(Context);
-    UNREFERENCED_PARAMETER(SaveContext);
+    PTEGRA_GPIO_CONTEXT Ctx = (PTEGRA_GPIO_CONTEXT)Context;
+    ULONG Bank, Port;
     UNREFERENCED_PARAMETER(TargetState);
+    Ctx->SavedValid = FALSE;
+    if (!SaveContext) return STATUS_SUCCESS;
+    if (Ctx->Base == NULL) return STATUS_DEVICE_NOT_READY;
+    /* Keep the interrupt mask and board power pins as GpioClx/consumers left
+     * them. The class extension owns wake masking; saving must not disable it. */
+    for (Bank = 0; Bank < TEGRA_GPIO_BANKS; ++Bank) {
+        for (Port = 0; Port < 4; ++Port) {
+            TEGRA_GPIO_PORT_STATE *Saved = &Ctx->Saved[Bank][Port];
+            Saved->Cnf = READ_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_CNF));
+            Saved->Out = READ_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_OUT));
+            Saved->Oe = READ_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_OE));
+            Saved->InterruptEnable = READ_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_INT_ENB));
+            Saved->InterruptLevel = READ_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_INT_LVL));
+            Saved->DebounceEnable = READ_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_DBC_EN));
+            Saved->DebounceCount = READ_REGISTER_ULONG((PULONG)TegraGpioReg(Ctx, Bank, Port, REG_DBC_CNT));
+        }
+    }
+    Ctx->SavedValid = TRUE;
     return STATUS_SUCCESS;
 }
 

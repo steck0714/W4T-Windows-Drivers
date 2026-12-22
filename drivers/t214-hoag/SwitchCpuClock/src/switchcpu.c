@@ -110,6 +110,8 @@ EVT_WDF_DEVICE_PREPARE_HARDWARE SwCpuEvtPrepareHardware;
 EVT_WDF_DEVICE_RELEASE_HARDWARE SwCpuEvtReleaseHardware;
 EVT_WDF_DEVICE_SELF_MANAGED_IO_INIT SwCpuEvtSelfManagedIoInit;
 EVT_WDF_DEVICE_SELF_MANAGED_IO_CLEANUP SwCpuEvtSelfManagedIoCleanup;
+EVT_WDF_DEVICE_SELF_MANAGED_IO_SUSPEND SwCpuEvtSelfManagedIoSuspend;
+EVT_WDF_DEVICE_SELF_MANAGED_IO_RESTART SwCpuEvtSelfManagedIoRestart;
 EVT_WDF_IO_QUEUE_IO_DEVICE_CONTROL SwCpuEvtIoDeviceControl;
 EVT_WDF_TIMER SwCpuEvtTimer;
 
@@ -620,6 +622,40 @@ NTSTATUS SwCpuEvtSelfManagedIoInit(WDFDEVICE Device)
     return STATUS_SUCCESS;
 }
 
+/* Ported on 2026-12-22 from W4T t210-icosa SwitchCpuClock (no timer or raised clock while the device is off). */
+NTSTATUS SwCpuEvtSelfManagedIoSuspend(WDFDEVICE Device)
+{
+    PSWCPU_DEVICE Dev = SwCpuGetDevice(Device);
+    Dev->Stopping = TRUE;
+    if (Dev->Timer != NULL) {
+        WdfTimerStop(Dev->Timer, TRUE);
+    }
+    WdfWaitLockAcquire(Dev->Lock, NULL);
+    if (Dev->Car != NULL && Dev->Pmic != NULL && SwCpuActiveProfile(Dev) != DEFAULT_PROFILE) {
+        (VOID)SwCpuApply(Dev, DEFAULT_PROFILE);
+    }
+    WdfWaitLockRelease(Dev->Lock);
+    return STATUS_SUCCESS;
+}
+
+NTSTATUS SwCpuEvtSelfManagedIoRestart(WDFDEVICE Device)
+{
+    PSWCPU_DEVICE Dev = SwCpuGetDevice(Device);
+    WdfWaitLockAcquire(Dev->Lock, NULL);
+    Dev->Throttled = FALSE;
+    Dev->SensorFailures = 0;
+    if (Dev->Car != NULL && Dev->Pmic != NULL && Dev->Requested != DEFAULT_PROFILE &&
+        SwCpuActiveProfile(Dev) == DEFAULT_PROFILE) {
+        (VOID)SwCpuApply(Dev, (ULONG)Dev->Requested);
+    }
+    WdfWaitLockRelease(Dev->Lock);
+    Dev->Stopping = FALSE;
+    if (Dev->Timer != NULL) {
+        WdfTimerStart(Dev->Timer, WDF_REL_TIMEOUT_IN_MS(GUARD_MS));
+    }
+    return STATUS_SUCCESS;
+}
+
 VOID SwCpuEvtSelfManagedIoCleanup(WDFDEVICE Device)
 {
     PSWCPU_DEVICE Dev = SwCpuGetDevice(Device);
@@ -661,6 +697,8 @@ NTSTATUS SwCpuEvtDeviceAdd(WDFDRIVER Driver, PWDFDEVICE_INIT DeviceInit)
     Pnp.EvtDeviceReleaseHardware = SwCpuEvtReleaseHardware;
     Pnp.EvtDeviceSelfManagedIoInit = SwCpuEvtSelfManagedIoInit;
     Pnp.EvtDeviceSelfManagedIoCleanup = SwCpuEvtSelfManagedIoCleanup;
+    Pnp.EvtDeviceSelfManagedIoSuspend = SwCpuEvtSelfManagedIoSuspend;
+    Pnp.EvtDeviceSelfManagedIoRestart = SwCpuEvtSelfManagedIoRestart;
     WdfDeviceInitSetPnpPowerEventCallbacks(DeviceInit, &Pnp);
     Status = WdfDeviceInitAssignName(DeviceInit, &DeviceName);
     if (!NT_SUCCESS(Status)) {
