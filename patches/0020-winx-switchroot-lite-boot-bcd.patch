@@ -11,9 +11,7 @@
  STATIC BOOLEAN IsWindowsPartition (EFI_HANDLE Handle);
  #ifdef SWITCH_LITE_GPU
  VOID LiteGpuPowerCheck (VOID);
-@@ -269,16 +273,34 @@
- }
- #endif
+@@ -271,14 +275,32 @@
  
 +// TRUE when both the winx-layout boot manager and its BCD exist (quiet: no error output when absent).
 +STATIC BOOLEAN
