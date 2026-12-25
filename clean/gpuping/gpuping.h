@@ -18,6 +18,8 @@ typedef struct gp_io {
     void (*page_sync)(void *ctx);   /* clean + invalidate the CPU cache for the test page */
     uint64_t (*ticks)(void *ctx);   /* ARM generic timer count, or NULL */
     uint32_t tick_hz;               /* its frequency */
+    volatile uint32_t *low_page;    /* mc: like test_page but below 4 GiB, or NULL */
+    uint64_t low_page_addr;
 } gp_io;
 
 typedef enum {
@@ -42,7 +44,8 @@ enum { GP_DRY = 0,       /* checks only */
        GP_RING = 6,      /* GP_FECS after initialising the GPU's internal register ring (privring.c) */
        GP_MMIO = 7,      /* ring init, then let FECS / GPCCS read and write GPU registers and record the results */
        GP_SURVEY = 8,
-       GP_SOC = 9 };     /* read-only look at the rendering-side SoC units (Host1x, display, DSI, MC, power gates, clocks); the GPU is not powered */  /* ring init, then read-only survey of PTIMER, PRI ring, PBUS, PFB, LTC, PFIFO, PBDMA, PGRAPH, GPC0 */
+       GP_SOC = 9,     /* read-only look at the rendering-side SoC units (Host1x, display, DSI, MC, power gates, clocks); the GPU is not powered */  /* ring init, then read-only survey of PTIMER, PRI ring, PBUS, PFB, LTC, PFIFO, PBDMA, PGRAPH, GPC0 */
+       GP_MC = 10 };     /* ring init, then PRAMIN reads with the memory controller's error registers logged around each */
 
 void gp_privring_init(const gp_io *io);
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0);

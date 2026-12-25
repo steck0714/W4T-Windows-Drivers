@@ -22,15 +22,16 @@ typedef struct {
     uint32_t en_v, rst_v;   /* soc: CAR V bank clock enable / reset (SOR0 / SOR1, VIC) */
     uint32_t window;    /* PBUS BAR0_WINDOW */
     int pramin_hits;    /* PRAMIN words served from the test page */
+    uint32_t mc_int; int mc_clears;   /* MC_INTSTATUS, write 1 to clear */
 } model;
 
-static volatile uint32_t test_page[0x410];
+static volatile uint32_t test_page[0x410], low_page[4];
 static uint64_t arm_ticks;
 static void ps(void *c) { (void)c; }
 static uint64_t tk(void *c) { (void)c; return arm_ticks += 19200000u; }
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -61,7 +62,8 @@ static uint32_t rd(void *c, uint32_t a)
         if (!powered(m) || m->clamp || (m->rst_x & (1u << 24)) || !(m->clk_x & (1u << 24))) m->forbidden++;
         return m->boot0;
     }
-    if (a >= 0x70019000 && a < 0x70019200) return 0;                                     /* memory controller: always on */
+    if (a == 0x70019000) return m->mc_int;
+    if (a >= 0x70019000 && a < 0x70020000) return 0;                                     /* memory controller: always on */
     if (a >= 0x50000000 && a < 0x50034000) {                                             /* Host1x: L28 */
         if (!((m->en_l >> 28) & 1) || ((m->rst_l >> 28) & 1)) m->forbidden++;
         return 0;
@@ -84,6 +86,9 @@ static uint32_t rd(void *c, uint32_t a)
         if (a == 0x200) return m->pmc_en;
         if (a == 0x1700) return m->window;
         if (a >= 0x700000 && a < 0x701040 && m->window == 0x03009000u) { m->pramin_hits++; return test_page[(a - 0x700000) / 4]; }
+        if (a >= 0x700000 && a < 0x700010 && (m->window == 0x03009100u || m->window == 0x02009100u)) return low_page[(a - 0x700000) / 4];
+        if (a >= 0x700000 && a < 0x700010) { m->mc_int |= 0x40; return 0xffffffffu; }   /* decode error */
+        if (a == 0x1100) return 0;
         if (a >= 0x106000 && a < 0x106400 && !(m->pmc_en & (1u << 21))) return 0xbadf1100u;
         if (a == 0x137250 || a == 0x122204 || a == 0x120058) return 0;
         if (scratch(m, a)) return *scratch(m, a);
@@ -121,6 +126,7 @@ static uint32_t rd(void *c, uint32_t a)
 }
 static void wr(void *c, uint32_t a, uint32_t v)
 {
+    if (a == 0x70019000) { model *mm = c; mm->writes++; mm->mc_int &= ~v; mm->mc_clears++; return; }
     model *m = c;
     if (a == 0x7000e6d4 && !(v & 1) && !powered(m)) m->forbidden++;   /* unclamp with the rail off */
     if (dropped(m)) return;
@@ -210,7 +216,7 @@ static void lg(void *c, const char *s, uint32_t v) { (void)c; (void)s; (void)v; 
 
 static gp_result run(model *m, int go, uint32_t *b)
 {
-    gp_io io = { m, rd, wr, ird, iwr, dl, lg, test_page, 0x90000000u, ps, tk, 19200000u };
+    gp_io io = { m, rd, wr, ird, iwr, dl, lg, test_page, 0x90000000u, ps, tk, 19200000u, low_page, 0x91000000u };
     return gp_run(&io, go, b);
 }
 static int same_state(const model *m)
@@ -303,6 +309,13 @@ int main(void)
     assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
     m = initial; m.hidrev = 0x00022217;
     assert(run(&m, GP_SOC, &b) == GP_WRONG_SOC && m.writes == 0); n++;
+    /* mc: the latched error is logged then cleared, window put back, no write to RAM, power state restored */
+    m = initial; m.lenient = 1; m.window = 0x123u; m.mc_int = 0x40;
+    for (i = 0; i < 16; i++) test_page[i] = 0x57340000u | (uint32_t)i;
+    for (i = 0; i < 4; i++) low_page[i] = 0x10574000u | (uint32_t)i;
+    test_page[0x400] = 0;
+    assert(run(&m, GP_MC, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started &&
+           m.window == 0x123u && m.mc_int == 0 && m.mc_clears == 2 && m.pramin_hits == 4 && test_page[0x400] == 0); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

@@ -1,4 +1,4 @@
-# GpuPing 0.9.4 仕様書（コマンドと出力の読み方）
+# GpuPing 0.9.5 仕様書（コマンドと出力の読み方）
 
 Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
 実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
@@ -21,6 +21,7 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 | 引数 | 何をするか | 書き込み（電源操作以外） | 実機結果 |
 |---|---|---|---|
 | `soc` | **GPU に電源を入れずに**、描画まわりの SoC 側（電源パーティション、CAR のクロック / リセット、メモリコントローラ、Host1x、表示コントローラ A / B、DSI / DSI-B、VIC、NVDEC、NVJPG、SOR0 / SOR1。0.9.3 で B 以降を追加）を読み取りだけで記録。電源・クロックが入っていない / リセット中のユニットは読まずに状態だけ記録する | なし（書き込みゼロ） | 0.9.1 は Host1x の連続読みで固まった（12/20）。**0.9.2 は完走**（Host1x は状態のみ、表示 / DSI は 1 レジスタごとにログ） |
+| `mc` | GPU を起こして ring 初期化後、MC のエラー記録を残して消し、PRAMIN 窓から RAM を数語読んで記録の変化を見る。`MC_INTSTATUS` の消去と `BAR0_WINDOW` 以外は書かない（実機は未実行） |
 | `survey` | ring の後、`survey_blocks[]` の領域を読み取りで走査。PTIMER を 1 ms 空けて 2 回読む | PMC_ENABLE の PFIFO / GR / CE2 ビット、BAR0 窓 `0x1700`（終了時に復元）、PRAMIN 経由で自分の RAM ページへ 16 語 | OK（2026-12-19、0.9） |
 | `mmio` | ring の後、FECS / GPCCS の自作プログラム（`falcon_mmio.asm`）に GPU レジスタを読み書きさせ、CPU の直接読み値と並べて記録 | CC_SCRATCH（`0x409800` `0x502800` `0x41a800`）のみ | OK（2026-12-19、0.9） |
 | `ring` | PRI リング初期化 → `fecs` と同じ | リング関連（`privring.c`） | OK（12/13, 12/19） |
@@ -120,4 +121,5 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 - [ ] `survey`（0.9.3 で追加）: GPC0 の `0x500400` `0x502000` `0x502400`、TPC0 の `0x504400`。
 - [ ] Host1x の同期レジスタ 9 か所の単独読み（0.9.3）。チャンネル領域（`0x50000000`〜）は読まない。
 - [ ] `survey`（2026-12-22 追加）: CE2（`0x106000`、PMC_ENABLE bit 21）、`0x405000` `0x410000` `0x501000` `0x503000`、Falcon 候補の制御レジスタ、PRAMIN 窓の読み取り試験。`survey` の書き込みは PMC_ENABLE に加えて CE2 ビットと `0x1700`（どちらも復元）。固まったら最後の `scan` / `probe: reading` / `pramin: reading` の行が位置。
+- [ ] `mc`（0.9.5）: 次に最優先で 1 回。結果の見方は `RESULTS-ja.md` の MC の節。
 - [ ] 実行順は `soc`（Host1x の単独読み）→ `survey` → `mmio`。`survey` は PTIMER 校正、PRAMIN の書き込み方向（自分のページのみ）、CE0 / CE1 / CE2 の確認を含む。

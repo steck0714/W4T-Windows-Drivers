@@ -8,6 +8,7 @@
  *                                       GpuPing.efi ring   (initialise the register ring, then as fecs)
  *                                       GpuPing.efi mmio   (ring, then FECS/GPCCS access GPU registers)
  *                                       GpuPing.efi survey (ring, then read-only scan of the GPU register blocks)
+ *                                       GpuPing.efi mc     (ring, then GPU reads of RAM with the MC error registers logged)
  *                                       GpuPing.efi soc    (read-only look at display / Host1x / MC / power gates; GPU stays off)
  * Log: \GpuPing.txt on the volume the app was started from, flushed line by line. */
 #include <Uefi.h>
@@ -112,8 +113,8 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
   EFI_LOADED_IMAGE_PROTOCOL *Li;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
   EFI_FILE_PROTOCOL *Root = NULL;
-  gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log, NULL, 0, PageSync, Ticks, 0 };
-  EFI_PHYSICAL_ADDRESS Pages = 0;
+  gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log, NULL, 0, PageSync, Ticks, 0, NULL, 0 };
+  EFI_PHYSICAL_ADDRESS Pages = 0, LowPages = 0;
   uint32_t Boot0;
   gp_result R;
   int Mode;
@@ -126,11 +127,11 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
-  Mode = HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_SOC ? "GpuPing 0.9.4 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.4 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.4 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.4 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.4 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.4 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.4 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.4 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.9.4 (go)\r\n" : "GpuPing 0.9.4 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey' or 'soc')\r\n");
+  Mode = HasArg(Li, L"mc") ? GP_MC : HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
+  Emit(Mode == GP_MC ? "GpuPing 0.9.5 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.5 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.5 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.5 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.5 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.5 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.5 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.5 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.5 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.9.5 (go)\r\n" : "GpuPing 0.9.5 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc' or 'mc')\r\n");
   /* survey: a 64 KiB aligned page with a known pattern for the PRAMIN window test (32 pages to find the alignment) */
-  if (Mode == GP_SURVEY && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
+  if ((Mode == GP_SURVEY || Mode == GP_MC) && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
     UINT32 I, *P = (UINT32 *)(UINTN)((Pages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);
     for (I = 0; I < 0x10000 / 4; I++) P[I] = 0x57340000u | I;
     WriteBackInvalidateDataCacheRange(P, 0x10000);
@@ -138,9 +139,20 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     mTestPage = P;
     Io.test_page_addr = (UINTN)P;
   }
+  if (Mode == GP_MC) {                  /* a second page below 4 GiB, to compare with the one above */
+    LowPages = 0xffffffffu;
+    if (!EFI_ERROR(gBS->AllocatePages(AllocateMaxAddress, EfiBootServicesData, 32, &LowPages))) {
+      UINT32 I, *P = (UINT32 *)(UINTN)((LowPages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);
+      for (I = 0; I < 0x10000 / 4; I++) P[I] = 0x10574000u | I;
+      WriteBackInvalidateDataCacheRange(P, 0x10000);
+      Io.low_page = P;
+      Io.low_page_addr = (UINTN)P;
+    } else LowPages = 0;
+  }
   { uint64_t F; __asm__ volatile ("mrs %0, cntfrq_el0" : "=r" (F)); Io.tick_hz = (uint32_t)F; }
   R = gp_run(&Io, Mode, &Boot0);
   if (Pages) gBS->FreePages(Pages, 32);
+  if (LowPages) gBS->FreePages(LowPages, 32);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);
   if (mLog) mLog->Close(mLog);

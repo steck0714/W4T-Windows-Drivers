@@ -529,6 +529,88 @@ static void survey(const gp_io *io)
     ce_probe(io);
 }
 
+/* ---- mc: what does the memory controller say when the GPU reads RAM? ------------------------------------------
+ * The 12/20 and 12/25 soc logs show a latched MC error: INTSTATUS 0x40, ERR_STATUS 0x20000058. By Linux's tables that is
+ * "EMEM decode error, read, client 88 = gpusrd" (the GPU), address 0: GPU reads do reach the memory controller.
+ * Here: log the error registers, clear them (write 1 to INTSTATUS, as Linux's handler does), then point the PRAMIN
+ * window at different places, read 4 words and log the registers again after each. Writes: BAR0_WINDOW (put back) and
+ * the MC_INTSTATUS clear. No GPU write to RAM. Register offsets: Linux drivers/memory/tegra (mc.c, mc.h). */
+#define MC_BASE         0x70019000u
+#define MC_INTSTATUS    (MC_BASE + 0x000u)
+#define WINDOW_SYSMEM_COH (2u << 24)
+
+static const struct { const char *name; uint32_t off; } mc_err_regs[] = {
+    { "mc: INTSTATUS", 0x000 }, { "mc: ERR_STATUS", 0x008 }, { "mc: ERR_ADR", 0x00c },
+    { "mc: ERR_SEC_STATUS", 0x67c }, { "mc: ERR_SEC_ADR", 0x680 },
+    { "mc: ERR_GEN_CARVEOUT_STATUS", 0xc00 }, { "mc: ERR_GEN_CARVEOUT_ADR", 0xc04 },
+    { "mc: ERR_VPR_STATUS", 0x654 }, { "mc: ERR_VPR_ADR", 0x658 },
+    { "mc: ERR_ROUTE_STATUS", 0x9c0 }, { "mc: ERR_ROUTE_ADR", 0x9c4 },
+};
+
+static void mc_snapshot(const gp_io *io)
+{
+    uint32_t i;
+    for (i = 0; i < sizeof(mc_err_regs) / sizeof(mc_err_regs[0]); i++) SAY(mc_err_regs[i].name, RD(MC_BASE + mc_err_regs[i].off));
+}
+
+static void mc_clear(const gp_io *io)
+{
+    uint32_t v = RD(MC_INTSTATUS);
+    if (v) WR(MC_INTSTATUS, v);
+    SAY("mc: INTSTATUS after clear", RD(MC_INTSTATUS));
+}
+
+static void mc_trial(const gp_io *io, const char *name, uint32_t window, volatile uint32_t *page)
+{
+    uint32_t i, got, match = 0;
+
+    mc_clear(io);
+    SAY(name, window);
+    WR(BAR0_WINDOW, window);
+    SAY("mc: BAR0_WINDOW read back", RD(BAR0_WINDOW));
+    for (i = 0; i < 4; i++) {
+        SAY("mc: reading", PRAMIN + i * 4);
+        got = RD(PRAMIN + i * 4);
+        SAY("mc: value", got);
+        if (page && got == page[i]) match++;
+    }
+    if (page) SAY("mc: words matching RAM (of 4)", match);
+    US(100);
+    mc_snapshot(io);
+    SAY("mc: GPU PBUS_INTR_0", RD(BAR0 + 0x001100u));
+}
+
+static int window_page(const volatile uint32_t *p, uint64_t addr) { return p && !(addr & 0xffffu) && !(addr >> 40); }
+
+static void mc_test(const gp_io *io)
+{
+    uint32_t old = RD(BAR0_WINDOW);
+
+    SAY("mc: INTMASK", RD(MC_BASE + 0x004u));
+    SAY("mc: SMMU_CONFIG", RD(MC_BASE + 0x010u));
+    SAY("mc: SMMU GPU ASID register", RD(MC_BASE + 0xaacu));
+    SAY("mc: GPU PBUS_INTR_0", RD(BAR0 + 0x001100u));
+    SAY("mc: BAR0_WINDOW before", old);
+    SAY("mc: as found (latched since before this test)", 0);
+    mc_snapshot(io);
+
+    mc_trial(io, "mc: trial vidmem address 0", 0, 0);
+    if (window_page(io->test_page, io->test_page_addr)) {
+        SAY("mc: page address high", (uint32_t)(io->test_page_addr >> 32));
+        SAY("mc: page address low", (uint32_t)io->test_page_addr);
+        mc_trial(io, "mc: trial page, non-coherent", WINDOW_SYSMEM_NCOH | (uint32_t)(io->test_page_addr >> 16), io->test_page);
+    }
+    if (window_page(io->low_page, io->low_page_addr)) {
+        SAY("mc: low page address", (uint32_t)io->low_page_addr);
+        mc_trial(io, "mc: trial low page, non-coherent", WINDOW_SYSMEM_NCOH | (uint32_t)(io->low_page_addr >> 16), io->low_page);
+        mc_trial(io, "mc: trial low page, coherent", WINDOW_SYSMEM_COH | (uint32_t)(io->low_page_addr >> 16), io->low_page);
+    }
+    WR(BAR0_WINDOW, old);
+    SAY("mc: BAR0_WINDOW restored", RD(BAR0_WINDOW));
+    mc_clear(io);
+    SAY("mc: done", 0);
+}
+
 /* ---- soc: the units around the GPU that rendering needs (display, Host1x, memory controller) ---------------------
  * Read only, and the GPU is not powered. Registers of a unit are read only if its power partition is on, its clock is
  * enabled and its reset is released; otherwise the state is logged and the unit is skipped (an unclocked Tegra unit
@@ -712,7 +794,8 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         else {
             inventory(io);
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
-            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY) gp_privring_init(io);
+            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC) gp_privring_init(io);
+            if (mode == GP_MC) mc_test(io);
             if (mode == GP_SURVEY) survey(io);
             if (mode == GP_MMIO) {
                 if (falcon_mmio(io, FECS, fecs_ops, sizeof(fecs_ops) / sizeof(fecs_ops[0]))) r = GP_FALCON_NO_RUN;
