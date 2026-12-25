@@ -38,6 +38,13 @@ jobs:
           # Erista (T210): the dispatch inputs above apply to this entry only
           - board: erista
             opts: ""
+          # Erista comparison builds, to find what makes UEFI slow on the console
+          - board: erista-nohandoff
+            opts: "--no-handoff"
+          - board: erista-fastinit
+            opts: "--fast-init"
+          - board: erista-ehci
+            opts: "--ehci"
           # Switch Lite (HDH-001, T214): compile check with a placeholder card header. The image matches no SD card and must not be flashed.
           # A real Lite image needs YOUR card's winarm-target.h: ./build.sh --lite --lite-target=/path/winarm-target.h
           - board: lite

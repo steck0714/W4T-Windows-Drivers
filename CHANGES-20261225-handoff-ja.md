@@ -16,13 +16,27 @@ Windows の読み込み表示が 4 回ほど回って固まる。
 - `tools/hayato_handoff.py` (新規): hayato41200 の Erista 向けクロック表と PMIC 初期化を戻し、PinMuxDxe を入れる。
   Lite / Mariko / OLED は変えない。
 - `--ehci` (新規): 以前の EHCI 構成。初期化されない SWOA 機器は ACPI に出さない。
-- `--win-landscape` を標準にした。向きは UEFI と同じ (`SWITCH_FB_ROTATE=2`)。戻すのは `--win-portrait`。
+- `--win-landscape` を標準にした (下の追記で取りやめ)。
 
 ## 使う前に
 - `tegra21x_xusb_firmware` は無くてもよい。無い場合は UEFI が EHCI に切り替え、Windows にも EHC0 を見せる
   (`tools/ehci_fallback_acpi.py`)。キーボードとマウスが最低限の目標。USB メモリはファームなしの EHCI では
   使えなかったという報告があり、原因は未調査。
 - 起動時に青い画面の初期化ログが出て、10 秒以上待つ。
-- 横画面では、タッチドライバ (`switchtouch`) の座標が 90 度ずれる見込み (縦画面前提のため)。
-- 画面が乱れる場合は `./build.sh --win-portrait`。
 - 上の構成でも固まる場合は、別の原因がある。どこで止まったかと、使った bl33.bin の `out/sources.txt` が手がかりになる。
+
+## 追記: 実機で重い・水色画面になった件
+実機で「全体が非常に重い (EhciDxeTegra も)」「Windows の表示が出ない」「文字のない水色の画面」が報告された
+(軽いのは startup.nsh だけ)。
+
+- 横画面化 (`--win-landscape`) を標準から外した。OS ローダー起動時だけ画面を切り替える処理で、水色画面の
+  原因として一番疑わしい (ログでは未確認)。
+- `hayato_handoff.py` が `--ehci` にも適用されていたので、基板初期化の構成だけに限定した。
+- UEFI が重い原因は未特定。CI が比較用の bl33 を出すので、順に実機で試して切り分ける。
+
+| artifact | 中身 | 軽ければ分かること |
+|---|---|---|
+| `bl33-erista` | 標準 (基板初期化 + 縦画面) | 重さは横画面化が原因 |
+| `bl33-erista-nohandoff` | クロック/PMIC/PinMux 差し替えなし | 差し替えが原因 |
+| `bl33-erista-fastinit` | 初期化を早く始め、ログを描画しない | 待ち時間とログ描画が原因 |
+| `bl33-erista-ehci` | 基板初期化なし | 基板初期化が原因 |

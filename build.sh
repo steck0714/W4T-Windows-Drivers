@@ -2,13 +2,15 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--ehci] [--win-portrait] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--ehci] [--no-handoff] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : (Erista) same as --woa: hayato41200's board bring-up (UsbPowerAuditDxe) powers and clocks the SWOA
 #             devices, and the boot manager waits for it to finish before Windows starts. xHCI needs
 #             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI and Windows is shown EHC0
-#             instead of XHC0. Windows starts in landscape (--win-landscape).
+#             instead of XHC0. Windows starts in the panel-native portrait framebuffer.
 #   --ehci         : previous default: EHCI only (USB keyboard in UEFI and Windows, no XUSB firmware), no SWOA devices.
-#   --win-portrait : hand Windows the panel-native 720x1280 framebuffer as before.
+#   --no-handoff   : board bring-up, but without tools/hayato_handoff.py (to isolate slowness).
+#   --win-landscape: hand Windows a 1280x720 framebuffer (DC column scan; opt-in, suspected blank/cyan screen).
+#   --win-portrait : panel-native 720x1280 framebuffer (default).
 #   --ruje-uefi    : build NintendoSwitchPkg from ruje0504-2/winx (hdh001-hekate-sd) MERGED with steck0714/winx instead of
 #                    steck0714/winx alone. ruje is ahead (B01 UsbPrepare, board detect, JoyCon/Aula/Iowa ACPI, GPU power ASL,
 #                    wifi 0.5.8 records). Nothing of steck's is dropped; a merge conflict stops the build.
@@ -39,7 +41,7 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; B01=""
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; NO_HANDOFF=0; B01=""
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -50,13 +52,14 @@ for a in "$@"; do
     --winx-rev=*) WINX_REV="${a#--winx-rev=}" ;;   # pin steck0714/winx to a full commit sha (e.g. the pre-patch base 2a081e2... for --skip-patch bisecting)
     --skip-patch=*) SKIP_PATCHES="$SKIP_PATCHES ${a#--skip-patch=}" ;;   # bisect: e.g. --skip-patch=0001
     --woa)      WOA=1 ;;
+    --no-handoff) NO_HANDOFF=1 ;;   # isolation: board bring-up without hayato41200 clock/PMIC/pinmux changes
     --ehci)     EHCI=1 ;;   # old Erista default: EHCI only, no board bring-up, no SWOA devices
     --ruje-uefi)  RUJE_UEFI=1 ;;
     --hayato-extras) HAYATO_EXTRAS=1 ;;
     --hayato-touch)  HAYATO_TOUCH=1 ;;
     --gpu-probe)     GPU_PROBE=1 ;;
-    --win-landscape) WIN_LANDSCAPE=1 ;;   # default: 1280x720 linear GOP for the OS loader via DC column scan (untested on hardware)
-    --win-portrait)  WIN_PORTRAIT=1 ;;    # keep the panel-native 720x1280 GOP for the OS loader
+    --win-landscape) WIN_LANDSCAPE=1 ;;   # opt-in: 1280x720 linear GOP for the OS loader via DC column scan (untested on hardware)
+    --win-portrait)  WIN_PORTRAIT=1 ;;    # default: panel-native 720x1280 GOP for the OS loader
     --sd-fast)       SD_FAST=1 ;;     # SdMmcDxe: up to 256 KiB requests + Auto CMD12 (faster UEFI-side reads; untested on hardware)
     --fast-init)     FAST_INIT=1 ;;   # UsbPowerAuditDxe board bring-up 0.5 s after load instead of 10 s (needs --woa; untested on hardware)
     --erista-dock) ERISTA_DOCK=1; ERISTA_BOARD=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # Erista + genuine dock display (ruje0504-2 tree: SWITCH_ERISTA_DISPLAY + SWITCH_DOCK_DISPLAY); needs the ruje base, so it implies --ruje-uefi --woa --erista-gpu. Untested on hardware
@@ -67,7 +70,7 @@ for a in "$@"; do
   esac
 done
 
-# Defaults (hayato41200 based): Erista runs the board bring-up before Windows; Windows starts in landscape.
+# Defaults (hayato41200 based): Erista runs the board bring-up before Windows.
 if [ "$EHCI" = 1 ] && { [ "$WOA" = 1 ] || [ "$LITE" = 1 ] || [ -n "$B01" ]; }; then
   echo "--ehci is the Erista EHCI-only profile; do not combine it with --woa, --erista-dock, --joycon, --lite, --iowa or --aula" >&2; exit 1
 fi
@@ -98,7 +101,6 @@ if [ "$WIN_LANDSCAPE" = 1 ] && [ "$ERISTA_DOCK" = 1 ]; then
   echo "--win-landscape is for the internal panel only; do not combine with --erista-dock" >&2; exit 1
 fi
 if [ "$EHCI$LITE" = 00 ] && [ -z "$B01" ]; then WOA=1; fi
-if [ "$WIN_PORTRAIT$ERISTA_DOCK" = 00 ] && [ -z "$B01" ]; then WIN_LANDSCAPE=1; fi
 if [ "$FAST_INIT" = 1 ] && [ "$WOA" != 1 ]; then
   echo "--fast-init requires --woa (UsbPowerAuditDxe is not in the EHCI profile)" >&2
   exit 1
@@ -240,7 +242,10 @@ if [ $HAYATO_EXTRAS = 1 ] || [ $HAYATO_TOUCH = 1 ]; then
   python3 -I "$HERE/tools/hayato_extras.py" ref_hayato NintendoSwitchPkg "${H[@]}"
 fi
 
-python3 -I "$HERE/tools/hayato_handoff.py" NintendoSwitchPkg   # Erista: hayato41200 clock/PMIC/pinmux hand-off
+# hand-off only for the board bring-up profile: --ehci keeps winx's own clock/PMIC setup
+if [ $WOA = 1 ] && [ $NO_HANDOFF = 0 ]; then
+  python3 -I "$HERE/tools/hayato_handoff.py" NintendoSwitchPkg   # Erista: hayato41200 clock/PMIC/pinmux hand-off
+fi
 python3 -I "$HERE/tools/ehci_fallback_acpi.py" NintendoSwitchPkg   # EHC0 for Windows when UEFI fell back to EHCI
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 python3 -I "$HERE/tools/bds_reconnect.py" NintendoSwitchPkg   # drivers connected again after board init, before the boot menu
