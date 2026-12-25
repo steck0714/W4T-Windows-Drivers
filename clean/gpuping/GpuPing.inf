@@ -10,6 +10,7 @@
   GpuPing.c
   gpuping.c
   privring.c
+  pmu.c
   gpuping.h
 [Packages]
   MdePkg/MdePkg.dec

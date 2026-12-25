@@ -796,6 +796,7 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
             if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC) gp_privring_init(io);
             if (mode == GP_MC) mc_test(io);
+            if (mode == GP_PMU) gp_pmu_state(io);
             if (mode == GP_SURVEY) survey(io);
             if (mode == GP_MMIO) {
                 if (falcon_mmio(io, FECS, fecs_ops, sizeof(fecs_ops) / sizeof(fecs_ops[0]))) r = GP_FALCON_NO_RUN;

@@ -45,9 +45,11 @@ enum { GP_DRY = 0,       /* checks only */
        GP_MMIO = 7,      /* ring init, then let FECS / GPCCS read and write GPU registers and record the results */
        GP_SURVEY = 8,
        GP_SOC = 9,     /* read-only look at the rendering-side SoC units (Host1x, display, DSI, MC, power gates, clocks); the GPU is not powered */  /* ring init, then read-only survey of PTIMER, PRI ring, PBUS, PFB, LTC, PFIFO, PBDMA, PGRAPH, GPC0 */
-       GP_MC = 10 };     /* ring init, then PRAMIN reads with the memory controller's error registers logged around each */
+       GP_MC = 10,     /* ring init, then PRAMIN reads with the memory controller's error registers logged around each */
+       GP_PMU = 11 };    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */
 
 void gp_privring_init(const gp_io *io);
+void gp_pmu_state(const gp_io *io);
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0);
 const char *gp_result_name(gp_result r);
 #endif

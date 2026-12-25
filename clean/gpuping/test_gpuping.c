@@ -316,6 +316,16 @@ int main(void)
     test_page[0x400] = 0;
     assert(run(&m, GP_MC, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started &&
            m.window == 0x123u && m.mc_int == 0 && m.mc_clears == 2 && m.pramin_hits == 4 && test_page[0x400] == 0); n++;
+    /* pmu: power on, read only; the only extra writes are PMC_ENABLE on and back; no code / data port, no program */
+    m = initial;
+    assert(run(&m, GP_INFO, &b) == GP_OK); total = m.writes;
+    m = initial;
+    assert(run(&m, GP_PMU, &b) == GP_OK && m.writes == total + 2 && !m.started && !m.ring && !m.dport && !m.iport &&
+           m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
+    m = initial; m.boot0 = 0x13000000u;
+    assert(run(&m, GP_PMU, &b) == GP_OK && same_state(&m)); n++;
+    m = initial;
+    assert(run(&m, GP_FALCON, &b) == GP_OK); total = m.writes;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }
