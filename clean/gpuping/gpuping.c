@@ -551,8 +551,10 @@ static const soc_unit soc_units[] = {
     { "soc: VIC",                     0x54340000u, 0x100, 23,           0x360, 0x358, 18 },
     { "soc: NVDEC",                   0x54480000u, 0x100, 25,           0x364, 0x35c, 2 },
     { "soc: NVJPG",                   0x54380000u, 0x100, 26,           0x364, 0x35c, 3 },
-    { "soc: SOR0",                    0x54540000u, 0x100, 17,           0x360, 0x358, 22 },
-    { "soc: SOR1",                    0x54580000u, 0x100, 17,           0x360, 0x358, 23 },
+    /* 12/25 (0.9.3 on the console): SOR0 passed power / clock / reset (0x110) and the console froze on its FIRST register
+     * (0x54540000). The gate check does not make a unit safe. State only until the cause is known; SOR1 never ran. */
+    { "soc: SOR0 (state only)",       0x54540000u, 0,     17,           0x360, 0x358, 22 },
+    { "soc: SOR1 (state only)",       0x54580000u, 0,     17,           0x360, 0x358, 23 },
     /* len 0 = log the state only. 12/20 (0.9.1): Host1x passed the power / clock / reset check, answered at +0x0 and +0x4,
      * then the console froze somewhere in +0x8..+0xff. Do not scan it from the base again; look for the register apertures. */
     { "soc: Host1x (state only)",     0x50000000u, 0,     NO_PARTITION, 0x10, 0x04, 28 },   /* CLK_OUT_ENB_L / RST_DEVICES_L bit 28 */

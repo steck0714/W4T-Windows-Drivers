@@ -127,8 +127,8 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
   Mode = HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_SOC ? "GpuPing 0.9.3 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.3 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.3 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.3 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.3 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.3 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.3 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.3 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.9.3 (go)\r\n" : "GpuPing 0.9.3 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey' or 'soc')\r\n");
+  Emit(Mode == GP_SOC ? "GpuPing 0.9.4 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.4 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.4 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.4 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.4 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.4 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.4 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.4 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.9.4 (go)\r\n" : "GpuPing 0.9.4 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey' or 'soc')\r\n");
   /* survey: a 64 KiB aligned page with a known pattern for the PRAMIN window test (32 pages to find the alignment) */
   if (Mode == GP_SURVEY && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
     UINT32 I, *P = (UINT32 *)(UINTN)((Pages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);

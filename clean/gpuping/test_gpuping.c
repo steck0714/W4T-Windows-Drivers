@@ -19,6 +19,7 @@ typedef struct {
     uint32_t timer;     /* PTIMER model: advances on every read */
     uint32_t pg, en_l, rst_l, rst_h;   /* soc: power gates, CAR L enable, reset L / H */
     int lenient;        /* survey: unknown register blocks read as 0 */
+    uint32_t en_v, rst_v;   /* soc: CAR V bank clock enable / reset (SOR0 / SOR1, VIC) */
     uint32_t window;    /* PBUS BAR0_WINDOW */
     int pramin_hits;    /* PRAMIN words served from the test page */
 } model;
@@ -29,7 +30,7 @@ static void ps(void *c) { (void)c; }
 static uint64_t tk(void *c) { (void)c; return arm_ticks += 19200000u; }
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -52,7 +53,9 @@ static uint32_t rd(void *c, uint32_t a)
     case 0x60006004: return m->rst_l;
     case 0x60006008: return m->rst_h;
     case 0x60006010: return m->en_l;
-    case 0x6000600c: case 0x60006018: case 0x60006358: case 0x6000635c: case 0x60006360: case 0x60006364:
+    case 0x60006360: return m->en_v;
+    case 0x60006358: return m->rst_v;
+    case 0x6000600c: case 0x60006018: case 0x6000635c: case 0x60006364:
     case 0x60006298: case 0x600062a4: return 0;
     case 0x57000000:   /* touching the GPU unpowered / clamped / in reset would hang a real console */
         if (!powered(m) || m->clamp || (m->rst_x & (1u << 24)) || !(m->clk_x & (1u << 24))) m->forbidden++;
@@ -294,6 +297,9 @@ int main(void)
     m = initial; m.pg = 0; m.en_l = (1u << 27) | (1u << 28); m.clk_h |= 1u << 16;   /* display partition off */
     assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
     m = initial; m.pg = 1u << 18; m.en_l = (1u << 27) | (1u << 28); m.rst_l = 1u << 27; m.clk_h |= 1u << 16; m.rst_h = 1u << 16;   /* held in reset */
+    assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
+    /* 12/25: SOR0 passed power / clock / reset and froze the console on its first register: logged, never read */
+    m = initial; m.pg = (1u << 18) | (1u << 17); m.en_l = (1u << 27) | (1u << 28); m.clk_h |= 1u << 16; m.en_v = 3u << 22;
     assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
     m = initial; m.hidrev = 0x00022217;
     assert(run(&m, GP_SOC, &b) == GP_WRONG_SOC && m.writes == 0); n++;

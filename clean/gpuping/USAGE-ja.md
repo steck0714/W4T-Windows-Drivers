@@ -1,4 +1,4 @@
-# GpuPing 0.9.3 仕様書（コマンドと出力の読み方）
+# GpuPing 0.9.4 仕様書（コマンドと出力の読み方）
 
 Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
 実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
@@ -116,7 +116,7 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 
 ## 9. 関連ファイル
 `RESULTS-ja.md`（実機結果）、`logs/`（生ログ、日付ごと）、`../PROVENANCE-ja.md`（由来）、`THIRD-PARTY.txt`、`falcon_ping.asm` / `falcon_mmio.asm`（Falcon プログラム）、`test_gpuping.c`（ホストテスト）。
-- [ ] `soc`（0.9.3 で追加）: 表示コントローラ B、DSI-B、VIC、NVDEC、NVJPG、SOR0 / SOR1。電源パーティションと CAR のビット（DC-B L26、DSIB U18、VIC V18、SOR0 V22、SOR1 V23、NVDEC W2、NVJPG W3）は記憶に基づくもので未確認。ゲートが OFF なら読まずに状態だけ記録される。固まったら最後の `soc: reading` が位置。
+- [ ] `soc`（0.9.3 で追加。12/25: DC-B・DSI-B・VIC・NVDEC・NVJPG はゲートで飛ばされ、SOR0 は最初のレジスタで固まったので 0.9.4 で状態のみ）: 表示コントローラ B、DSI-B、VIC、NVDEC、NVJPG、SOR0 / SOR1。電源パーティションと CAR のビット（DC-B L26、DSIB U18、VIC V18、SOR0 V22、SOR1 V23、NVDEC W2、NVJPG W3）は記憶に基づくもので未確認。ゲートが OFF なら読まずに状態だけ記録される。固まったら最後の `soc: reading` が位置。
 - [ ] `survey`（0.9.3 で追加）: GPC0 の `0x500400` `0x502000` `0x502400`、TPC0 の `0x504400`。
 - [ ] Host1x の同期レジスタ 9 か所の単独読み（0.9.3）。チャンネル領域（`0x50000000`〜）は読まない。
 - [ ] `survey`（2026-12-22 追加）: CE2（`0x106000`、PMC_ENABLE bit 21）、`0x405000` `0x410000` `0x501000` `0x503000`、Falcon 候補の制御レジスタ、PRAMIN 窓の読み取り試験。`survey` の書き込みは PMC_ENABLE に加えて CE2 ビットと `0x1700`（どちらも復元）。固まったら最後の `scan` / `probe: reading` / `pramin: reading` の行が位置。
