@@ -17,7 +17,6 @@
 #include <Library/IoLib.h>
 #include <Library/PrintLib.h>
 #include <Library/BaseLib.h>
-#include <Library/CacheMaintenanceLib.h>
 #include <Protocol/LoadedImage.h>
 #include <Protocol/SimpleFileSystem.h>
 #include "gpuping.h"
@@ -78,8 +77,19 @@ static uint32_t Rd32(void *C, uint32_t A) { return MmioRead32(A); }
 static void Wr32(void *C, uint32_t A, uint32_t V) { MmioWrite32(A, V); MemoryFence(); }
 static void Delay(void *C, uint32_t Us) { gBS->Stall(Us); }
 
+/* Not CacheMaintenanceLib: MdePkg's AArch64 BaseCacheMaintenanceLib is ASSERT (FALSE) stubs, so in a RELEASE build it
+ * cleaned nothing and the GPU and CPU saw stale data (12/25 logs: PRAMIN pages 0 of 16). Do the maintenance here. */
+static void CleanInvalidate(const void *P, UINTN Length) {
+  UINT64 Ctr;
+  UINTN Line, A;
+  __asm__ volatile ("mrs %0, ctr_el0" : "=r" (Ctr));
+  Line = (UINTN)4 << ((Ctr >> 16) & 0xF);
+  for (A = (UINTN)P & ~(Line - 1); A < (UINTN)P + Length; A += Line) __asm__ volatile ("dc civac, %0" :: "r" (A) : "memory");
+  __asm__ volatile ("dsb sy" ::: "memory");
+}
+
 static VOID *mTestPage;
-static void PageSync(void *C) { if (mTestPage) WriteBackInvalidateDataCacheRange(mTestPage, 0x10000); }
+static void PageSync(void *C) { if (mTestPage) CleanInvalidate(mTestPage, 0x10000); }
 static uint64_t Ticks(void *C) { uint64_t V; __asm__ volatile ("isb; mrs %0, cntpct_el0" : "=r" (V)); return V; }
 
 static void Emit(CONST CHAR8 *Line)
@@ -128,13 +138,13 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
   Mode = HasArg(Li, L"mc") ? GP_MC : HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_MC ? "GpuPing 0.9.5 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.5 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.5 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.5 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.5 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.5 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.5 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.5 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.5 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.9.5 (go)\r\n" : "GpuPing 0.9.5 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc' or 'mc')\r\n");
+  Emit(Mode == GP_MC ? "GpuPing 0.9.7 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.7 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.7 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.7 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.7 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.7 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.7 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.7 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.7 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.9.7 (go)\r\n" : "GpuPing 0.9.7 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc' or 'mc')\r\n");
   /* survey: a 64 KiB aligned page with a known pattern for the PRAMIN window test (32 pages to find the alignment) */
   if ((Mode == GP_SURVEY || Mode == GP_MC) && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
     UINT32 I, *P = (UINT32 *)(UINTN)((Pages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);
     for (I = 0; I < 0x10000 / 4; I++) P[I] = 0x57340000u | I;
-    WriteBackInvalidateDataCacheRange(P, 0x10000);
+    CleanInvalidate(P, 0x10000);
     Io.test_page = P;
     mTestPage = P;
     Io.test_page_addr = (UINTN)P;
@@ -144,7 +154,7 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(gBS->AllocatePages(AllocateMaxAddress, EfiBootServicesData, 32, &LowPages))) {
       UINT32 I, *P = (UINT32 *)(UINTN)((LowPages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);
       for (I = 0; I < 0x10000 / 4; I++) P[I] = 0x10574000u | I;
-      WriteBackInvalidateDataCacheRange(P, 0x10000);
+      CleanInvalidate(P, 0x10000);
       Io.low_page = P;
       Io.low_page_addr = (UINTN)P;
     } else LowPages = 0;

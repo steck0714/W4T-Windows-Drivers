@@ -13,6 +13,8 @@ mkdir -p "$WS/GpuPingPkg" "$WS/Conf"; cp "$HERE"/{GpuPing.c,GpuPing.inf,GpuPing.
   set --; . edksetup.sh >/dev/null; export PATH=$EDK2/BaseTools/BinWrappers/PosixLike:$PATH
   build -a AARCH64 -t GCC -b RELEASE -p GpuPingPkg/GpuPing.dsc >"$WS/build.log" 2>&1 ) || { tail -30 "$WS/build.log"; exit 1; }
 cp "$WS/Build/GpuPing/RELEASE_GCC/AARCH64/GpuPing.efi" "$OUT/"
+# The cache maintenance must really be in the binary (it was silently empty up to 0.9.6).
+aarch64-linux-gnu-objdump -d "$OUT/GpuPing.efi" >"$WS/dis"; grep -qE 'dc[[:space:]]+civac' "$WS/dis" || { echo "GpuPing.efi has no dc civac"; exit 1; }
 # Smoke test: QEMU virt has RAM at these addresses, so the app must refuse with WRONG_SOC and write its log.
 truncate -s 64M "$WS/b.img"; mformat -i "$WS/b.img" -F -c 1 ::
 mmd -i "$WS/b.img" ::/EFI ::/EFI/BOOT
@@ -22,4 +24,4 @@ printf '@echo -off\r\nfs0:\r\nGpuPing.efi go\r\nreset -s\r\n' > "$WS/startup.nsh
 timeout 120 qemu-system-aarch64 -machine virt -cpu cortex-a57 -m 1024 -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd -nic none \
   -display none -monitor none -serial null -drive if=none,file="$WS/b.img",format=raw,id=b -device virtio-blk-device,drive=b
 mtype -i "$WS/b.img" ::/GpuPing.txt | tee "$WS/log"
-grep -q 'GpuPing 0.9.5 (go)' "$WS/log" && grep -q 'RESULT: WRONG_SOC' "$WS/log" && echo "QEMU smoke test PASS"
+grep -q 'GpuPing 0.9.7 (go)' "$WS/log" && grep -q 'RESULT: WRONG_SOC' "$WS/log" && echo "QEMU smoke test PASS"
