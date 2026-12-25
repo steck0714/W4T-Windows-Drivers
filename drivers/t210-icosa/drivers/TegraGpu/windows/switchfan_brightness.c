@@ -24,10 +24,12 @@ BOOLEAN TgGpuSwitchFanBrightnessBoard(const struct _TG_GPU_ADAPTER *a)
 /* The handle is not kept: an open handle would block removal of switchfan. */
 static NTSTATUS request(ULONG code,PVOID in,ULONG in_bytes,PVOID out,ULONG out_bytes,ULONG_PTR *got)
 {
-    UNICODE_STRING name=RTL_CONSTANT_STRING(L"\\Device\\SwitchBacklight");
+    UNICODE_STRING name;
+    /* Not RTL_CONSTANT_STRING: clang rejects it here under /WX (-Wsizeof-array-div). */
     OBJECT_ATTRIBUTES attributes;
     IO_STATUS_BLOCK iosb={0};
     HANDLE handle=NULL;
+    RtlInitUnicodeString(&name,L"\\Device\\SwitchBacklight");
     InitializeObjectAttributes(&attributes,&name,OBJ_CASE_INSENSITIVE|OBJ_KERNEL_HANDLE,NULL,NULL);
     NTSTATUS status=ZwCreateFile(&handle,GENERIC_READ|GENERIC_WRITE|SYNCHRONIZE,&attributes,&iosb,
         NULL,0,FILE_SHARE_READ|FILE_SHARE_WRITE,FILE_OPEN,FILE_SYNCHRONOUS_IO_NONALERT,NULL,0);
