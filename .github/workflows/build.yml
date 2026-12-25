@@ -10,8 +10,8 @@ on:
         description: "Include the EfiFs file-system drivers (NTFS/ext4/...)"
         type: boolean
         default: true
-      woa:
-        description: "WOA/xHCI build (needs xusb firmware on the ESP). Off = EHCI (EhciDxeTegra)"
+      ehci:
+        description: "Old EHCI-only profile (no xusb firmware needed, no SWOA devices). Off = board bring-up + xHCI"
         type: boolean
         default: false
       skip_patch0001:
@@ -63,7 +63,7 @@ jobs:
           OPTS="${{ matrix.opts }}"
           if [ "${{ matrix.board }}" = "erista" ]; then
             if [ "${{ github.event_name == 'workflow_dispatch' && inputs.fsdrv == false }}" = "true" ]; then OPTS="$OPTS --no-fsdrv"; fi
-            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.woa == true }}" = "true" ]; then OPTS="$OPTS --woa"; fi
+            if [ "${{ github.event_name == 'workflow_dispatch' && inputs.ehci == true }}" = "true" ]; then OPTS="$OPTS --ehci"; fi
             if [ "${{ github.event_name == 'workflow_dispatch' && inputs.erista_gpu == true }}" = "true" ]; then OPTS="$OPTS --erista-gpu"; fi
             # patches 0001-0028 are already in steck0714/winx 53fd107; bisecting needs the pre-patch base
             if [ "${{ github.event_name == 'workflow_dispatch' && inputs.skip_patch0001 == true }}" = "true" ]; then OPTS="$OPTS --winx-rev=2a081e25012cacfa6194238d30c089770a7bebda --skip-patch=0001"; fi
