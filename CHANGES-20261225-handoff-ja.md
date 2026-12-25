@@ -19,8 +19,9 @@ Windows の読み込み表示が 4 回ほど回って固まる。
 - `--win-landscape` を標準にした。向きは UEFI と同じ (`SWITCH_FB_ROTATE=2`)。戻すのは `--win-portrait`。
 
 ## 使う前に
-- **ESP (FAT) の直下に `tegra21x_xusb_firmware` を置く。** 無いと Windows で USB が使えない。
-  用意できない場合は `./build.sh --ehci` を使う。
+- `tegra21x_xusb_firmware` は無くてもよい。無い場合は UEFI が EHCI に切り替え、Windows にも EHC0 を見せる
+  (`tools/ehci_fallback_acpi.py`)。キーボードとマウスが最低限の目標。USB メモリはファームなしの EHCI では
+  使えなかったという報告があり、原因は未調査。
 - 起動時に青い画面の初期化ログが出て、10 秒以上待つ。
 - 横画面では、タッチドライバ (`switchtouch`) の座標が 90 度ずれる見込み (縦画面前提のため)。
 - 画面が乱れる場合は `./build.sh --win-portrait`。

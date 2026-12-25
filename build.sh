@@ -5,8 +5,8 @@
 # usage: ./build.sh [--ehci] [--win-portrait] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : (Erista) same as --woa: hayato41200's board bring-up (UsbPowerAuditDxe) powers and clocks the SWOA
 #             devices, and the boot manager waits for it to finish before Windows starts. xHCI needs
-#             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI but Windows gets NO USB
-#             (XHC0 stays hidden and EHC0 is not described). Windows starts in landscape (--win-landscape).
+#             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI and Windows is shown EHC0
+#             instead of XHC0. Windows starts in landscape (--win-landscape).
 #   --ehci         : previous default: EHCI only (USB keyboard in UEFI and Windows, no XUSB firmware), no SWOA devices.
 #   --win-portrait : hand Windows the panel-native 720x1280 framebuffer as before.
 #   --ruje-uefi    : build NintendoSwitchPkg from ruje0504-2/winx (hdh001-hekate-sd) MERGED with steck0714/winx instead of
@@ -241,6 +241,7 @@ if [ $HAYATO_EXTRAS = 1 ] || [ $HAYATO_TOUCH = 1 ]; then
 fi
 
 python3 -I "$HERE/tools/hayato_handoff.py" NintendoSwitchPkg   # Erista: hayato41200 clock/PMIC/pinmux hand-off
+python3 -I "$HERE/tools/ehci_fallback_acpi.py" NintendoSwitchPkg   # EHC0 for Windows when UEFI fell back to EHCI
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 python3 -I "$HERE/tools/bds_reconnect.py" NintendoSwitchPkg   # drivers connected again after board init, before the boot menu
 if [ $WIN_LANDSCAPE = 1 ]; then python3 -I "$HERE/tools/win_landscape.py" NintendoSwitchPkg; fi
@@ -265,7 +266,7 @@ elif [ -n "$B01" ]; then
   [ "$B01" = iowa ] && ARGS+=(-D SWITCH_BOARD_MARIKO=1)
   [ "$B01" = aula ] && ARGS+=(-D SWITCH_BOARD_OLED=1)
 elif [ $WOA = 1 ]; then
-  ARGS+=(-D SWITCH_WOA=1 -D SWITCH_ACPI_XHCI=1)                      # xHCI stack (XUSB firmware from the ESP)
+  ARGS+=(-D SWITCH_WOA=1 -D SWITCH_ACPI_XHCI=1 -D SWITCH_ACPI_EHCI=1) # xHCI stack (XUSB firmware from the ESP), EHCI fallback
 else
   # --ehci: SWOA devices are NOT described. Nothing powers or clocks them in this profile and a Windows driver
   # that touches a gated block stalls the CPU (boot freezes under the spinner).
