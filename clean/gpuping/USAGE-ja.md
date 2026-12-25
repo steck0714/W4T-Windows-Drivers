@@ -1,4 +1,4 @@
-# GpuPing 0.9.5 仕様書（コマンドと出力の読み方）
+# GpuPing 0.9.7 仕様書（コマンドと出力の読み方）
 
 Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
 実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
