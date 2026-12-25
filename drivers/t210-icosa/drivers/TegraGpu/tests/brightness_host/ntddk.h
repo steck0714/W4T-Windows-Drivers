@@ -52,6 +52,7 @@ typedef struct { uint32_t Data1; uint16_t Data2, Data3; uint8_t Data4[8]; } GUID
 #define OBJ_CASE_INSENSITIVE 0x40
 #define OBJ_KERNEL_HANDLE 0x200
 #define RTL_CONSTANT_STRING(s) { (s) }
+static inline void RtlInitUnicodeString(UNICODE_STRING *u, const wchar_t *s) { u->Buffer = s; }
 #define InitializeObjectAttributes(p,n,a,r,s) ((p)->Name = (n))
 
 NTSTATUS ZwCreateFile(HANDLE *, ULONG, OBJECT_ATTRIBUTES *, IO_STATUS_BLOCK *, PLARGE_INTEGER,
