@@ -54,7 +54,9 @@ steck0714/winx を土台に、hayato41200 / ruje0504-2 を参照リポジトリ�
 ## ビルドオプション一覧（2026-12-09 時点）
 | オプション | 内容 | 状態 |
 |---|---|---|
-| (なし) | EHCI スタック（SWITCH_USB）。既定・既知の動作構成 | ビルド+静的検証 |
+| (なし) | 2026-12-25 から Erista は `--woa` 相当（基板初期化を待ってから Windows を起動）+ 横画面。ESP に `tegra21x_xusb_firmware` が必要（[詳細](CHANGES-20261225-handoff-ja.md)） | ビルド+静的検証。実機未確認 |
+| `--ehci` | 以前の既定（EHCI のみ、XUSB ファーム不要）。初期化されない SWOA 機器は ACPI に出さない | ビルド+静的検証。実機未確認 |
+| `--win-portrait` | Windows に渡す画面を縦 720x1280 のままにする | — |
 | `--no-fsdrv` | EfiFs を入れない（FAT のみ）。`check_refs.py` が EfiFs 参照不足で止まる既知の問題あり | — |
 | `--woa` | TianoCore 由来の XhciDxeTegra を試し、動作しない場合はログを出して EhciDxeTegra に切替（XUSB ファームを ESP から読む）。`out/XhciDxeTegra.efi` も出力 | 実機未確認 |
 | `--fast-init` | UsbPowerAudit の開始を 10 秒 → 0.5 秒、青画面抑止（`--woa` 必須、patch 0014/0015） | 実機未確認 |
