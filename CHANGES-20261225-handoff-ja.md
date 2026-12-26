@@ -55,3 +55,6 @@ xHCI が失敗した場合は EHCI を登録し直す。USB メモリ上のフ�
 ## 追記 (12/26): Windows の横画面を標準に戻す
 Erista (内蔵液晶) は指定なしで `--win-landscape` になる。縦に戻すには `--win-portrait`。CI は比較用に `bl33-erista-portrait` も出す。
 実機では未確認。
+
+## 追記 (12/26): Windows は縦を標準にする
+上の「横画面を標準に戻す」は取りやめ。指定なしは縦 720x1280、横は `--win-landscape`。UEFI (TianoCore) の画面は変えていない。

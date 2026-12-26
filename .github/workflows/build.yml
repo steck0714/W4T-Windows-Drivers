@@ -39,8 +39,6 @@ jobs:
           - board: erista
             opts: ""
           # Erista comparison builds, to find what makes UEFI slow on the console
-          - board: erista-portrait
-            opts: "--win-portrait"
           - board: erista-nohandoff
             opts: "--no-handoff"
           - board: erista-fastinit
