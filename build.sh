@@ -6,11 +6,11 @@
 #   default : (Erista) same as --woa: hayato41200's board bring-up (UsbPowerAuditDxe) powers and clocks the SWOA
 #             devices, and the boot manager waits for it to finish before Windows starts. xHCI needs
 #             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI and Windows is shown EHC0
-#             instead of XHC0. Windows starts in the panel-native portrait framebuffer.
+#             instead of XHC0. Windows starts in a 1280x720 landscape framebuffer (see --win-landscape).
 #   --ehci         : previous default: EHCI only (USB keyboard in UEFI and Windows, no XUSB firmware), no SWOA devices.
 #   --no-handoff   : board bring-up, but without tools/hayato_handoff.py (to isolate slowness).
-#   --win-landscape: hand Windows a 1280x720 framebuffer (DC column scan; opt-in, suspected blank/cyan screen).
-#   --win-portrait : panel-native 720x1280 framebuffer (default).
+#   --win-landscape: hand Windows a 1280x720 framebuffer (DC column scan; default on Erista).
+#   --win-portrait : panel-native 720x1280 framebuffer (fallback; always used for --lite, --iowa, --aula, --erista-dock).
 #   --ruje-uefi    : build NintendoSwitchPkg from ruje0504-2/winx (hdh001-hekate-sd) MERGED with steck0714/winx instead of
 #                    steck0714/winx alone. ruje is ahead (B01 UsbPrepare, board detect, JoyCon/Aula/Iowa ACPI, GPU power ASL,
 #                    wifi 0.5.8 records). Nothing of steck's is dropped; a merge conflict stops the build.
@@ -58,8 +58,8 @@ for a in "$@"; do
     --hayato-extras) HAYATO_EXTRAS=1 ;;
     --hayato-touch)  HAYATO_TOUCH=1 ;;
     --gpu-probe)     GPU_PROBE=1 ;;
-    --win-landscape) WIN_LANDSCAPE=1 ;;   # opt-in: 1280x720 linear GOP for the OS loader via DC column scan (untested on hardware)
-    --win-portrait)  WIN_PORTRAIT=1 ;;    # default: panel-native 720x1280 GOP for the OS loader
+    --win-landscape) WIN_LANDSCAPE=1 ;;   # default on Erista: 1280x720 linear GOP for the OS loader via DC column scan
+    --win-portrait)  WIN_PORTRAIT=1 ;;    # panel-native 720x1280 GOP for the OS loader
     --sd-fast)       SD_FAST=1 ;;     # SdMmcDxe: up to 256 KiB requests + Auto CMD12 (faster UEFI-side reads; untested on hardware)
     --fast-init)     FAST_INIT=1 ;;   # UsbPowerAuditDxe board bring-up 0.5 s after load instead of 10 s (needs --woa; untested on hardware)
     --erista-dock) ERISTA_DOCK=1; ERISTA_BOARD=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # Erista + genuine dock display (ruje0504-2 tree: SWITCH_ERISTA_DISPLAY + SWITCH_DOCK_DISPLAY); needs the ruje base, so it implies --ruje-uefi --woa --erista-gpu. Untested on hardware
@@ -101,6 +101,8 @@ if [ "$WIN_LANDSCAPE" = 1 ] && [ "$ERISTA_DOCK" = 1 ]; then
   echo "--win-landscape is for the internal panel only; do not combine with --erista-dock" >&2; exit 1
 fi
 if [ "$EHCI$LITE" = 00 ] && [ -z "$B01" ]; then WOA=1; fi
+# Windows starts in landscape on the Erista internal panel unless --win-portrait is given
+if [ "$WIN_PORTRAIT$LITE$ERISTA_DOCK" = 000 ] && [ -z "$B01" ]; then WIN_LANDSCAPE=1; fi
 if [ "$FAST_INIT" = 1 ] && [ "$WOA" != 1 ]; then
   echo "--fast-init requires --woa (UsbPowerAuditDxe is not in the EHCI profile)" >&2
   exit 1

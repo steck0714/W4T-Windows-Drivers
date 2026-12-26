@@ -51,3 +51,7 @@ EHCI で動いている間、SD を 3 秒ごとに最大 40 回確認する (OS 
 `tegra21x_xusb_firmware` が見つかればログを出し、EHCI を切断して登録を外し、xHCI の初期化を実行する。
 xHCI が失敗した場合は EHCI を登録し直す。USB メモリ上のファームは対象外 (EHCI を止めると読めなくなるため)。
 実機では未確認。
+
+## 追記 (12/26): Windows の横画面を標準に戻す
+Erista (内蔵液晶) は指定なしで `--win-landscape` になる。縦に戻すには `--win-portrait`。CI は比較用に `bl33-erista-portrait` も出す。
+実機では未確認。
