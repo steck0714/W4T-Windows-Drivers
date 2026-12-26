@@ -10,7 +10,7 @@ Class       = Net
 ClassGuid   = {4d36e972-e325-11ce-bfc1-08002be10318}
 Provider    = %Mfg%
 CatalogFile = switchwlan.cat
-DriverVer   = 12/25/2026,0.6.16.123
+DriverVer   = 12/26/2026,0.6.16.124
 PnpLockdown = 1
 
 [DestinationDirs]
