@@ -277,9 +277,9 @@ int main(void)
     m = initial; m.secure_block = 1;
     assert(run(&m, GP_DUMP, &b) == GP_FALCON_NO_RUN && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
     m = initial;
-    assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 1 && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
+    assert(run(&m, GP_FECS, &b) == GP_OK && m.ring && m.gr_started == 3 && m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;   /* retry after ring init */
     m = initial; m.secure_block = 1;
-    assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.gr_started == 1 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
+    assert(run(&m, GP_FECS, &b) == GP_FALCON_NO_RUN && m.ring && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
     m = initial;
     assert(run(&m, GP_RING, &b) == GP_OK && m.ring && m.gr_started == 2 && same_state(&m) && !m.forbidden); n++;
     m = initial; m.lenient = 1;
@@ -307,6 +307,8 @@ int main(void)
     /* 12/25: SOR0 passed power / clock / reset and froze the console on its first register: logged, never read */
     m = initial; m.pg = (1u << 18) | (1u << 17); m.en_l = (1u << 27) | (1u << 28); m.clk_h |= 1u << 16; m.en_v = 3u << 22;
     assert(run(&m, GP_SOC, &b) == GP_OK && m.writes == 0 && !m.forbidden); n++;
+    m = initial; m.lenient = 1;                                             /* nv: ring + enable bits only, all restored */
+    assert(run(&m, GP_NV, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started); n++;
     m = initial; m.hidrev = 0x00022217;
     assert(run(&m, GP_SOC, &b) == GP_WRONG_SOC && m.writes == 0); n++;
     /* mc: the latched error is logged then cleared, window put back, no write to RAM, power state restored */

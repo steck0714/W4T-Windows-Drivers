@@ -92,7 +92,7 @@ static const mmio_op fecs_ops[] = {
     { 0x000200, 0 },                                                    /* PMC_ENABLE seen from inside */
     { 0x400100, 0 }, { 0x400500, 0 },                                   /* PGRAPH interrupt / FIFO control, read only */
     { 0x400080, 0 }, { 0x400088, 0 }, { 0x504038, 0 },                  /* seen non-zero by the host in survey (12/20): window vs host */
-    /* new blocks, read only: how far does a Falcon see inside graphics? Run survey first (host reads these too). */
+    /* new blocks, read only: how far does a Falcon see inside graphics? Each host read is logged first, so no other mode has to run before this. */
     { 0x405000, 0 }, { 0x410000, 0 }, { 0x501000, 0 }, { 0x503000, 0 },
 };
 static const mmio_op gpccs_ops[] = {
@@ -304,6 +304,15 @@ static void dump(const gp_io *io)
     /* Graphics Falcons are not enabled here; last, so that a hang loses nothing above. */
     dump_block(io, "dump FECS falcon", BAR0 + 0x409000u, 0x400);
     dump_block(io, "dump GPCCS falcon", BAR0 + 0x41a000u, 0x400);
+    /* Again with the ring up and graphics enabled (without them GPCCS answers only errors). */
+    gp_privring_init(io);
+    enable0 = RD(PMC_ENABLE);
+    WR(PMC_ENABLE, enable0 | PMC_ENABLE_GR);
+    US(100);
+    dump_block(io, "dump FECS falcon (ring up)", BAR0 + 0x409000u, 0x400);
+    dump_block(io, "dump GPCCS falcon (ring up)", BAR0 + 0x41a000u, 0x400);
+    WR(PMC_ENABLE, enable0);
+    SAY("dump: PMC_ENABLE restored", RD(PMC_ENABLE));
 }
 
 /* Like dump_block, but for ordinary register blocks: no offsets are skipped (those are Falcon code/data ports) and
@@ -464,7 +473,7 @@ static void pramin_test(const gp_io *io)
  * a hang loses nothing above it. PMC_ENABLE is put back at the end. */
 /* All three copy engines the same way: one read with nothing enabled, then only that engine's bit and a scan.
  * CE2 (0x106000, bit 21) is the one in this console's PTOP, so it goes first as the reference. The CE0 / CE1 bits
- * (6 / 7) are those of an earlier chip generation, from memory, unconfirmed. Very last: a hang loses nothing. */
+ * (6 / 7) are those of an earlier chip generation, from memory, unconfirmed; nouveau lists only CE2 for GM20B. Very last: a hang loses nothing. */
 static void ce_probe(const gp_io *io)
 {
     static const struct { const char *name; uint32_t base, bit; } ce[] = {
@@ -609,6 +618,54 @@ static void mc_test(const gp_io *io)
     SAY("mc: BAR0_WINDOW restored", RD(BAR0_WINDOW));
     mc_clear(io);
     SAY("mc: done", 0);
+}
+
+/* ---- nv: registers the Linux nouveau driver touches on GM20B / GK20A without going through any firmware -----------
+ * Sources (addresses only): drivers/gpu/drm/nouveau/nvkm - subdev/{timer,bus,mc,privring,clk,fb,mmu,ltc,top},
+ * engine/{fifo,ce,gr}. nouveau lists one copy engine for GM20B (mask 0x4 = CE2), matching this console's PTOP.
+ * Single registers, read only, each logged BEFORE the read; zeros are logged too. */
+typedef struct { uint32_t enable, off; } nv_reg;
+static const nv_reg nv_regs[] = {
+    /* MC */      {0,0x000000},{0,0x000100},{0,0x000140},{0,0x00017c},{0,0x000200},{0,0x000204},{0,0x000260},{0,0x000640},
+    /* PBUS */    {0,0x001100},{0,0x001140},{0,0x001700},{0,0x001704},{0,0x001714},{0,0x009080},{0,0x009084},{0,0x009088},
+    /* PTIMER */  {0,0x009100},{0,0x009140},{0,0x009200},{0,0x009210},{0,0x009420},
+    /* fuse/top */{0,0x021944},{0,0x021948},{0,0x021c04},{0,0x021c14},{0,0x022400},{0,0x022430},{0,0x022434},{0,0x022438},
+    /* clock */   {0,0x137000},{0,0x137004},{0,0x13700c},{0,0x137010},{0,0x137014},{0,0x137018},{0,0x13701c},{0,0x137100},
+                  {0,0x137250},{0,0x132800},{0,0x132804},{0,0x13280c},{0,0x132810},{0,0x1328a0},{0,0x020160},
+    /* FB / MMU */{0,0x100800},{0,0x100804},{0,0x100c80},{0,0x100cb8},{0,0x100cbc},{0,0x100cc4},{0,0x100cc8},{0,0x100ccc},
+    /* LTC */     {0,0x12006c},{0,0x120070},{0,0x120074},{0,0x120078},{0,0x17e264},{0,0x17e26c},{0,0x17e270},{0,0x17e274},
+                  {0,0x17e278},{0,0x17e27c},{0,0x17e280},{0,0x17e338},{0,0x17e33c},{0,0x17e340},{0,0x17e344},{0,0x17e348},
+                  {0,0x17e34c},
+    /* PFIFO */   {PMC_ENABLE_PFIFO,0x002100},{PMC_ENABLE_PFIFO,0x002140},{PMC_ENABLE_PFIFO,0x002254},
+                  {PMC_ENABLE_PFIFO,0x002270},{PMC_ENABLE_PFIFO,0x002274},{PMC_ENABLE_PFIFO,0x002284},
+                  {PMC_ENABLE_PFIFO,0x00256c},{PMC_ENABLE_PFIFO,0x002a00},{PMC_ENABLE_PFIFO,0x002a04},
+                  {PMC_ENABLE_PFIFO,0x003080},{PMC_ENABLE_PFIFO,0x040108},{PMC_ENABLE_PFIFO,0x040120},
+                  {PMC_ENABLE_PFIFO,0x040148},{PMC_ENABLE_PFIFO,0x04014c},{PMC_ENABLE_PFIFO,0x040150},
+                  {PMC_ENABLE_PFIFO,0x040154},{PMC_ENABLE_PFIFO,0x800000},{PMC_ENABLE_PFIFO,0x800004},
+    /* CE2 */     {PMC_ENABLE_CE2,0x106904},{PMC_ENABLE_CE2,0x106908},{PMC_ENABLE_CE2,0x106f14},
+    /* PGRAPH */  {PMC_ENABLE_GR,0x400100},{PMC_ENABLE_GR,0x400108},{PMC_ENABLE_GR,0x40013c},{PMC_ENABLE_GR,0x400500},
+                  {PMC_ENABLE_GR,0x409604},{PMC_ENABLE_GR,0x409800},{PMC_ENABLE_GR,0x409804},{PMC_ENABLE_GR,0x409808},
+                  {PMC_ENABLE_GR,0x40980c},{PMC_ENABLE_GR,0x41833c},{PMC_ENABLE_GR,0x418880},{PMC_ENABLE_GR,0x418890},
+                  {PMC_ENABLE_GR,0x418894},{PMC_ENABLE_GR,0x4188ac},{PMC_ENABLE_GR,0x4188b0},{PMC_ENABLE_GR,0x4188b4},
+                  {PMC_ENABLE_GR,0x4188b8},{PMC_ENABLE_GR,0x419e44},{PMC_ENABLE_GR,0x419e4c},
+};
+
+static void nv_survey(const gp_io *io)
+{
+    uint32_t enable0 = RD(PMC_ENABLE), last = 0, i;
+
+    for (i = 0; i < sizeof(nv_regs) / sizeof(nv_regs[0]); i++) {
+        if (nv_regs[i].enable != last) {
+            last = nv_regs[i].enable;
+            WR(PMC_ENABLE, enable0 | last);
+            US(100);
+            SAY("nv: PMC_ENABLE", RD(PMC_ENABLE));
+        }
+        SAY("nv: reading", BAR0 + nv_regs[i].off);
+        SAY("nv: value", RD(BAR0 + nv_regs[i].off));
+    }
+    WR(PMC_ENABLE, enable0);
+    SAY("nv: PMC_ENABLE restored", RD(PMC_ENABLE));
 }
 
 /* ---- soc: the units around the GPU that rendering needs (display, Host1x, memory controller) ---------------------
@@ -794,17 +851,26 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         else {
             inventory(io);
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
-            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC) gp_privring_init(io);
+            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC || mode == GP_NV) gp_privring_init(io);
             if (mode == GP_MC) mc_test(io);
             if (mode == GP_PMU) gp_pmu_state(io);
+            if (mode == GP_NV) nv_survey(io);
             if (mode == GP_SURVEY) survey(io);
             if (mode == GP_MMIO) {
                 if (falcon_mmio(io, FECS, fecs_ops, sizeof(fecs_ops) / sizeof(fecs_ops[0]))) r = GP_FALCON_NO_RUN;
                 if (falcon_mmio(io, GPCCS, gpccs_ops, sizeof(gpccs_ops) / sizeof(gpccs_ops[0]))) r = GP_FALCON_NO_RUN;
             }
             if (mode == GP_FECS || mode == GP_RING) {     /* try both, whatever the first one does */
-                if (falcon_ping(io, FECS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;
-                if (falcon_ping(io, GPCCS, PMC_ENABLE_GR)) r = GP_FALCON_NO_RUN;
+                int fecs = falcon_ping(io, FECS, PMC_ENABLE_GR), gpccs = falcon_ping(io, GPCCS, PMC_ENABLE_GR);
+                /* fecs mode: GPCCS answers 0xBADF3000 until the ring is up (seen on the console). The first try stays
+                 * in the log; then bring the ring up and try again, so this mode does not depend on 'ring'. */
+                if (mode == GP_FECS && (fecs || gpccs)) {
+                    SAY("fecs: retry after ring init", 0);
+                    gp_privring_init(io);
+                    fecs = falcon_ping(io, FECS, PMC_ENABLE_GR);
+                    gpccs = falcon_ping(io, GPCCS, PMC_ENABLE_GR);
+                }
+                if (fecs || gpccs) r = GP_FALCON_NO_RUN;
             }
             if (mode == GP_DUMP) dump(io);
         }

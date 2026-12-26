@@ -46,7 +46,8 @@ enum { GP_DRY = 0,       /* checks only */
        GP_SURVEY = 8,
        GP_SOC = 9,     /* read-only look at the rendering-side SoC units (Host1x, display, DSI, MC, power gates, clocks); the GPU is not powered */  /* ring init, then read-only survey of PTIMER, PRI ring, PBUS, PFB, LTC, PFIFO, PBDMA, PGRAPH, GPC0 */
        GP_MC = 10,     /* ring init, then PRAMIN reads with the memory controller's error registers logged around each */
-       GP_PMU = 11 };    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */
+       GP_PMU = 11,
+       GP_NV = 12 };    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */    /* nv: ring init, then single reads of registers the Linux nouveau driver uses on GM20B / GK20A */
 
 void gp_privring_init(const gp_io *io);
 void gp_pmu_state(const gp_io *io);

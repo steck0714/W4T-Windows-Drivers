@@ -57,3 +57,6 @@ BOOT_0 = 0x12B000A1。PMU Falcon は版 5、コード 24KiB、データ 24KiB。
 - `soc` の電源パーティション番号・CAR のクロック / リセットのビット・Host1x のレジスタ位置は、Linux カーネル（GPL-2.0）の `tegra210.dtsi`（resets の番号）、`drivers/gpu/host1x/dev.c`（host1x05 の `sync_offset = 0x2100`）、`hw/hw_host1x05_sync.h`、`hw/channel_hw.c`（チャンネル間隔 `0x4000`）を読んで確認した**アドレスと番号の事実だけ**。ソースのコピーはなく、`gpuping.c` に書いたのは自前のコード（GPL-2.0-only）。
 - `privring.c` は従来どおり nouveau gk20a 由来（MIT、NVIDIA の表示を `THIRD-PARTY.txt` に保存）。
 - 法的判断ではない。GpuPing 以外（bl33 全体、EDK2、hekate など）の再配布可否は `LICENSE-AUDIT-ja.md` の範囲で、まだ全部は見ていない。
+
+## 2026-12-26 GpuPing 0.9.9: nv モード
+`gpuping.c` の `nv_regs[]` はレジスタのアドレスだけを Linux nouveau(`drivers/gpu/drm/nouveau/nvkm`)で確認した一覧です。コードは取り込んでいません。

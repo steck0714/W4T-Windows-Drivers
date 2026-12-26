@@ -1,0 +1,303 @@
+GpuPing 0.9.6c(pramin)
+memmap: type  7  start 0x0080000000  pages 0x00020000
+memmap: type  7  start 0x00A0100000  pages 0x00009F00
+memmap: type  3  start 0x00AA000000  pages 0x00000100
+memmap: type  7  start 0x00AA100000  pages 0x00015E80
+memmap: type  4  start 0x00BFF80000  pages 0x00000080
+memmap: type  7  start 0x00C0000000  pages 0x00035A00
+memmap: type  7  start 0x00F6A00000  pages 0x000075BF
+memmap: type  4  start 0x00FDFBF000  pages 0x00000011
+memmap: type 10  start 0x00FDFD0000  pages 0x00000010
+memmap: type  6  start 0x00FDFE0000  pages 0x00000020
+memmap: type  7  start 0x0100000000  pages 0x0006E2C0
+memmap: type  6  start 0x016E2C0000  pages 0x00000070
+memmap: type  7  start 0x016E330000  pages 0x00000002
+memmap: type  1  start 0x016E332000  pages 0x00000119
+memmap: type  7  start 0x016E44B000  pages 0x0000004F
+memmap: type  4  start 0x016E49A000  pages 0x00000023
+memmap: type  7  start 0x016E4BD000  pages 0x00000039
+memmap: type  1  start 0x016E4F6000  pages 0x0000000A
+memmap: type  7  start 0x016E500000  pages 0x00000009
+memmap: type  4  start 0x016E509000  pages 0x000005F7
+memmap: type  0  start 0x016EB00000  pages 0x00000080
+memmap: type  4  start 0x016EB80000  pages 0x00000054
+memmap: type  3  start 0x016EBD4000  pages 0x00000029
+memmap: type  4  start 0x016EBFD000  pages 0x00000006
+memmap: type  3  start 0x016EC03000  pages 0x00000017
+memmap: type  4  start 0x016EC1A000  pages 0x00000041
+memmap: type  3  start 0x016EC5B000  pages 0x00000045
+memmap: type  4  start 0x016ECA0000  pages 0x00000014
+memmap: type  3  start 0x016ECB4000  pages 0x0000008C
+memmap: type  4  start 0x016ED40000  pages 0x00000001
+memmap: type  3  start 0x016ED41000  pages 0x00000005
+memmap: type  4  start 0x016ED46000  pages 0x00000010
+memmap: type  3  start 0x016ED56000  pages 0x00000028
+memmap: type  4  start 0x016ED7E000  pages 0x00000001
+memmap: type  3  start 0x016ED7F000  pages 0x00000069
+memmap: type  4  start 0x016EDE8000  pages 0x0000000A
+memmap: type  3  start 0x016EDF2000  pages 0x0000006B
+memmap: type  4  start 0x016EE5D000  pages 0x00000005
+memmap: type  3  start 0x016EE62000  pages 0x0000000B
+memmap: type  4  start 0x016EE6D000  pages 0x00000007
+memmap: type  3  start 0x016EE74000  pages 0x00000015
+memmap: type  4  start 0x016EE89000  pages 0x0000000C
+memmap: type  3  start 0x016EE95000  pages 0x0000003B
+memmap: type  5  start 0x016EED0000  pages 0x000000C0
+memmap: type  4  start 0x016EF90000  pages 0x00000002
+memmap: type  3  start 0x016EF92000  pages 0x0000000E
+memmap: type  6  start 0x016EFA0000  pages 0x00000010
+memmap: type  3  start 0x016EFB0000  pages 0x0000000F
+memmap: type  4  start 0x016EFBF000  pages 0x00000004
+memmap: type  9  start 0x016EFC3000  pages 0x00000001
+memmap: type  4  start 0x016EFC4000  pages 0x00000002
+memmap: type  3  start 0x016EFC6000  pages 0x0000002F
+memmap: type  4  start 0x016EFF5000  pages 0x00000007
+memmap: type  3  start 0x016EFFC000  pages 0x00000015
+memmap: type  4  start 0x016F011000  pages 0x00000007
+memmap: type  3  start 0x016F018000  pages 0x00000007
+memmap: type  9  start 0x016F01F000  pages 0x00000001
+memmap: type  5  start 0x016F020000  pages 0x00000050
+memmap: type  3  start 0x016F070000  pages 0x00000008
+memmap: type  4  start 0x016F078000  pages 0x00000002
+memmap: type  3  start 0x016F07A000  pages 0x00000010
+memmap: type  4  start 0x016F08A000  pages 0x00000001
+memmap: type  3  start 0x016F08B000  pages 0x0000000A
+memmap: type  4  start 0x016F095000  pages 0x00000005
+memmap: type  3  start 0x016F09A000  pages 0x00000006
+memmap: type  6  start 0x016F0A0000  pages 0x00000020
+memmap: type  3  start 0x016F0C0000  pages 0x00000011
+memmap: type  4  start 0x016F0D1000  pages 0x00000008
+memmap: type  3  start 0x016F0D9000  pages 0x0000000F
+memmap: type  4  start 0x016F0E8000  pages 0x00000678
+memmap: type  3  start 0x016F760000  pages 0x0000000E
+memmap: type  4  start 0x016F76E000  pages 0x00000002
+memmap: type  5  start 0x016F770000  pages 0x000000A0
+memmap: type  6  start 0x016F810000  pages 0x00000130
+memmap: type  7  start 0x016F940000  pages 0x0000000A
+memmap: type  4  start 0x016F94A000  pages 0x00000001
+memmap: type  3  start 0x016F94B000  pages 0x0000004A
+memmap: type  4  start 0x016F995000  pages 0x0000066B
+memmap: type  0  start 0x00A0000000  pages 0x00000100
+memmap: type  0  start 0x00F5A00000  pages 0x00001000
+pramin: not free, skipped : 0x016E320000
+pramin: not free, skipped : 0x016E400000
+pramin: not free, skipped : 0x016E500000
+pramin: not free, skipped : 0x0170000000
+HIDREV : 0x00022117
+rail ID1 : 0x00000012
+rail VOUT : 0x0000003F
+rail VOUT_DVS : 0x000000BF
+rail CONTROL1 : 0x00000002
+rail CONTROL2 : 0x0000009D
+GPIO6 : 0x00000002
+AME_GPIO : 0x0000001C
+saved CLK_ENB_X : 0x23020780
+saved PLLP_OUT5 : 0x00030000
+step 1: rail CONTROL1/2 : 0x0000B0C1
+step 2: both voltage slots, enable bit : 0x000000BF
+step 3: GPIO6 high : 0x00000009
+step 4: PLLP_OUT5 204 MHz : 0x02070000
+step 5: GPU clocks on : 0x21000000
+step 6: hold reset, remove clamp : 0x00000000
+step 7: release reset with the gate clock stopped : 0x01000000
+step 8: read BOOT_0 (a hang here means the GPU did not answer) : 0x57000000
+BOOT_0 : 0x12B000A1
+inventory: reading GPU registers : 0x57000000
+PMC_ENABLE : 0xC0012020
+PTOP index : 0x00000000
+PTOP value : 0x8006183E
+PTOP index : 0x00000001
+PTOP value : 0x80000003
+PTOP index : 0x00000002
+PTOP value : 0x00400005
+PTOP index : 0x00000009
+PTOP value : 0x8403AA3E
+PTOP index : 0x0000000A
+PTOP value : 0x8000000F
+PTOP index : 0x0000000B
+PTOP value : 0x001060DD
+ring: write 0x137250 : 0x81100000
+ring: write 0x000200 : 0xC0012000
+ring: write 0x000200 : 0xC0012020
+ring: write 0x12004c : 0x00000004
+ring: write 0x122204 : 0x00000002
+ring: write 0x122354 : 0x00000800
+ring: write 0x128328 : 0x00000800
+ring: write 0x124320 : 0x00000800
+ring: status 0x120058 : 0x00000000
+pramin: pages : 0x0000000A
+pramin: page : 0x00000000
+pramin: address high : 0x00000000
+pramin: address low : 0x90000000
+pramin: CPU word 0 : 0x5A000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03009000
+pramin: GPU word 0 : 0x5A000000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02009000
+pramin: GPU word 0 : 0x5A000000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03009000
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000001
+pramin: address high : 0x00000000
+pramin: address low : 0xC0000000
+pramin: CPU word 0 : 0x5A010000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x0300C000
+pramin: GPU word 0 : 0x5A010000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x0200C000
+pramin: GPU word 0 : 0x5A010000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x0300C000
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000002
+pramin: address high : 0x00000001
+pramin: address low : 0x00000000
+pramin: CPU word 0 : 0x5A020000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03010000
+pramin: GPU word 0 : 0x5A020000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02010000
+pramin: GPU word 0 : 0x5A020000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03010000
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000003
+pramin: address high : 0x00000001
+pramin: address low : 0x20000000
+pramin: CPU word 0 : 0x5A030000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03012000
+pramin: GPU word 0 : 0x5A030000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02012000
+pramin: GPU word 0 : 0x5A030000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03012000
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000004
+pramin: address high : 0x00000001
+pramin: address low : 0x40000000
+pramin: CPU word 0 : 0x5A040000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03014000
+pramin: GPU word 0 : 0x5A040000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02014000
+pramin: GPU word 0 : 0x5A040000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03014000
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000005
+pramin: address high : 0x00000001
+pramin: address low : 0x60000000
+pramin: CPU word 0 : 0x5A050000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03016000
+pramin: GPU word 0 : 0x5A050000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02016000
+pramin: GPU word 0 : 0x5A050000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03016000
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000006
+pramin: address high : 0x00000001
+pramin: address low : 0x6E000000
+pramin: CPU word 0 : 0x5A060000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03016E00
+pramin: GPU word 0 : 0x5A060000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02016E00
+pramin: GPU word 0 : 0x5A060000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03016E00
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000007
+pramin: address high : 0x00000001
+pramin: address low : 0x6E4E0000
+pramin: CPU word 0 : 0x5A070000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03016E4E
+pramin: GPU word 0 : 0x5A070000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02016E4E
+pramin: GPU word 0 : 0x5A070000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03016E4E
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000008
+pramin: address high : 0x00000001
+pramin: address low : 0x6E4C0000
+pramin: CPU word 0 : 0x5A080000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x03016E4C
+pramin: GPU word 0 : 0x5A080000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x02016E4C
+pramin: GPU word 0 : 0x5A080000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x03016E4C
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: page : 0x00000009
+pramin: address high : 0x00000000
+pramin: address low : 0xFDFA0000
+pramin: CPU word 0 : 0x5A090000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x0300FDFA
+pramin: GPU word 0 : 0x5A090000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: window : 0x0200FDFA
+pramin: GPU word 0 : 0x5A090000
+pramin: words matching (of 16) : 0x00000010
+pramin: MC INTSTATUS : 0x00000000
+pramin: writing through window : 0x0300FDFA
+pramin: GPU reads back (of 16) : 0x00000010
+pramin: CPU sees GPU writes (of 16) : 0x00000010
+pramin: BAR0_WINDOW restored : 0x00000000
+mc: INTSTATUS after clear : 0x00000000
+pramin: done : 0x00000000
+restore from stage : 0x00000007
+RESULT: OK  BOOT_0=0x12B000A1

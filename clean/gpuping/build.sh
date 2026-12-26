@@ -24,4 +24,4 @@ printf '@echo -off\r\nfs0:\r\nGpuPing.efi go\r\nreset -s\r\n' > "$WS/startup.nsh
 timeout 120 qemu-system-aarch64 -machine virt -cpu cortex-a57 -m 1024 -bios /usr/share/qemu-efi-aarch64/QEMU_EFI.fd -nic none \
   -display none -monitor none -serial null -drive if=none,file="$WS/b.img",format=raw,id=b -device virtio-blk-device,drive=b
 mtype -i "$WS/b.img" ::/GpuPing.txt | tee "$WS/log"
-grep -q 'GpuPing 0.9.8 (go)' "$WS/log" && grep -q 'RESULT: WRONG_SOC' "$WS/log" && echo "QEMU smoke test PASS"
+grep -q 'GpuPing 0.9.9 (go)' "$WS/log" && grep -q 'RESULT: WRONG_SOC' "$WS/log" && echo "QEMU smoke test PASS"

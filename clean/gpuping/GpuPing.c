@@ -36,6 +36,7 @@
 #define LOAD_ALL        ((1u << 5) | (1u << 2) | LOAD_MSTR)   /* as hekate bdk/soc/i2c.c writes it */
 
 static EFI_FILE_PROTOCOL *mLog;
+static EFI_FILE_PROTOCOL *mModeLog;
 
 /* One transfer of 1 or 2 bytes, normal (non packet) mode. */
 static int Xfer(UINT32 Addr, UINT32 Cnfg)
@@ -98,6 +99,8 @@ static void Emit(CONST CHAR8 *Line)
   UINTN N = AsciiStrLen(Line);
   Print(L"%a", Line);
   if (mLog) { mLog->Write(mLog, &N, (VOID *)Line); mLog->Flush(mLog); }
+  N = AsciiStrLen(Line);
+  if (mModeLog) { mModeLog->Write(mModeLog, &N, (VOID *)Line); mModeLog->Flush(mModeLog); }
 }
 
 static void Log(void *C, const char *Msg, uint32_t V)
@@ -138,9 +141,18 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
-  Mode = HasArg(Li, L"pmu") ? GP_PMU : HasArg(Li, L"mc") ? GP_MC : HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
-  Emit(Mode == GP_PMU ? "GpuPing 0.9.8 (pmu)\r\n" : Mode == GP_MC ? "GpuPing 0.9.8 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.8 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.8 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.8 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.8 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.8 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.8 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.8 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.8 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.9.8 (go)\r\n" : "GpuPing 0.9.8 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc', 'mc' or 'pmu')\r\n");
+  Mode = HasArg(Li, L"nv") ? GP_NV : HasArg(Li, L"pmu") ? GP_PMU : HasArg(Li, L"mc") ? GP_MC : HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
+  /* A second copy of the log per mode (\GpuPing-<mode>.txt), so that running another mode does not overwrite it. */
+  if (Root) {
+    static CHAR16 *const Name[] = { L"\\GpuPing-dry.txt", L"\\GpuPing-go.txt", L"\\GpuPing-info.txt", L"\\GpuPing-falcon.txt",
+      L"\\GpuPing-dump.txt", L"\\GpuPing-fecs.txt", L"\\GpuPing-ring.txt", L"\\GpuPing-mmio.txt", L"\\GpuPing-survey.txt",
+      L"\\GpuPing-soc.txt", L"\\GpuPing-mc.txt",
+      L"\\GpuPing-pmu.txt", L"\\GpuPing-nv.txt" };
+    if (!EFI_ERROR(Root->Open(Root, &mModeLog, Name[Mode], EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mModeLog->Delete(mModeLog);
+    if (EFI_ERROR(Root->Open(Root, &mModeLog, Name[Mode], EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mModeLog = NULL;
+  }
+  Emit(Mode == GP_NV ? "GpuPing 0.9.9 (nv)\r\n" : Mode == GP_PMU ? "GpuPing 0.9.9 (pmu)\r\n" : Mode == GP_MC ? "GpuPing 0.9.9 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.9 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.9 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.9 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.9 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.9 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.9 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.9 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.9 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.9.9 (go)\r\n" : "GpuPing 0.9.9 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc', 'mc', 'pmu' or 'nv')\r\n");
   /* survey: a 64 KiB aligned page with a known pattern for the PRAMIN window test (32 pages to find the alignment) */
   if ((Mode == GP_SURVEY || Mode == GP_MC) && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
     UINT32 I, *P = (UINT32 *)(UINTN)((Pages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);
@@ -167,6 +179,7 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);
   if (mLog) mLog->Close(mLog);
+  if (mModeLog) mModeLog->Close(mModeLog);
   if (Root) Root->Close(Root);
   return (R == GP_OK || R == GP_CHECKS_PASSED) ? EFI_SUCCESS : EFI_DEVICE_ERROR;
 }
