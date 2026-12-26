@@ -26,10 +26,6 @@
  * The display is 720 x 1280 portrait, so HID X comes from the landscape y
  * and HID Y from the landscape x; Parameters\CfgInvertX / CfgInvertY flip
  * them (Touch.ps1 -Mode Calibrate sets them from one corner touch).
- * Parameters\CfgLandscape = 1 (for a UEFI that hands Windows a 1280 x 720
- * framebuffer, build.sh --win-landscape): the digitizer is 1280 x 720, X and Y
- * come straight from the panel as in the UEFI TouchPanelDxe, and the flips are
- * CfgLandInvertX / CfgLandInvertY. Touch.ps1 -Mode Landscape / Portrait.
  *
  * The interrupt is the main path. A one-shot passive timer also polls: every
  * 12 ms while no interrupt has been seen, every 250 ms once they work.
@@ -149,7 +145,6 @@ typedef struct _SWTOUCH_DEVICE {
     BOOLEAN ScanResumePending;      /* re-enable scanning before the next read (Lock) */
     TOUCH_CONTACT Contacts[TOUCH_MAX_CONTACTS];
     TOUCH_REPORT Report;
-    ULONG Landscape;
     ULONG InvertX;
     ULONG InvertY;
     ULONG IntReg;
@@ -291,36 +286,6 @@ static NTSTATUS SwTouchXfer(PSWTOUCH_DEVICE Dev, PUCHAR Cmd, ULONG CmdLength, PU
 
 /* ----------------------------------------------------------------- touch */
 
-/* Panel landscape position (Lx 0..1279, Ly 0..719) to HID X/Y. */
-static void SwTouchMap(ULONG Landscape, ULONG InvertX, ULONG InvertY,
-                       USHORT Lx, USHORT Ly, USHORT *X, USHORT *Y)
-{
-    ULONG W = Landscape ? TOUCH_HEIGHT : TOUCH_WIDTH;
-    ULONG H = Landscape ? TOUCH_WIDTH : TOUCH_HEIGHT;
-    USHORT U = Landscape ? Lx : Ly;
-    USHORT V = Landscape ? Ly : Lx;
-
-    *X = InvertX ? (USHORT)(W - 1 - U) : U;
-    *Y = InvertY ? (USHORT)(H - 1 - V) : V;
-}
-
-/* The descriptor is written for portrait; swap the X and Y ranges for landscape. */
-static void SwTouchDescriptorLandscape(UCHAR *D, size_t Size)
-{
-    size_t I;
-
-    for (I = 0; I + 8 <= Size; ++I) {
-        if (D[I] != 0x09 || (D[I + 1] != 0x30 && D[I + 1] != 0x31) || D[I + 2] != 0x26 || D[I + 5] != 0x46) {
-            continue;
-        }
-        if (D[I + 1] == 0x30) {     /* X: logical max 1279, physical 13.70 cm */
-            D[I + 3] = 0xFF; D[I + 4] = 0x04; D[I + 6] = 0x5A; D[I + 7] = 0x05;
-        } else {                    /* Y: logical max 719, physical 7.70 cm */
-            D[I + 3] = 0xCF; D[I + 4] = 0x02; D[I + 6] = 0x02; D[I + 7] = 0x03;
-        }
-    }
-}
-
 static USHORT SwTouchScale(ULONG Raw, ULONG RealMax, ULONG Size)
 {
     if (Raw < EDGE_OFFSET) Raw = EDGE_OFFSET;
@@ -417,7 +382,8 @@ static BOOLEAN SwTouchParse(PSWTOUCH_DEVICE Dev, const UCHAR *Ev, ULONGLONG Now)
     }
     Lx = SwTouchScale(((ULONG)Ev[1] << 4) | (Ev[3] >> 4), X_REAL_MAX, TOUCH_HEIGHT);
     Ly = SwTouchScale(((ULONG)Ev[2] << 4) | (Ev[3] & 0x0F), Y_REAL_MAX, TOUCH_WIDTH);
-    SwTouchMap(Dev->Landscape, Dev->InvertX, Dev->InvertY, Lx, Ly, &X, &Y);
+    X = Dev->InvertX ? (USHORT)(TOUCH_WIDTH - 1 - Ly) : Ly;
+    Y = Dev->InvertY ? (USHORT)(TOUCH_HEIGHT - 1 - Lx) : Lx;
     SwTouchTrace(L"LastLandscapeX", Lx);
     SwTouchTrace(L"LastLandscapeY", Ly);
 
@@ -725,15 +691,8 @@ NTSTATUS SwTouchEvtPrepareHardware(WDFDEVICE Device, WDFCMRESLIST Raw, WDFCMRESL
     if (!HaveI2c) {
         return STATUS_DEVICE_CONFIGURATION_ERROR;
     }
-    Dev->Landscape = SwTouchConfig(L"CfgLandscape", 0);
-    if (Dev->Landscape) {
-        /* no flips, as the UEFI TouchPanelDxe; separate values so portrait calibration is not reused */
-        Dev->InvertX = SwTouchConfig(L"CfgLandInvertX", 0);
-        Dev->InvertY = SwTouchConfig(L"CfgLandInvertY", 0);
-    } else {
-        Dev->InvertX = SwTouchConfig(L"CfgInvertX", 0);
-        Dev->InvertY = SwTouchConfig(L"CfgInvertY", 1);   /* confirmed on hardware: top/bottom flipped otherwise */
-    }
+    Dev->InvertX = SwTouchConfig(L"CfgInvertX", 0);
+    Dev->InvertY = SwTouchConfig(L"CfgInvertY", 1);   /* confirmed on hardware: top/bottom flipped otherwise */
     Dev->IntReg = SwTouchConfig(L"CfgIntReg", DEFAULT_INT_REG);
     Dev->HoldRadius = SwTouchConfig(L"CfgHoldRadius", HOLD_RADIUS_DEFAULT);
     Dev->ReleaseMs = SwTouchConfig(L"CfgReleaseMs", RELEASE_MS_DEFAULT);
@@ -801,9 +760,6 @@ NTSTATUS SwTouchEvtSelfManagedIoInit(WDFDEVICE Device)
     NTSTATUS Status;
 
     if (Dev->Vhf == NULL) {
-        if (Dev->Landscape) {
-            SwTouchDescriptorLandscape(SwTouchReportDescriptor, sizeof(SwTouchReportDescriptor));
-        }
         VHF_CONFIG_INIT(&Config, WdfDeviceWdmGetDeviceObject(Device), sizeof(SwTouchReportDescriptor),
                         SwTouchReportDescriptor);
         Config.VhfClientContext = Dev;

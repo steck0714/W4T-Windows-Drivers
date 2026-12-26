@@ -9,12 +9,11 @@
   -Mode Watch     : print the driver counters and last touch every second (Ctrl+C to stop)
   -Mode Calibrate : touch the TOP-LEFT corner of the screen; sets CfgInvertX/Y and restarts the device
   -Mode Restart   : restart the device (re-reads the Cfg* values)
-  -Mode Landscape : 1280x720 digitizer (UEFI built with --win-landscape); -Mode Portrait goes back
   -Mode Remove    : remove the driver package
 
   Log: %SystemDrive%\SwitchWOA-Touch.txt
 #>
-param([Parameter(Mandatory = $true)][ValidateSet('Install', 'Status', 'Watch', 'Calibrate', 'Restart', 'Remove', 'Landscape', 'Portrait')][string]$Mode)
+param([Parameter(Mandatory = $true)][ValidateSet('Install', 'Status', 'Watch', 'Calibrate', 'Restart', 'Remove')][string]$Mode)
 
 $ErrorActionPreference = 'Continue'
 # Windows PowerShell on Windows 10 ARM64 is x86: reach System32 via Sysnative.
@@ -87,14 +86,10 @@ switch ($Mode) {
     }
     if (-not $p -or $p.LastLandscapeX -eq 9999) { Log 'No touch seen. Is the driver running? (-Mode Status)'; break }
     $lx = [int]$p.LastLandscapeX; $ly = [int]$p.LastLandscapeY
-    if ($before.CfgLandscape) {
-      $ix = [int]($lx -gt 640); $iy = [int]($ly -gt 360); $nx = 'CfgLandInvertX'; $ny = 'CfgLandInvertY'
-    } else {
-      $ix = [int]($ly -gt 360); $iy = [int]($lx -gt 640); $nx = 'CfgInvertX'; $ny = 'CfgInvertY'
-    }
-    Log ("touch at landscape {0},{1} -> {2}={3} {4}={5} (was {6}/{7})" -f $lx, $ly, $nx, $ix, $ny, $iy, $before.$nx, $before.$ny)
-    Set-ItemProperty $Key -Name $nx -Value $ix -Type DWord
-    Set-ItemProperty $Key -Name $ny -Value $iy -Type DWord
+    $ix = [int]($ly -gt 360); $iy = [int]($lx -gt 640)
+    Log ("touch at landscape {0},{1} -> CfgInvertX={2} CfgInvertY={3} (was {4}/{5})" -f $lx, $ly, $ix, $iy, $before.CfgInvertX, $before.CfgInvertY)
+    Set-ItemProperty $Key -Name CfgInvertX -Value $ix -Type DWord
+    Set-ItemProperty $Key -Name CfgInvertY -Value $iy -Type DWord
     foreach ($d in Get-TouchDevice) {
       Log "pnputil /restart-device $($d.PNPDeviceID)"
       (& $Pnputil /restart-device $d.PNPDeviceID 2>&1) | ForEach-Object { Log "  $_" }
@@ -105,18 +100,6 @@ switch ($Mode) {
   'Restart' {
     Log ''
     Log "=== Touch Restart  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-    foreach ($d in Get-TouchDevice) {
-      Log "pnputil /restart-device $($d.PNPDeviceID)"
-      (& $Pnputil /restart-device $d.PNPDeviceID 2>&1) | ForEach-Object { Log "  $_" }
-    }
-    Start-Sleep -Seconds 3
-    Show-Status
-  }
-  { $_ -in 'Landscape', 'Portrait' } {
-    Log ''
-    Log "=== Touch $Mode  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
-    if (-not (Test-Path $Key)) { New-Item $Key -Force | Out-Null }
-    Set-ItemProperty $Key -Name CfgLandscape -Value ([int]($Mode -eq 'Landscape')) -Type DWord
     foreach ($d in Get-TouchDevice) {
       Log "pnputil /restart-device $($d.PNPDeviceID)"
       (& $Pnputil /restart-device $d.PNPDeviceID 2>&1) | ForEach-Object { Log "  $_" }
