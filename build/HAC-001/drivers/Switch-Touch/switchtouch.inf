@@ -8,7 +8,7 @@ Class       = HIDClass
 ClassGuid   = {745a17a0-74d3-11d0-b6fe-00a0c90f57da}
 Provider    = %Mfg%
 CatalogFile = switchtouch.cat
-DriverVer   = 12/26/2026,1.0.0.136
+DriverVer   = 12/26/2026,1.0.0.138
 PnpLockdown = 1
 
 [DestinationDirs]
@@ -48,12 +48,6 @@ ServiceType   = 1
 StartType     = 3
 ErrorControl  = 1
 ServiceBinary = %12%\switchtouch.sys
-AddReg        = SwTouch_Params
-
-; Installing returns the digitizer to portrait (720 x 1280), matching the panel-native framebuffer.
-; A leftover CfgLandscape=1 from "Touch.ps1 -Mode Landscape" would otherwise stay.
-[SwTouch_Params]
-HKR,"Parameters","CfgLandscape",0x00010001,0
 
 [SwTouch_Inst.NT.Wdf]
 KmdfService = switchtouch, SwTouch_WdfSection
