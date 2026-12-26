@@ -13,7 +13,6 @@ MARK = "WINX_XHCI_QUIET"
 HEAD = "STATIC VOID EFIAPI RunTestBody (EFI_EVENT Event, VOID *Context) {\n"
 
 WRAP = r'''// WINX_XHCI_QUIET: a console that discards everything while the bring-up runs (both the first run and the
-// later EHCI -> xHCI switch go through RunTestBody).
 STATIC EFI_STATUS EFIAPI QuietReset (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, BOOLEAN Ext) { return EFI_SUCCESS; }
 STATIC EFI_STATUS EFIAPI QuietString (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, CHAR16 *Str) { return EFI_SUCCESS; }
 STATIC EFI_STATUS EFIAPI QuietQuery (EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL *This, UINTN Mode, UINTN *Cols, UINTN *Rows) {
