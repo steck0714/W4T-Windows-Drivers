@@ -248,6 +248,7 @@ if [ $WOA = 1 ] && [ $NO_HANDOFF = 0 ]; then
   python3 -I "$HERE/tools/hayato_handoff.py" NintendoSwitchPkg   # Erista: hayato41200 clock/PMIC/pinmux hand-off
 fi
 python3 -I "$HERE/tools/ehci_fallback_acpi.py" NintendoSwitchPkg   # EHC0 for Windows when UEFI fell back to EHCI
+python3 -I "$HERE/tools/ehci_poll.py" NintendoSwitchPkg   # bm92t36 poll: 1 s, stops when I2C is dead
 [ $WOA = 0 ] || python3 -I "$HERE/tools/xusb_skip.py" NintendoSwitchPkg   # no XUSB firmware: go to EHCI without trying xHCI
 [ $WOA$VERBOSE_INIT != 10 ] || python3 -I "$HERE/tools/xhci_quiet.py" NintendoSwitchPkg   # no bring-up log drawing / periodic report
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
