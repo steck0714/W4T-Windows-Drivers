@@ -86,6 +86,19 @@ permissions:
   contents: read
 
 jobs:
+  # NVIDIA-derived SOURCE (GPL-2.0 / MIT / BSD-3-Clause) with its licence texts, shipped next to the built drivers.
+  # git archive takes tracked files only, so firmware fetched on a runner cannot get in.
+  nvidia-source:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: git archive --format=zip -o nvidia-source.zip HEAD reference/l4t reference/l4t-nvgpu-extra reference/nvidia-dc reference/atf drivers/t210-icosa/drivers/SwitchDisplay LICENSE LICENSES L4T-NOTICE.md COPYING.md CREDITS.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nvidia-source
+          path: nvidia-source.zip
+          if-no-files-found: error
+
   host:
     runs-on: ubuntu-24.04
     steps:
