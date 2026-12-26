@@ -247,6 +247,7 @@ if [ $WOA = 1 ] && [ $NO_HANDOFF = 0 ]; then
   python3 -I "$HERE/tools/hayato_handoff.py" NintendoSwitchPkg   # Erista: hayato41200 clock/PMIC/pinmux hand-off
 fi
 python3 -I "$HERE/tools/ehci_fallback_acpi.py" NintendoSwitchPkg   # EHC0 for Windows when UEFI fell back to EHCI
+[ $WOA = 0 ] || python3 -I "$HERE/tools/xusb_skip.py" NintendoSwitchPkg   # no XUSB firmware: go to EHCI without trying xHCI
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 python3 -I "$HERE/tools/bds_reconnect.py" NintendoSwitchPkg   # drivers connected again after board init, before the boot menu
 if [ $WIN_LANDSCAPE = 1 ]; then python3 -I "$HERE/tools/win_landscape.py" NintendoSwitchPkg; fi

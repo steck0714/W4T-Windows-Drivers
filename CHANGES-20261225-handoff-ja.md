@@ -40,3 +40,8 @@ Windows の読み込み表示が 4 回ほど回って固まる。
 | `bl33-erista-nohandoff` | クロック/PMIC/PinMux 差し替えなし | 差し替えが原因 |
 | `bl33-erista-fastinit` | 初期化を早く始め、ログを描画しない | 待ち時間とログ描画が原因 |
 | `bl33-erista-ehci` | 基板初期化なし | 基板初期化が原因 |
+
+## 追記 (12/26): XUSB ファームが無いときは xHCI を試さない
+`tools/xusb_skip.py`: `tegra21x_xusb_firmware` がどの FAT ボリュームにも無ければ、USB-C 接続先の待ち、VBUS 設定、
+XUSB の電源投入を飛ばして EHCI を起動する。以前は EHCI の起動後に BM92T/BQ の設定を元に戻していた点も無くなる。
+ファームがある場合の動きは変わらない。実機では未確認。
