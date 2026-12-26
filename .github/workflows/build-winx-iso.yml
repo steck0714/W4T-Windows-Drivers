@@ -264,12 +264,6 @@ jobs:
               Out-File $env:GITHUB_STEP_SUMMARY -Append
           Copy-Item (Join-Path $env:SystemDrive 'winxiso\iso\sources\install.wim') "$out\$name-install.wim"
 
-      - name: Add the NVIDIA-derived source and its licence texts
-        shell: pwsh
-        run: |
-          git archive --format=zip -o "$env:SystemDrive/winxout/nvidia-source.zip" HEAD reference/l4t reference/l4t-nvgpu-extra reference/nvidia-dc reference/atf drivers/t210-icosa/drivers/SwitchDisplay LICENSE LICENSES L4T-NOTICE.md COPYING.md CREDITS.md
-          if ($LASTEXITCODE -ne 0) { throw 'git archive failed' }
-
       - uses: actions/upload-artifact@v4
         with:
           name: winx-iso-${{ matrix.model }}-${{ matrix.win }}
