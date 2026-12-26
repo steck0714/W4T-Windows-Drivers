@@ -58,3 +58,8 @@ Erista (内蔵液晶) は指定なしで `--win-landscape` になる。縦に戻
 
 ## 追記 (12/26): Windows は縦を標準にする
 上の「横画面を標準に戻す」は取りやめ。指定なしは縦 720x1280、横は `--win-landscape`。UEFI (TianoCore) の画面は変えていない。
+
+## 追記 (12/26): xHCI を使うときの重さ対策
+`tools/xhci_quiet.py`: 基板初期化と xHCI 起動のログを画面に描かない (`Initializing board and USB...` の 1 行だけ)。
+xHCI 成功後の 5 秒ごと 4 回の診断表示も止めた。ログが必要なときは `./build.sh --verbose-init`。
+重さの原因がこの描画だというのはコードからの推定で、実機では未確認。

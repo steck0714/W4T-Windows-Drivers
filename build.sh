@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--ehci] [--no-handoff] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--ehci] [--no-handoff] [--verbose-init] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : (Erista) same as --woa: hayato41200's board bring-up (UsbPowerAuditDxe) powers and clocks the SWOA
 #             devices, and the boot manager waits for it to finish before Windows starts. xHCI needs
 #             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI and Windows is shown EHC0
@@ -41,7 +41,7 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; NO_HANDOFF=0; B01=""
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; NO_HANDOFF=0; VERBOSE_INIT=0; B01=""
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -61,6 +61,7 @@ for a in "$@"; do
     --win-landscape) WIN_LANDSCAPE=1 ;;   # opt-in: 1280x720 linear GOP for the OS loader via DC column scan
     --win-portrait)  WIN_PORTRAIT=1 ;;    # default: panel-native 720x1280 GOP for the OS loader
     --sd-fast)       SD_FAST=1 ;;     # SdMmcDxe: up to 256 KiB requests + Auto CMD12 (faster UEFI-side reads; untested on hardware)
+    --verbose-init)  VERBOSE_INIT=1 ;; # keep the board bring-up log and the periodic xHCI report on screen (slow)
     --fast-init)     FAST_INIT=1 ;;   # UsbPowerAuditDxe board bring-up 0.5 s after load instead of 10 s (needs --woa; untested on hardware)
     --erista-dock) ERISTA_DOCK=1; ERISTA_BOARD=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # Erista + genuine dock display (ruje0504-2 tree: SWITCH_ERISTA_DISPLAY + SWITCH_DOCK_DISPLAY); needs the ruje base, so it implies --ruje-uefi --woa --erista-gpu. Untested on hardware
     --joycon) JOYCON=1; ERISTA_BOARD=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # detachable Joy-Con on Erista (ruje tree SWITCH_JOYCON ACPI + FanDxe 5V rail; fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware
@@ -248,6 +249,7 @@ if [ $WOA = 1 ] && [ $NO_HANDOFF = 0 ]; then
 fi
 python3 -I "$HERE/tools/ehci_fallback_acpi.py" NintendoSwitchPkg   # EHC0 for Windows when UEFI fell back to EHCI
 [ $WOA = 0 ] || python3 -I "$HERE/tools/xusb_skip.py" NintendoSwitchPkg   # no XUSB firmware: go to EHCI without trying xHCI
+[ $WOA$VERBOSE_INIT != 10 ] || python3 -I "$HERE/tools/xhci_quiet.py" NintendoSwitchPkg   # no bring-up log drawing / periodic report
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 python3 -I "$HERE/tools/bds_reconnect.py" NintendoSwitchPkg   # drivers connected again after board init, before the boot menu
 if [ $WIN_LANDSCAPE = 1 ]; then python3 -I "$HERE/tools/win_landscape.py" NintendoSwitchPkg; fi
