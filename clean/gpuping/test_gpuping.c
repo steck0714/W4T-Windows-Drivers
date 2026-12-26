@@ -25,7 +25,9 @@ typedef struct {
     uint32_t mc_int; int mc_clears;   /* MC_INTSTATUS, write 1 to clear */
 } model;
 
-static volatile uint32_t test_page[0x410], low_page[4];
+static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x410], pram_blind[0x410];
+static const gp_page pram[] = { { pram_page, 0x92000000u }, { pram_blind, 0x93000000u } };
+static void sync_page(void *c, volatile uint32_t *p) { (void)c; (void)p; }
 static uint64_t arm_ticks;
 static void ps(void *c) { (void)c; }
 static uint64_t tk(void *c) { (void)c; return arm_ticks += 19200000u; }
@@ -85,6 +87,7 @@ static uint32_t rd(void *c, uint32_t a)
         a -= 0x57000000;
         if (a == 0x200) return m->pmc_en;
         if (a == 0x1700) return m->window;
+        if (a >= 0x700000 && a < 0x701040 && (m->window == 0x03009200u || m->window == 0x02009200u)) return pram_page[(a - 0x700000) / 4];
         if (a >= 0x700000 && a < 0x701040 && m->window == 0x03009000u) { m->pramin_hits++; return test_page[(a - 0x700000) / 4]; }
         if (a >= 0x700000 && a < 0x700010 && (m->window == 0x03009100u || m->window == 0x02009100u)) return low_page[(a - 0x700000) / 4];
         if (a >= 0x700000 && a < 0x700010) { m->mc_int |= 0x40; return 0xffffffffu; }   /* decode error */
@@ -136,8 +139,8 @@ static void wr(void *c, uint32_t a, uint32_t v)
         a = 0x5710a000 + (a & 0xfff);
     }
     if (a >= 0x57701000 && a < 0x57701040) {          /* PRAMIN writes only with the window on our page */
-        assert(m->window == 0x03009000u);
-        test_page[(a - 0x57700000) / 4] = v;
+        assert(m->window == 0x03009000u || m->window == 0x03009200u);   /* never the page the GPU cannot see */
+        (m->window == 0x03009200u ? pram_page : test_page)[(a - 0x57700000) / 4] = v;
         return;
     }
     switch (a) {
@@ -216,7 +219,7 @@ static void lg(void *c, const char *s, uint32_t v) { (void)c; (void)s; (void)v; 
 
 static gp_result run(model *m, int go, uint32_t *b)
 {
-    gp_io io = { m, rd, wr, ird, iwr, dl, lg, test_page, 0x90000000u, ps, tk, 19200000u, low_page, 0x91000000u };
+    gp_io io = { m, rd, wr, ird, iwr, dl, lg, test_page, 0x90000000u, ps, tk, 19200000u, low_page, 0x91000000u, pram, 2, sync_page };
     return gp_run(&io, go, b);
 }
 static int same_state(const model *m)
@@ -311,6 +314,10 @@ int main(void)
     assert(run(&m, GP_NV, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started); n++;
     m = initial; m.hidrev = 0x00022217;
     assert(run(&m, GP_SOC, &b) == GP_WRONG_SOC && m.writes == 0); n++;
+    /* pramin: the visible page is written both ways, the blind one is only read; window and power restored */
+    m = initial; m.lenient = 1; m.window = 0x123u;
+    assert(run(&m, GP_PRAMIN, &b) == GP_OK && m.ring && same_state(&m) && m.pmc_en == initial.pmc_en && !m.forbidden && !m.started &&
+           m.window == 0x123u && m.mc_int == 0 && pram_page[0x400] == 0xc0de0000u && pram_page[0x40f] == 0xc0de000fu && pram_blind[0x400] == 0); n++;
     /* mc: the latched error is logged then cleared, window put back, no write to RAM, power state restored */
     m = initial; m.lenient = 1; m.window = 0x123u; m.mc_int = 0x40;
     for (i = 0; i < 16; i++) test_page[i] = 0x57340000u | (uint32_t)i;

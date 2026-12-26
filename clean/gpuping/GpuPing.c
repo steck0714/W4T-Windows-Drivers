@@ -92,6 +92,36 @@ static void CleanInvalidate(const void *P, UINTN Length) {
 
 static VOID *mTestPage;
 static void PageSync(void *C) { if (mTestPage) CleanInvalidate(mTestPage, 0x10000); }
+static void Emit(CONST CHAR8 *Line);
+static void Sync(void *C, volatile uint32_t *P) { CleanInvalidate((const void *)P, 0x10000); }
+
+/* pramin: 64 KiB pages at fixed addresses spread over DRAM, so that runs can be compared. An address the firmware
+ * does not have free is logged and skipped. The memory map is logged first, to explain the skips. */
+static const UINT64 PraminAt[] = { 0x90000000, 0xC0000000, 0x100000000, 0x120000000, 0x140000000, 0x160000000,
+  0x16E000000, 0x16E320000, 0x16E400000, 0x16E4E0000, 0x16E4C0000, 0x16E500000, 0x170000000, 0xFDFA0000 };
+#define PRAMIN_PAGES (sizeof(PraminAt) / sizeof(PraminAt[0]))
+static gp_page mPages[PRAMIN_PAGES];
+
+static VOID LogMemoryMap(VOID)
+{
+  UINTN Size = 0, Key, Desc, Off;
+  UINT32 Ver;
+  UINT8 *Map = NULL;
+  CHAR8 Line[160];
+  if (gBS->GetMemoryMap(&Size, NULL, &Key, &Desc, &Ver) != EFI_BUFFER_TOO_SMALL) return;
+  Size += 16 * Desc;
+  if (EFI_ERROR(gBS->AllocatePool(EfiBootServicesData, Size, (VOID **)&Map))) return;
+  if (!EFI_ERROR(gBS->GetMemoryMap(&Size, (EFI_MEMORY_DESCRIPTOR *)Map, &Key, &Desc, &Ver))) {
+    for (Off = 0; Off < Size; Off += Desc) {
+      EFI_MEMORY_DESCRIPTOR *D = (EFI_MEMORY_DESCRIPTOR *)(Map + Off);
+      if (D->PhysicalStart < 0x80000000ULL || D->Type == EfiMemoryMappedIO) continue;
+      AsciiSPrint(Line, sizeof(Line), "memmap: type %2d  start 0x%010lx  pages 0x%08lx\r\n", D->Type, D->PhysicalStart, D->NumberOfPages);
+      Emit(Line);
+    }
+  }
+  gBS->FreePool(Map);
+}
+
 static uint64_t Ticks(void *C) { uint64_t V; __asm__ volatile ("isb; mrs %0, cntpct_el0" : "=r" (V)); return V; }
 
 static void Emit(CONST CHAR8 *Line)
@@ -127,7 +157,7 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
   EFI_LOADED_IMAGE_PROTOCOL *Li;
   EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs;
   EFI_FILE_PROTOCOL *Root = NULL;
-  gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log, NULL, 0, PageSync, Ticks, 0, NULL, 0 };
+  gp_io Io = { NULL, Rd32, Wr32, I2cRead, I2cWrite, Delay, Log, NULL, 0, PageSync, Ticks, 0, NULL, 0, NULL, 0, NULL };
   EFI_PHYSICAL_ADDRESS Pages = 0, LowPages = 0;
   uint32_t Boot0;
   gp_result R;
@@ -141,18 +171,18 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog->Delete(mLog);
     if (EFI_ERROR(Root->Open(Root, &mLog, L"\\GpuPing.txt", EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mLog = NULL;
   }
-  Mode = HasArg(Li, L"nv") ? GP_NV : HasArg(Li, L"pmu") ? GP_PMU : HasArg(Li, L"mc") ? GP_MC : HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
+  Mode = HasArg(Li, L"pramin") ? GP_PRAMIN : HasArg(Li, L"nv") ? GP_NV : HasArg(Li, L"pmu") ? GP_PMU : HasArg(Li, L"mc") ? GP_MC : HasArg(Li, L"soc") ? GP_SOC : HasArg(Li, L"survey") ? GP_SURVEY : HasArg(Li, L"mmio") ? GP_MMIO : HasArg(Li, L"ring") ? GP_RING : HasArg(Li, L"fecs") ? GP_FECS : HasArg(Li, L"dump") ? GP_DUMP : HasArg(Li, L"falcon") ? GP_FALCON : HasArg(Li, L"info") ? GP_INFO : HasArg(Li, L"go") ? GP_GO : GP_DRY;
   /* A second copy of the log per mode (\GpuPing-<mode>.txt), so that running another mode does not overwrite it. */
   if (Root) {
     static CHAR16 *const Name[] = { L"\\GpuPing-dry.txt", L"\\GpuPing-go.txt", L"\\GpuPing-info.txt", L"\\GpuPing-falcon.txt",
       L"\\GpuPing-dump.txt", L"\\GpuPing-fecs.txt", L"\\GpuPing-ring.txt", L"\\GpuPing-mmio.txt", L"\\GpuPing-survey.txt",
       L"\\GpuPing-soc.txt", L"\\GpuPing-mc.txt",
-      L"\\GpuPing-pmu.txt", L"\\GpuPing-nv.txt" };
+      L"\\GpuPing-pmu.txt", L"\\GpuPing-nv.txt", L"\\GpuPing-pramin.txt" };
     if (!EFI_ERROR(Root->Open(Root, &mModeLog, Name[Mode], EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mModeLog->Delete(mModeLog);
     if (EFI_ERROR(Root->Open(Root, &mModeLog, Name[Mode], EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mModeLog = NULL;
   }
-  Emit(Mode == GP_NV ? "GpuPing 0.9.9 (nv)\r\n" : Mode == GP_PMU ? "GpuPing 0.9.9 (pmu)\r\n" : Mode == GP_MC ? "GpuPing 0.9.9 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.9 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.9 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.9 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.9 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.9 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.9 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.9 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.9 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.9.9 (go)\r\n" : "GpuPing 0.9.9 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc', 'mc', 'pmu' or 'nv')\r\n");
+  Emit(Mode == GP_PRAMIN ? "GpuPing 0.9.10 (pramin)\r\n" : Mode == GP_NV ? "GpuPing 0.9.10 (nv)\r\n" : Mode == GP_PMU ? "GpuPing 0.9.10 (pmu)\r\n" : Mode == GP_MC ? "GpuPing 0.9.10 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.10 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.10 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.10 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.10 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.10 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.10 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.10 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.10 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.9.10 (go)\r\n" : "GpuPing 0.9.10 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc', 'mc', 'pmu', 'nv' or 'pramin')\r\n");
   /* survey: a 64 KiB aligned page with a known pattern for the PRAMIN window test (32 pages to find the alignment) */
   if ((Mode == GP_SURVEY || Mode == GP_MC) && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
     UINT32 I, *P = (UINT32 *)(UINTN)((Pages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);
@@ -172,10 +202,30 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
       Io.low_page_addr = (UINTN)P;
     } else LowPages = 0;
   }
+  if (Mode == GP_PRAMIN) {
+    int N = 0;
+    UINTN I;
+    LogMemoryMap();
+    for (I = 0; I < PRAMIN_PAGES; I++) {
+      EFI_PHYSICAL_ADDRESS At = PraminAt[I];
+      if (EFI_ERROR(gBS->AllocatePages(AllocateAddress, EfiBootServicesData, 16, &At))) {
+        AsciiSPrint(Line, sizeof(Line), "pramin: not free, skipped : 0x%010lx\r\n", PraminAt[I]);
+        Emit(Line);
+        continue;
+      }
+      mPages[N].p = (volatile uint32_t *)(UINTN)At;
+      mPages[N].addr = At;
+      N++;
+    }
+    Io.pages = mPages;
+    Io.npages = N;
+    Io.sync = Sync;
+  }
   { uint64_t F; __asm__ volatile ("mrs %0, cntfrq_el0" : "=r" (F)); Io.tick_hz = (uint32_t)F; }
   R = gp_run(&Io, Mode, &Boot0);
   if (Pages) gBS->FreePages(Pages, 32);
   if (LowPages) gBS->FreePages(LowPages, 32);
+  for (Mode = 0; Mode < Io.npages; Mode++) gBS->FreePages((EFI_PHYSICAL_ADDRESS)(UINTN)mPages[Mode].p, 16);
   AsciiSPrint(Line, sizeof(Line), "RESULT: %a  BOOT_0=0x%08x\r\n", gp_result_name(R), Boot0);
   Emit(Line);
   if (mLog) mLog->Close(mLog);

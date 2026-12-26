@@ -620,6 +620,63 @@ static void mc_test(const gp_io *io)
     SAY("mc: done", 0);
 }
 
+/* ---- pramin: CPU <-> GPU through the PRAMIN window, on several RAM pages -----------------------------------------
+ * The GPU writes a page only after it has read all 16 words the CPU put there, so the window is known to be on our
+ * own memory. Same steps as the 0.9.6c binary of 12/25, whose source was never in this repository. */
+static uint32_t pramin_match(const gp_io *io, uint32_t window, uint32_t pattern)
+{
+    uint32_t i, match = 0;
+
+    mc_clear(io);
+    SAY("pramin: window", window);
+    WR(BAR0_WINDOW, window);
+    if (RD(BAR0_WINDOW) != window) { SAY("pramin: window did not stick, skipped", RD(BAR0_WINDOW)); return 0; }
+    for (i = 0; i < 16; i++) {
+        uint32_t got = RD(PRAMIN + i * 4);
+        if (i == 0) SAY("pramin: GPU word 0", got);
+        if (got == (pattern | i)) match++;
+    }
+    SAY("pramin: words matching (of 16)", match);
+    SAY("pramin: MC INTSTATUS", RD(MC_INTSTATUS));
+    return match;
+}
+
+static void pramin_pages(const gp_io *io)
+{
+    uint32_t old = RD(BAR0_WINDOW), n, i, match;
+
+    SAY("pramin: pages", (uint32_t)io->npages);
+    for (n = 0; n < (uint32_t)io->npages; n++) {
+        volatile uint32_t *p = io->pages[n].p;
+        uint64_t addr = io->pages[n].addr;
+        uint32_t pattern = 0x5a000000u | (n << 16), window = WINDOW_SYSMEM_NCOH | (uint32_t)(addr >> 16);
+
+        if (!io->sync || !window_page(p, addr)) { SAY("pramin: unusable page, skipped", n); continue; }
+        SAY("pramin: page", n);
+        SAY("pramin: address high", (uint32_t)(addr >> 32));
+        SAY("pramin: address low", (uint32_t)addr);
+        for (i = 0; i < 16; i++) { p[i] = pattern | i; p[0x400 + i] = 0; }
+        io->sync(io->ctx, p);
+        SAY("pramin: CPU word 0", p[0]);
+        match = pramin_match(io, window, pattern);
+        pramin_match(io, WINDOW_SYSMEM_COH | (uint32_t)(addr >> 16), pattern);
+        if (match != 16) continue;
+        SAY("pramin: writing through window", window);
+        WR(BAR0_WINDOW, window);
+        if (RD(BAR0_WINDOW) != window) { SAY("pramin: window did not stick, not writing", RD(BAR0_WINDOW)); continue; }
+        for (i = 0; i < 16; i++) WR(PRAMIN + 0x1000 + i * 4, 0xc0de0000u | i);
+        for (i = 0, match = 0; i < 16; i++) if (RD(PRAMIN + 0x1000 + i * 4) == (0xc0de0000u | i)) match++;
+        SAY("pramin: GPU reads back (of 16)", match);
+        io->sync(io->ctx, p);
+        for (i = 0, match = 0; i < 16; i++) if (p[0x400 + i] == (0xc0de0000u | i)) match++;
+        SAY("pramin: CPU sees GPU writes (of 16)", match);
+    }
+    WR(BAR0_WINDOW, old);
+    SAY("pramin: BAR0_WINDOW restored", RD(BAR0_WINDOW));
+    mc_clear(io);
+    SAY("pramin: done", 0);
+}
+
 /* ---- nv: registers the Linux nouveau driver touches on GM20B / GK20A without going through any firmware -----------
  * Sources (addresses only): drivers/gpu/drm/nouveau/nvkm - subdev/{timer,bus,mc,privring,clk,fb,mmu,ltc,top},
  * engine/{fifo,ce,gr}. nouveau lists one copy engine for GM20B (mask 0x4 = CE2), matching this console's PTOP.
@@ -851,7 +908,8 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         else {
             inventory(io);
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
-            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC || mode == GP_NV) gp_privring_init(io);
+            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC || mode == GP_NV || mode == GP_PRAMIN) gp_privring_init(io);
+            if (mode == GP_PRAMIN) pramin_pages(io);
             if (mode == GP_MC) mc_test(io);
             if (mode == GP_PMU) gp_pmu_state(io);
             if (mode == GP_NV) nv_survey(io);

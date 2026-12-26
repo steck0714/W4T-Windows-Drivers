@@ -5,6 +5,8 @@
 #define GPUPING_H
 #include <stdint.h>
 
+typedef struct { volatile uint32_t *p; uint64_t addr; } gp_page;   /* 64 KiB aligned RAM of our own */
+
 typedef struct gp_io {
     void *ctx;
     uint32_t (*read32)(void *ctx, uint32_t addr);
@@ -20,6 +22,9 @@ typedef struct gp_io {
     uint32_t tick_hz;               /* its frequency */
     volatile uint32_t *low_page;    /* mc: like test_page but below 4 GiB, or NULL */
     uint64_t low_page_addr;
+    const gp_page *pages;           /* pramin: the pages to try, or NULL */
+    int npages;
+    void (*sync)(void *ctx, volatile uint32_t *p);   /* pramin: clean + invalidate one 64 KiB page */
 } gp_io;
 
 typedef enum {
@@ -47,8 +52,11 @@ enum { GP_DRY = 0,       /* checks only */
        GP_SOC = 9,     /* read-only look at the rendering-side SoC units (Host1x, display, DSI, MC, power gates, clocks); the GPU is not powered */  /* ring init, then read-only survey of PTIMER, PRI ring, PBUS, PFB, LTC, PFIFO, PBDMA, PGRAPH, GPC0 */
        GP_MC = 10,     /* ring init, then PRAMIN reads with the memory controller's error registers logged around each */
        GP_PMU = 11,
-       GP_NV = 12 };    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */    /* nv: ring init, then single reads of registers the Linux nouveau driver uses on GM20B / GK20A */
+       GP_NV = 12,
+       GP_PRAMIN = 13 };    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */    /* nv: ring init, then single reads of registers the Linux nouveau driver uses on GM20B / GK20A */
 
+/* pramin: ring init, then for each of io->pages read it through the PRAMIN window (non-coherent and coherent) and, only
+ * if the GPU sees all 16 words, write 16 words the other way and read them with the CPU. */
 void gp_privring_init(const gp_io *io);
 void gp_pmu_state(const gp_io *io);
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0);

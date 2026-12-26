@@ -18,81 +18,87 @@ if "%1" == "clean" then
   endif
 endif
 if exist GpuPing-dry.txt then
-  echo [1/13] dry : skipped, log exists
+  echo [1/14] dry : skipped, log exists
 else
-  echo [1/13] dry
+  echo [1/14] dry
   GpuPing.efi
 endif
 if exist GpuPing-go.txt then
-  echo [2/13] go : skipped, log exists
+  echo [2/14] go : skipped, log exists
 else
-  echo [2/13] go
+  echo [2/14] go
   GpuPing.efi go
 endif
 if exist GpuPing-info.txt then
-  echo [3/13] info : skipped, log exists
+  echo [3/14] info : skipped, log exists
 else
-  echo [3/13] info
+  echo [3/14] info
   GpuPing.efi info
 endif
 if exist GpuPing-falcon.txt then
-  echo [4/13] falcon : skipped, log exists
+  echo [4/14] falcon : skipped, log exists
 else
-  echo [4/13] falcon
+  echo [4/14] falcon
   GpuPing.efi falcon
 endif
 if exist GpuPing-ring.txt then
-  echo [5/13] ring : skipped, log exists
+  echo [5/14] ring : skipped, log exists
 else
-  echo [5/13] ring
+  echo [5/14] ring
   GpuPing.efi ring
 endif
 if exist GpuPing-mmio.txt then
-  echo [6/13] mmio : skipped, log exists
+  echo [6/14] mmio : skipped, log exists
 else
-  echo [6/13] mmio
+  echo [6/14] mmio
   GpuPing.efi mmio
 endif
 if exist GpuPing-survey.txt then
-  echo [7/13] survey : skipped, log exists
+  echo [7/14] survey : skipped, log exists
 else
-  echo [7/13] survey
+  echo [7/14] survey
   GpuPing.efi survey
 endif
 if exist GpuPing-mc.txt then
-  echo [8/13] mc : skipped, log exists
+  echo [8/14] mc : skipped, log exists
 else
-  echo [8/13] mc
+  echo [8/14] mc
   GpuPing.efi mc
 endif
 if exist GpuPing-soc.txt then
-  echo [9/13] soc : skipped, log exists
+  echo [9/14] soc : skipped, log exists
 else
-  echo [9/13] soc
+  echo [9/14] soc
   GpuPing.efi soc
 endif
-if exist GpuPing-pmu.txt then
-  echo [10/13] pmu : skipped, log exists
+if exist GpuPing-pramin.txt then
+  echo [10/14] pramin : skipped, log exists
 else
-  echo [10/13] pmu
+  echo [10/14] pramin
+  GpuPing.efi pramin
+endif
+if exist GpuPing-pmu.txt then
+  echo [11/14] pmu : skipped, log exists
+else
+  echo [11/14] pmu
   GpuPing.efi pmu
 endif
 if exist GpuPing-fecs.txt then
-  echo [11/13] fecs : skipped, log exists
+  echo [12/14] fecs : skipped, log exists
 else
-  echo [11/13] fecs
+  echo [12/14] fecs
   GpuPing.efi fecs
 endif
 if exist GpuPing-dump.txt then
-  echo [12/13] dump : skipped, log exists
+  echo [13/14] dump : skipped, log exists
 else
-  echo [12/13] dump
+  echo [13/14] dump
   GpuPing.efi dump
 endif
 if exist GpuPing-nv.txt then
-  echo [13/13] nv : skipped, log exists
+  echo [14/14] nv : skipped, log exists
 else
-  echo [13/13] nv
+  echo [14/14] nv
   GpuPing.efi nv
 endif
 echo GpuPing: all modes done. Logs: GpuPing-*.txt
