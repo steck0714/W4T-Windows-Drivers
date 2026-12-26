@@ -84,6 +84,8 @@ def dsdt(t):
                                 % (WOA, m.group(1), MARK, m.group(1))) + m.group(0), ehc, count=1)
     if n != 1:
         sys.exit("ehci_fallback_acpi: EHC0 _STA not found")
+    # USB1 DMA is not cache coherent (UEFI registers it as NonCoherent; XHC0 already says so)
+    ehc = once(ehc, "            Name (_HRV, 2)\n", "            Name (_HRV, 2)\n            Name (_CCA, Zero)\n")
     ehc = once(ehc, "                Return (0x0F)\n#endif\n            }\n",
                "                Return (0x0F)\n#endif\n            }\n#endif\n")
     return head + ehc

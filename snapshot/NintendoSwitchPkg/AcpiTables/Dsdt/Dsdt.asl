@@ -386,6 +386,7 @@ DefinitionBlock("DsdtTable.aml", "DSDT", 1, "NVIDIA", "TEGRA210", EFI_ACPI_ARM_O
             Name (_CID, "PNP0D20" /* EHCI USB controller */)
             Name (_UID, Zero)
             Name (_HRV, 2)
+            Name (_CCA, Zero)
             Method (_CRS, 0, NotSerialized)
             {
                 Return (GCRS (0x7D000100, 0x740, 0x34))

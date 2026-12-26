@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--ehci] [--no-handoff] [--verbose-init] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--ehci] [--ram-4g] [--no-handoff] [--verbose-init] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : (Erista) same as --woa: hayato41200's board bring-up (UsbPowerAuditDxe) powers and clocks the SWOA
 #             devices, and the boot manager waits for it to finish before Windows starts. xHCI needs
 #             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI and Windows is shown EHC0
@@ -41,7 +41,7 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; NO_HANDOFF=0; VERBOSE_INIT=0; B01=""
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; RAM_4G=0; NO_HANDOFF=0; VERBOSE_INIT=0; B01=""
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -53,6 +53,7 @@ for a in "$@"; do
     --skip-patch=*) SKIP_PATCHES="$SKIP_PATCHES ${a#--skip-patch=}" ;;   # bisect: e.g. --skip-patch=0001
     --woa)      WOA=1 ;;
     --no-handoff) NO_HANDOFF=1 ;;   # isolation: board bring-up without hayato41200 clock/PMIC/pinmux changes
+    --ram-4g)   RAM_4G=1 ;;   # test build: keep the RAM above 4 GiB away from the OS (0xFE with EHCI and xHCI)
     --ehci)     EHCI=1 ;;   # old Erista default: EHCI only, no board bring-up, no SWOA devices
     --ruje-uefi)  RUJE_UEFI=1 ;;
     --hayato-extras) HAYATO_EXTRAS=1 ;;
@@ -248,6 +249,7 @@ if [ $WOA = 1 ] && [ $NO_HANDOFF = 0 ]; then
   python3 -I "$HERE/tools/hayato_handoff.py" NintendoSwitchPkg   # Erista: hayato41200 clock/PMIC/pinmux hand-off
 fi
 python3 -I "$HERE/tools/ehci_fallback_acpi.py" NintendoSwitchPkg   # EHC0 for Windows when UEFI fell back to EHCI
+[ $RAM_4G = 0 ] || python3 -I "$HERE/tools/ram4g.py" NintendoSwitchPkg
 python3 -I "$HERE/tools/ehci_poll.py" NintendoSwitchPkg   # bm92t36 poll: 1 s, stops when I2C is dead
 [ $WOA = 0 ] || python3 -I "$HERE/tools/xusb_skip.py" NintendoSwitchPkg   # no XUSB firmware: go to EHCI without trying xHCI
 [ $WOA$VERBOSE_INIT != 10 ] || python3 -I "$HERE/tools/xhci_quiet.py" NintendoSwitchPkg   # no bring-up log drawing / periodic report

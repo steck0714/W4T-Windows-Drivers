@@ -45,6 +45,9 @@ jobs:
             opts: "--fast-init"
           - board: erista-ehci
             opts: "--ehci"
+          # 0xFE test: no RAM above 4 GiB
+          - board: erista-ram4g
+            opts: "--ram-4g"
           # Switch Lite (HDH-001, T214): compile check with a placeholder card header. The image matches no SD card and must not be flashed.
           # A real Lite image needs YOUR card's winarm-target.h: ./build.sh --lite --lite-target=/path/winarm-target.h
           - board: lite
