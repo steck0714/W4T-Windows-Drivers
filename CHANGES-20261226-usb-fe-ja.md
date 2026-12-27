@@ -15,3 +15,6 @@ EHCI でも xHCI でも Windows が 0xFE で停止する。
 1. `bl33-erista` で 0xFE が出るか確認する。
 2. 出たら `bl33-erista-ram4g` に替える。出なくなれば、4GB より上への DMA が原因の可能性が高い (仮説)。
 3. まだ出るなら、停止画面の 4 つのパラメータが必要。
+
+## 追記 (12/27): hekate 経由の USB 修正 R412H〜R414H を移植
+`tools/hekate_usb.py` (hayato41200/Windows-for-Switch 5249fdb より)。PLLU が止まっていれば起動、XUSB_PADCTL のリセット解除、hekate が入れたままの XUSB 電源区画を落とす。xHCI と EHCI の両方の前に実行する。実機で未確認。
