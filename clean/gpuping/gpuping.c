@@ -831,6 +831,19 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
     int bad = 0, stage = 0;
 
     *boot0 = 0;
+    if (mode == GP_REPEAT) {   /* every cycle does all of GP_GO's checks, so it also proves the last restore */
+        for (v = 1; v <= GP_REPEAT_CYCLES; v++) {
+            SAY("repeat: cycle", v);
+            r = gp_run(io, GP_GO, boot0);
+            if (r != GP_OK) {
+                SAY("repeat: stopped at cycle", v);
+                return r;
+            }
+            US(100000);
+        }
+        SAY("repeat: cycles completed", GP_REPEAT_CYCLES);
+        return GP_OK;
+    }
     v = RD(HIDREV);
     SAY("HIDREV", v);
     if ((v & 0xfff0u) != 0x2110u) return GP_WRONG_SOC;

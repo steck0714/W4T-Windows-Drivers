@@ -53,7 +53,9 @@ enum { GP_DRY = 0,       /* checks only */
        GP_MC = 10,     /* ring init, then PRAMIN reads with the memory controller's error registers logged around each */
        GP_PMU = 11,
        GP_NV = 12,
-       GP_PRAMIN = 13 };    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */    /* nv: ring init, then single reads of registers the Linux nouveau driver uses on GM20B / GK20A */
+       GP_PRAMIN = 13,
+       GP_REPEAT = 14 };  /* GP_REPEAT_CYCLES times GP_GO in one boot; stops at the first cycle that is not OK */
+#define GP_REPEAT_CYCLES 10    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */    /* nv: ring init, then single reads of registers the Linux nouveau driver uses on GM20B / GK20A */
 
 /* pramin: ring init, then for each of io->pages read it through the PRAMIN window (non-coherent and coherent) and, only
  * if the GPU sees all 16 words, write 16 words the other way and read them with the CPU. */

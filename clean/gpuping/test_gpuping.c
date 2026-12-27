@@ -333,6 +333,15 @@ int main(void)
            m.pmc_en == initial.pmc_en && same_state(&m) && !m.forbidden); n++;
     m = initial; m.boot0 = 0x13000000u;
     assert(run(&m, GP_PMU, &b) == GP_OK && same_state(&m)); n++;
+    /* repeat: ten full go cycles, the same writes each time; a dropped write in the second cycle stops the run */
+    m = initial;
+    assert(run(&m, GP_GO, &b) == GP_OK); total = m.writes;
+    m = initial;
+    assert(run(&m, GP_REPEAT, &b) == GP_OK && m.writes == total * GP_REPEAT_CYCLES && same_state(&m) && !m.forbidden); n++;
+    m = initial; m.fail_at = total + 1;
+    assert(run(&m, GP_REPEAT, &b) != GP_OK && m.writes < total * 3 && !m.forbidden); n++;
+    m = initial; m.hidrev = 0x00022217;
+    assert(run(&m, GP_REPEAT, &b) == GP_WRONG_SOC && m.writes == 0); n++;
     m = initial;
     assert(run(&m, GP_FALCON, &b) == GP_OK); total = m.writes;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);

@@ -282,3 +282,7 @@ PMU Falcon は、過去の `falcon` / `dump` の実機ログですでに読め�
 - `6-fecs.txt`: GPCCS はリング初期化前は `0xBADF3000`、初期化後の再試行で自作プログラムが動きました。
 - `5-dump.txt`: リング初期化後は FECS / GPCCS のレジスタがエラーなしで読めます。
 - `10-mc.txt`: 4 GiB より上のページ(`0x16E3B0000`)が 4/4。vidmem アドレス 0 の読みでは MC INTSTATUS `0x40`。
+
+## GpuPing 0.9.11: `repeat` モードを追加(実機は未実行)
+- `go` を 1 回の起動で 10 回続けます。各回の最初に条件確認をするので、前の回の復元が効いていないと次の回で止まります。
+- ログは `\GpuPing-repeat.txt`。最後が `repeat: cycles completed : 0x0000000A` と `RESULT: OK` なら 10 回通っています。
