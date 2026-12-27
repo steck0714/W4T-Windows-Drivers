@@ -35,3 +35,4 @@ R412H〜R414H を入れた版は UEFI の USB キーボードが遅くなった 
 ## 追記 (12/27): 実機で確認 (Erista)
 `./build.sh --boot-log` で作った `bl33-r414-log.bin` で、UEFI の USB キーボードが xHCI で動き、軽かった(実機報告)。Windows は「お待ちください」まで進んだ。デスクトップには未到達で、Windows 側の USB が EHCI か xHCI かは不明。
 上の R412H〜R414H (xHCI の経路) と write-combined のバッファを両方含む版。どちらがどれだけ効いたかは切り分けていない。ログなしの通常版は実機で未確認。
+同日の続き: 同じ `bl33-r414-log.bin` で Windows まで通り、USB キーボードで文字入力できた(実機報告。打ち始めに少し固まった)。`winx-boot.log` では R414 が XUSB の電源区画を落とし、R243 通過、xHCI が OS に `XHC0` として渡っている。
