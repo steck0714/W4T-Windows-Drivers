@@ -31,3 +31,7 @@ R412H〜R414H を入れた版は UEFI の USB キーボードが遅くなった 
 ## 追記 (12/27): XhciDxeTegra の DMA バッファを write-combined に
 `tools/xhci_wc.py`(hayato41200 の edk2 XhciDxe パッチと同じ変更)。属性 0 のままだと Device メモリになる。先に `bl33-xhciwc.bin` として渡した版にだけ入っていて、リポジトリに無かった。実機で未確認。
 `--boot-log` を付けると、ボード初期化の表示を SD の `\winx-boot.log` に追記する(`tools/boot_log.py`、調査用で起動が遅くなる)。
+
+## 追記 (12/27): 実機で確認 (Erista)
+`./build.sh --boot-log` で作った `bl33-r414-log.bin` で、UEFI の USB キーボードが xHCI で動き、軽かった。Windows のデスクトップまで USB キーボードが使えた(実機報告)。
+上の R412H〜R414H (xHCI の経路) と write-combined のバッファを両方含む版。どちらがどれだけ効いたかは切り分けていない。ログなしの通常版は実機で未確認。
