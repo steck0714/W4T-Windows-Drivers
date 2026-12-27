@@ -3,7 +3,7 @@
 """Erista: hayato41200's three USB fixes for the hekate boot chain (R412H, R413H, R414H).
 
 Taken from hayato41200/Windows-for-Switch commit 5249fdb (GPL-2.0), Drivers/UsbPowerAuditDxe/UsbPowerAudit.c.
-They run before both USB paths (xHCI and the EHCI fallback): start PLLU if the previous loader did not,
+They run only before the xHCI bring-up (in the EHCI path they made USB input slow): start PLLU if the previous loader did not,
 release the XUSB_PADCTL reset, and power-gate the XUSB partitions that hekate leaves on.
 usage: hekate_usb.py <NintendoSwitchPkg>   (NOT TESTED ON HARDWARE)
 """
@@ -12,7 +12,6 @@ from pathlib import Path
 
 MARK = "R414GateIdleXusbPartitions"
 ANCHOR = "STATIC BOOLEAN RemovePartitionClamp (UINT32 Id) {\n"
-CALL = '  R388PrintXusbClocks (L"start");\n'
 
 BLOCK = r'''// WINX_HEKATE_USB
 // R412: hekate (L4T launcher) chain. coreboot's clock_init() runs init_pllu()
@@ -175,7 +174,13 @@ def main():
     crlf = "\r\n" in raw
     t = raw.replace("\r\n", "\n")
     t = once(t, ANCHOR, BLOCK + ANCHOR)
-    t = once(t, CALL, CALL + "  R412PrepareUsbPll ();   // WINX_HEKATE_USB\n")
+    # xHCI path only: after xusb_skip.py's early EHCI return, so the firmware-less EHCI path is left alone
+    skip = t.find("skipping xHCI, starting EHCI.")
+    end = t.find("    return;\n  }\n", skip)
+    if skip < 0 or end < 0:
+        sys.exit("hekate_usb: run xusb_skip.py first")
+    end += len("    return;\n  }\n")
+    t = t[:end] + "  R412PrepareUsbPll ();   // WINX_HEKATE_USB\n" + t[end:]
     if crlf:
         t = t.replace("\n", "\r\n")
     path.write_bytes(t.encode("utf-8", "surrogateescape"))
