@@ -21,3 +21,6 @@ EHCI でも xHCI でも Windows が 0xFE で停止する。
 
 ## 追記 (12/27): OS への引き渡し時に USB1 外側回路の割り込みを止める
 `tools/ehci_irq.py`: SUSP_CTRL の wake 許可と PHY クロック割り込み、VBUS_SENSORS の割り込み許可を落とす。DPC_WATCHDOG_VIOLATION の原因かは未確認。一部のビット位置はレジスタ配置からの推定。実機で未確認。
+
+## 追記 (12/27): R412H〜R414H と割り込み停止を標準から外した
+R412H〜R414H を入れた版は UEFI の USB キーボードが遅くなった (実機報告)。`--hekate-usb`、`--ehci-irq` を付けた時だけ入る。標準は 4376b2d8 と同じ構成。
