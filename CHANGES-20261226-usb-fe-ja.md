@@ -18,3 +18,6 @@ EHCI でも xHCI でも Windows が 0xFE で停止する。
 
 ## 追記 (12/27): hekate 経由の USB 修正 R412H〜R414H を移植
 `tools/hekate_usb.py` (hayato41200/Windows-for-Switch 5249fdb より)。PLLU が止まっていれば起動、XUSB_PADCTL のリセット解除、hekate が入れたままの XUSB 電源区画を落とす。xHCI と EHCI の両方の前に実行する。実機で未確認。
+
+## 追記 (12/27): OS への引き渡し時に USB1 外側回路の割り込みを止める
+`tools/ehci_irq.py`: SUSP_CTRL の wake 許可と PHY クロック割り込み、VBUS_SENSORS の割り込み許可を落とす。DPC_WATCHDOG_VIOLATION の原因かは未確認。一部のビット位置はレジスタ配置からの推定。実機で未確認。
