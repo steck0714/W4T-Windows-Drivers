@@ -33,5 +33,5 @@ R412H〜R414H を入れた版は UEFI の USB キーボードが遅くなった 
 `--boot-log` を付けると、ボード初期化の表示を SD の `\winx-boot.log` に追記する(`tools/boot_log.py`、調査用で起動が遅くなる)。
 
 ## 追記 (12/27): 実機で確認 (Erista)
-`./build.sh --boot-log` で作った `bl33-r414-log.bin` で、UEFI の USB キーボードが xHCI で動き、軽かった。Windows のデスクトップまで USB キーボードが使えた(実機報告)。
+`./build.sh --boot-log` で作った `bl33-r414-log.bin` で、UEFI の USB キーボードが xHCI で動き、軽かった(実機報告)。Windows は「お待ちください」まで進んだ。デスクトップには未到達で、Windows 側の USB が EHCI か xHCI かは不明。
 上の R412H〜R414H (xHCI の経路) と write-combined のバッファを両方含む版。どちらがどれだけ効いたかは切り分けていない。ログなしの通常版は実機で未確認。
