@@ -235,7 +235,10 @@ namespace SwitchCenter
             restX -= dx; restY -= dy;
             if (dx != 0 || dy != 0) Send(Move, dx, dy);
             restWheel += Speed(Pad.Ry, QuickMenuItems.ScrollUnits[QuickMenuItems.ScrollSpeed - 1]) * ms / 1000;
-            int wheel = (int)restWheel;
+            // W4T: whole notches (120) only. Smaller deltas are dropped by programs that use delta / 120 without
+            // adding up, so they did not scroll at all (at speed 2 one tick was at most 90).
+            if (Math.Abs(Pad.Ry) < Dead) restWheel = 0;
+            int wheel = (int)(restWheel / 120) * 120;
             restWheel -= wheel;
             if (wheel != 0) Send(Wheel, data: wheel);
             int left = nintendo ? Pad.ButtonRight : Pad.ButtonBottom, right = nintendo ? Pad.ButtonBottom : Pad.ButtonRight;
