@@ -1,8 +1,8 @@
 # Build info: HAC-001
 
 - model: HAC-001
-- commit: 483feb8d271a8db937984f4105707fb5c4497e0b
-- built: 2026-12-27 07:38:43Z
+- commit: 74be7f30c2aac5008011a2b338ceb36b22ba90b6
+- built: 2026-12-28 05:07:12Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 
@@ -24,7 +24,7 @@
 | swoadiag | Switch-UsbDiag | OK |  |
 | switchwprobe | Switch-Wifi-Probe | OK (optional) |  |
 | switchwlan | Switch-Wlan | OK |  |
-| switchdisplay | Switch-Display | OK (optional) |  |
+| switchdisplay | Switch-Display | FAIL (optional) | compile failed: D:\a\W4T-Windows-Drivers\W4T-Windows-Drivers\drivers\t210-icosa\drivers\SwitchDisplay\src\switchdisplay.c |
 | switchgpu | Switch-Gpu | OK (optional) |  |
 | switchjoy | Switch-Joy | OK (optional) |  |
 | switchwifi | Switch-Wifi-Erista | OK (optional) |  |
