@@ -1,8 +1,8 @@
 # Build info: HEG-001
 
 - model: HEG-001
-- commit: c13eb3196efc120f7b6ed7b4bfb2217303f3fc65
-- built: 2026-12-28 05:23:11Z
+- commit: 3beedae2d11fe56b8782538ac9673121767d34dd
+- built: 2026-12-28 10:27:17Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 

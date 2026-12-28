@@ -28,3 +28,8 @@
 - `switchwprobe.inf` と `switchwlan.inf` はどちらも `ACPI\SWOA0D01` を取り合うので、`switchwlan.inf` があるときは `switchwprobe.inf` を**入れない**(入れたいときは `-IncludeWifiProbe`)。
 - 最後に Windows が見ている `ACPI\SWOA*` / `ACPI\NVDA*` デバイスを一覧する(`code=0` が正常、`52` は署名が未信頼、`28` はドライバなし、`10` は起動失敗)。GPU ノードが `SWOA0F01`(switchgpu)か `SWOA0F02`(tegragpu)か、どちらも無いか、ディスプレイノード `SWOA0E01` があるかも出る。
 - **署名は 1 つ:** `build/` のドライバーは、CI が 1 枚の証明書でまとめて署名する(拇印は `build/SIGNING.txt`)。以前つなぎで置いていた hayato41200 のビルド済み Display / GPU(別の証明書)は削除したので、`-TrustHayato41200` は不要。
+
+## Windows の設定(どちらも管理者として 1 回実行)
+
+- `SetButtons-LikeSwitch.cmd`: 電源ボタンの単発 = スリープ、3 秒の長押し = シャットダウン。
+- `Set-JapaneseKeyboard.cmd`: キーボードを日本語 106/109 配列にする(半角/全角で IME を切り替えられる)。実行後に再起動。`us` を付けると英語 101/102 配列に戻る。
