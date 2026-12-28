@@ -25,11 +25,8 @@ static NTSTATUS SwdBacklightIoctl(ULONG code, PVOID in, ULONG inLen, PVOID out, 
                       FILE_SHARE_READ | FILE_SHARE_WRITE, FILE_OPEN,
                       FILE_SYNCHRONOUS_IO_NONALERT | FILE_NON_DIRECTORY_FILE, NULL, 0);
     if (!NT_SUCCESS(st)) return st;
+    /* synchronous handle (FILE_SYNCHRONOUS_IO_NONALERT): the call returns only when the request is done */
     st = ZwDeviceIoControlFile(file, NULL, NULL, NULL, &iosb, code, in, inLen, out, outLen);
-    if (st == STATUS_PENDING) {
-        (VOID)ZwWaitForSingleObject(file, FALSE, NULL);
-        st = iosb.Status;
-    }
     ZwClose(file);
     return st;
 }
