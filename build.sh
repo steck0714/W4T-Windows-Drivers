@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--ehci] [--ehci-irq] [--boot-log] [--ram-4g] [--no-handoff] [--verbose-init] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--erista-hayato-wifi] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--ehci] [--ehci-irq] [--boot-log] [--ram-4g] [--no-handoff] [--verbose-init] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--erista-hayato-wifi] [--erista-hayato-gpu] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : (Erista) same as --woa: hayato41200's board bring-up (UsbPowerAuditDxe) powers and clocks the SWOA
 #             devices, and the boot manager waits for it to finish before Windows starts. xHCI needs
 #             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI and Windows is shown EHC0
@@ -20,6 +20,7 @@
 #   --sd-fast      : SdMmcDxe 50 MHz high-speed with 25 MHz read recovery and verified high-speed re-entry + 256 KiB requests / Auto CMD12 (patches 0016/0022/0023/0024; untested on hardware).
 #   --erista-dock  : Erista + genuine dock display. Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --erista-hayato-wifi : on-board Wi-Fi hand-off from hayato41200 (tools/hayato_wifi.py, ACPI\SWOA0D01 for switchwlan.sys). Not with --ruje-uefi / --erista-wifi. Untested on hardware.
+#   --erista-hayato-gpu  : hayato41200 DSDT nodes DISP (SWOA0E01) and GPU0 (SWOA0F01) for switchdisplay.sys / switchgpu.sys (tools/hayato_display.py). With --erista-gpu only DISP is added, next to SWOA0F02 (TegraGpu.sys). Untested on hardware.
 #   --erista-wifi  : internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA). Combine with --erista-dock. Untested on hardware.
 #   --joycon       : detachable Joy-Con ACPI profile (SWITCH_JOYCON, fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --winx-rev=SHA : fetch steck0714/winx at exactly this full commit (with --ruje-uefi: the commit that is merged into the ruje tree; default 2a081e2).
@@ -42,7 +43,7 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; HAYATO_WIFI=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; EHCI_IRQ=0; BOOT_LOG=0; RAM_4G=0; NO_HANDOFF=0; VERBOSE_INIT=0; B01=""
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; HAYATO_WIFI=0; HAYATO_GPU=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; EHCI_IRQ=0; BOOT_LOG=0; RAM_4G=0; NO_HANDOFF=0; VERBOSE_INIT=0; B01=""
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -71,6 +72,7 @@ for a in "$@"; do
     --joycon) JOYCON=1; ERISTA_BOARD=1; RUJE_UEFI=1; WOA=1; ERISTA_GPU=1 ;;   # detachable Joy-Con on Erista (ruje tree SWITCH_JOYCON ACPI + FanDxe 5V rail; fan duty 76). Implies --ruje-uefi --woa --erista-gpu. Untested on hardware
     --erista-hayato-wifi) HAYATO_WIFI=1 ;;   # on-board Wi-Fi as hayato41200 R404/R405 does it (ACPI\SWOA0D01, switchwlan.sys); default base + WOA only. Untested on hardware
     --erista-wifi) ERISTA_WIFI=1; ERISTA_BOARD=1 ;;   # internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA, ruje tree; combine with --erista-dock). USB Wi-Fi dongles need no flag: they work through the xHCI stack (--woa)
+    --erista-hayato-gpu) HAYATO_GPU=1 ;;   # panel + GPU devices as hayato41200 (ACPI\SWOA0E01 / SWOA0F01: switchdisplay.sys, switchgpu.sys). With --erista-gpu: DISP only. Untested on hardware
     --erista-gpu) ERISTA_GPU=1; ERISTA_BOARD=1 ;;   # selects the T210/Icosa profile and adds ACPI\SWOA0F02; see tools/erista-gpu
     *) echo "unknown option: $a" >&2; exit 1 ;;
   esac
@@ -113,6 +115,9 @@ if [ "$FAST_INIT" = 1 ] && [ "$WOA" != 1 ]; then
 fi
 if [ "$HAYATO_WIFI" = 1 ] && [ "$WOA$EHCI$LITE$RUJE_UEFI$ERISTA_WIFI" != 10000 ]; then
   echo "--erista-hayato-wifi needs the default WOA build (no --ehci / --lite / --ruje-uefi / --erista-wifi)" >&2; exit 1
+fi
+if [ "$HAYATO_GPU" = 1 ] && [ "$WOA$EHCI$LITE$RUJE_UEFI" != 1000 ]; then
+  echo "--erista-hayato-gpu needs the default WOA build (no --ehci / --lite / --ruje-uefi)" >&2; exit 1
 fi
 if [ "$ERISTA_WIFI" = 1 ] && { [ "$RUJE_UEFI" != 1 ] || [ "$WOA" != 1 ]; }; then
   echo "--erista-wifi requires the ruje WOA profile; use --erista-dock or combine --ruje-uefi --woa" >&2
@@ -261,7 +266,10 @@ python3 -I "$HERE/tools/ehci_poll.py" NintendoSwitchPkg   # bm92t36 poll: 1 s, s
 [ $EHCI_IRQ = 0 ] || python3 -I "$HERE/tools/ehci_irq.py" NintendoSwitchPkg
 [ $WOA = 0 ] || python3 -I "$HERE/tools/xusb_skip.py" NintendoSwitchPkg   # no XUSB firmware: go to EHCI without trying xHCI
 [ $WOA = 0 ] || [ -n "$B01" ] || python3 -I "$HERE/tools/hekate_usb.py" NintendoSwitchPkg   # after xusb_skip: R412H-R414H for the xHCI path only
+[ $WOA = 0 ] || [ -n "$B01" ] || [ $RUJE_UEFI = 1 ] || python3 -I "$HERE/tools/usb_vbus_boot.py" NintendoSwitchPkg   # VBUS on at boot with nothing plugged in (keyboard plugged later)
+[ $WOA = 0 ] || [ -n "$B01" ] || [ $RUJE_UEFI = 1 ] || python3 -I "$HERE/tools/acpi_i2c_dep.py" NintendoSwitchPkg   # FAN0 / BAT0 start after I2C1
 [ $HAYATO_WIFI = 0 ] || python3 -I "$HERE/tools/hayato_wifi.py" NintendoSwitchPkg ref_hayato   # after hayato_handoff (LDO1 / pinmux)
+[ $HAYATO_GPU = 0 ] || python3 -I "$HERE/tools/hayato_display.py" NintendoSwitchPkg ref_hayato $([ $ERISTA_GPU = 0 ] || echo --display-only)
 [ $WOA$VERBOSE_INIT != 10 ] || python3 -I "$HERE/tools/xhci_quiet.py" NintendoSwitchPkg   # no bring-up log drawing / periodic report
 python3 -I "$HERE/tools/winx_remap.py" NintendoSwitchPkg   # Windows from \switchroot\winx\windows (0xc000000f)
 python3 -I "$HERE/tools/bds_reconnect.py" NintendoSwitchPkg   # drivers connected again after board init, before the boot menu
