@@ -2377,12 +2377,12 @@ VOID SwdUnload(VOID)
 {
 }
 
+#include "swd-bright.inc"
+
 DXGKDDI_QUERY_INTERFACE SwdQueryInterface;
 NTSTATUS SwdQueryInterface(IN_CONST_PVOID MiniportDeviceContext, IN_PQUERY_INTERFACE QueryInterface)
 {
-    UNREFERENCED_PARAMETER(MiniportDeviceContext);
-    UNREFERENCED_PARAMETER(QueryInterface);
-    return STATUS_NOT_SUPPORTED;
+    return SwdQueryBrightnessInterface((PVOID)MiniportDeviceContext, QueryInterface);
 }
 
 DXGKDDI_CONTROL_ETW_LOGGING SwdControlEtwLogging;

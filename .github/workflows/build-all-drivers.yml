@@ -532,13 +532,17 @@ jobs:
     # The commit is made with GITHUB_TOKEN, which does not start another workflow run (no loop).
     if: ${{ !cancelled() && github.ref_type == 'branch' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.commit_build)) }}
     needs: [host, drivers, heg001, apps, gpu, gpu-lite, gpu-aula]
-    runs-on: ubuntu-24.04
+    runs-on: windows-2022     # signtool: everything is re-signed with one certificate before it is committed
     permissions:
       contents: write
     concurrency:
       group: commit-build-${{ github.ref_name }}
       cancel-in-progress: false
+    defaults:
+      run:
+        shell: bash
     steps:
+      - run: git config --global core.autocrlf false     # commit the bytes the build made (catalog hashes)
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.ref_name }}   # the branch head now, not the commit that started the run: the push below must be a fast-forward
@@ -555,12 +559,14 @@ jobs:
         with:
           pattern: '*-GPU'
           path: dl-gpu
-      - name: Commit build/<model>
+      - name: Put the artifacts into build/<model>
+        id: assemble
         env:
           EVENT: ${{ github.event_name }}
         run: |
           set -e
           if ! ls -d dl/build-* >/dev/null 2>&1; then echo "no build-<model> artifact in this run: nothing to commit"; exit 0; fi
+          echo "have=1" >> "$GITHUB_OUTPUT"
           for d in dl/build-*; do
             [ -d "$d" ] || continue
             m="${d#dl/build-}"
@@ -589,10 +595,25 @@ jobs:
                 f="${f#./}"; f2="${f#kit/}"            # kit/<name>/x.sys -> <name>/x.sys
                 mkdir -p "$dest/$(dirname "$f2")"; cp "$g/$f" "$dest/$f2"
               done
-            (cd "$dest" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+            (cd "$dest" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum | sed 's/ \*/  /' > SHA256SUMS.txt)   # Git Bash marks binary mode with '*'
             echo "TegraGpu for $m: $(find "$dest" -type f | wc -l) files"
           done
-          python3 tools/check_no_proprietary.py
+
+      - name: Sign every driver with ONE certificate
+        if: steps.assemble.outputs.have == '1'
+        shell: pwsh
+        env:
+          PFX_B64: ${{ secrets.SWOA_PFX_BASE64 }}
+          PFX_PASS: ${{ secrets.SWOA_PFX_PASSWORD }}
+        run: ./tools/ci/Sign-OneCert.ps1
+
+      - name: Commit build/<model>
+        if: steps.assemble.outputs.have == '1'
+        env:
+          PYTHONUTF8: '1'
+        run: |
+          set -e
+          python tools/check_no_proprietary.py
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add -f build

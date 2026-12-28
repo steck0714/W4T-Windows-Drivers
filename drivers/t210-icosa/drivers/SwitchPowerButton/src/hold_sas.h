@@ -37,6 +37,20 @@ enum swpwr_action {
     SWPWR_ACT_SAS_UP             /* keyboard report: all keys released */
 };
 
+/* Power-off hold mode (HoldPowerOffMs, like Horizon): System Control report bits for an action.
+ * Short press = Sleep (Wake Up while the display is off); hold = one Power Down pulse, which runs
+ * the Windows power button action (set it to "Shut down"). */
+#define SWPWR_BIT_POWER_DOWN 0x01u   /* HID usage 0x81 */
+#define SWPWR_BIT_SLEEP      0x02u   /* HID usage 0x82 */
+#define SWPWR_BIT_WAKE       0x04u   /* HID usage 0x83 */
+
+static unsigned char swpwr_poweroff_bits(enum swpwr_action a, int display_off)
+{
+    if (a == SWPWR_ACT_SAS_DOWN) return SWPWR_BIT_POWER_DOWN;
+    if (a == SWPWR_ACT_POWER_DOWN) return (unsigned char)(display_off ? SWPWR_BIT_WAKE : SWPWR_BIT_SLEEP);
+    return 0;                        /* every release */
+}
+
 struct swpwr_hold {
     unsigned held_ms;            /* how long the current press has lasted */
     unsigned sas_ms;             /* time since SAS_DOWN was sent */

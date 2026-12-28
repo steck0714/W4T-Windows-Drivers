@@ -43,6 +43,15 @@ int main(void)
     run(1000, 1, "11111111111111111111111111111100", o); CHECK(o[0] == 0);
     /* SAS fires once per press even if held for very long */
     run(1000, 0, "0111111111111111111111111111111111111111111111100", o); CHECK(!strcmp(o, "Ss"));
+    /* power-off hold mode: short = sleep / wake, hold = power down, releases are all zero */
+    CHECK(swpwr_poweroff_bits(SWPWR_ACT_POWER_DOWN, 0) == SWPWR_BIT_SLEEP);
+    CHECK(swpwr_poweroff_bits(SWPWR_ACT_POWER_DOWN, 1) == SWPWR_BIT_WAKE);
+    CHECK(swpwr_poweroff_bits(SWPWR_ACT_SAS_DOWN, 0) == SWPWR_BIT_POWER_DOWN);
+    CHECK(swpwr_poweroff_bits(SWPWR_ACT_SAS_DOWN, 1) == SWPWR_BIT_POWER_DOWN);
+    CHECK(swpwr_poweroff_bits(SWPWR_ACT_POWER_UP, 0) == 0 && swpwr_poweroff_bits(SWPWR_ACT_SAS_UP, 1) == 0);
+    /* 3000 ms = 60 polls: 59 polls is still a short press */
+    { char lv[80]; memset(lv, '1', 59); strcpy(lv + 59, "00"); run(3000, 0, lv, o); CHECK(!strcmp(o, "DU")); }
+    { char lv[80]; memset(lv, '1', 66); strcpy(lv + 66, "00"); run(3000, 0, lv, o); CHECK(!strcmp(o, "Ss")); }
     if (!fails) puts("hold_sas: all passed");
     return fails ? 1 : 0;
 }

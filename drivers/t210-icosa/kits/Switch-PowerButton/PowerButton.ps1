@@ -13,7 +13,7 @@
 #>
 param(
   [Parameter(Mandatory = $true)][ValidateSet('Install', 'Status', 'Watch', 'SetAction', 'Remove')][string]$Mode,
-  [ValidateSet('Display', 'Shutdown', 'Sleep', 'Nothing')][string]$Action = 'Display'
+  [ValidateSet('Switch', 'Display', 'Shutdown', 'Sleep', 'Nothing')][string]$Action = 'Display'
 )
 
 $ErrorActionPreference = 'Continue'
@@ -74,6 +74,18 @@ switch ($Mode) {
     }
   }
   'SetAction' {
+    if ($Action -eq 'Switch') {
+      # Like Horizon: the driver sends Sleep for a short press and Power Down for a 3 s hold.
+      foreach ($s in @(@('PBUTTONACTION', 3), @('SBUTTONACTION', 1))) {
+        & $Powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS $s[0] $s[1]
+        & $Powercfg /setdcvalueindex SCHEME_CURRENT SUB_BUTTONS $s[0] $s[1]
+      }
+      & $Powercfg /setactive SCHEME_CURRENT
+      Show-Action
+      Log 'sleep states this Windows supports:'
+      (& $Powercfg /a 2>&1) | ForEach-Object { Log "  $_" }
+      break
+    }
     $index = @{ Nothing = 0; Sleep = 1; Shutdown = 3; Display = 4 }[$Action]
     Log ''
     Log "=== PowerButton SetAction $Action ($index)  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"

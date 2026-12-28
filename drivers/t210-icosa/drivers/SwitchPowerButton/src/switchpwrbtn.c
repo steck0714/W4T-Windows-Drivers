@@ -114,6 +114,7 @@
 #define KEY_REPORT_SIZE      9      /* id, modifiers, reserved, 6 keys */
 #define HOLD_SAS_MIN_MS      1000
 #define HOLD_SAS_MAX_MS      6000   /* Windows starts its forced shutdown at a 7 s hold (Microsoft, Old New Thing "chassis buttons") */
+#define HOLD_POWEROFF_DEFAULT_MS 3000   /* Horizon: hold POWER about 3 s for the power options */
 #define HID_MOD_LCTRL        0x01
 #define HID_MOD_LALT         0x04
 #define HID_KEY_DELETE       0x4C
@@ -189,12 +190,12 @@
 
 static const WCHAR SwPwrDefaultPayloadPath[] = L"\\Device\\Harddisk0\\Partition1\\bootloader\\update.bin";
 
-/* System Control: bit 0 System Power Down (0x81), 7 bits padding. */
+/* System Control: bit 0 Power Down (0x81), bit 1 Sleep (0x82), bit 2 Wake Up (0x83), 5 bits padding. */
 #define SWPWR_SYSTEM_COLLECTION \
     0x05, 0x01, 0x09, 0x80, 0xA1, 0x01, \
     0x85, REPORT_ID_SYSTEM, \
-    0x09, 0x81, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x01, 0x81, 0x02, \
-    0x95, 0x07, 0x81, 0x01, \
+    0x19, 0x81, 0x29, 0x83, 0x15, 0x00, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03, 0x81, 0x02, \
+    0x95, 0x05, 0x81, 0x01, \
     0xC0
 
 static UCHAR SwPwrReportDescriptor[] = {
@@ -221,6 +222,9 @@ typedef struct _SWPWR_DEVICE {
     volatile BOOLEAN Stopping;
     struct swpwr_hold Hold;
     ULONG HoldSasMs;
+    ULONG HoldPowerOffMs;       /* 0 = report presses to Windows unchanged */
+    volatile ULONG DisplayState;    /* GUID_CONSOLE_DISPLAY_STATE: 0 off, 1 on, 2 dimmed */
+    PVOID DisplayCallback;
     UCHAR Report[2];
     UCHAR KeyReport[KEY_REPORT_SIZE];
     ULONG Failures;
@@ -463,13 +467,25 @@ static BOOLEAN SwPwrI2cRead(volatile UCHAR *I2c, UCHAR Address, UCHAR Register, 
 
 /* ---------------------------------------------------------------- button */
 
-static VOID SwPwrReport(PSWPWR_DEVICE Dev, BOOLEAN Pressed)
+static const GUID SwPwrDisplayStateGuid =
+    { 0x6fe69556, 0x704a, 0x47a0, { 0x8f, 0x24, 0xc2, 0x8d, 0x93, 0x6f, 0xda, 0x47 } };
+
+static NTSTATUS SwPwrDisplayStateCallback(LPCGUID Setting, PVOID Value, ULONG Length, PVOID Context)
+{
+    UNREFERENCED_PARAMETER(Setting);
+    if (Value != NULL && Length >= sizeof(ULONG)) {
+        ((PSWPWR_DEVICE)Context)->DisplayState = *(PULONG)Value;
+    }
+    return STATUS_SUCCESS;
+}
+
+static VOID SwPwrReport(PSWPWR_DEVICE Dev, UCHAR Bits)
 {
     HID_XFER_PACKET Packet;
     NTSTATUS Status;
 
     Dev->Report[0] = REPORT_ID_SYSTEM;
-    Dev->Report[1] = Pressed ? 0x01 : 0x00;
+    Dev->Report[1] = Bits;
     Packet.reportBuffer = Dev->Report;
     Packet.reportBufferLen = sizeof(Dev->Report);
     Packet.reportId = REPORT_ID_SYSTEM;
@@ -505,13 +521,22 @@ static VOID SwPwrReportKeys(PSWPWR_DEVICE Dev, BOOLEAN Down)
 
 static VOID SwPwrApply(PSWPWR_DEVICE Dev, enum swpwr_action Action)
 {
+    if (Dev->HoldPowerOffMs != 0) {
+        if (Action == SWPWR_ACT_POWER_DOWN || Action == SWPWR_ACT_SAS_DOWN) {
+            SwPwrTrace(L"Presses", (ULONG)InterlockedIncrement(&Dev->Presses));
+        }
+        if (Action != SWPWR_ACT_NONE) {
+            SwPwrReport(Dev, swpwr_poweroff_bits(Action, Dev->DisplayState == 0));
+        }
+        return;
+    }
     switch (Action) {
     case SWPWR_ACT_POWER_DOWN:
         SwPwrTrace(L"Presses", (ULONG)InterlockedIncrement(&Dev->Presses));
-        SwPwrReport(Dev, TRUE);
+        SwPwrReport(Dev, SWPWR_BIT_POWER_DOWN);
         break;
     case SWPWR_ACT_POWER_UP:
-        SwPwrReport(Dev, FALSE);
+        SwPwrReport(Dev, 0);
         break;
     case SWPWR_ACT_SAS_DOWN:
         SwPwrReportKeys(Dev, TRUE);
@@ -524,25 +549,25 @@ static VOID SwPwrApply(PSWPWR_DEVICE Dev, enum swpwr_action Action)
     }
 }
 
-static ULONG SwPwrReadHoldSasMs(VOID)
+static ULONG SwPwrReadHoldMs(PCWSTR Name, ULONG Default)
 {
     RTL_QUERY_REGISTRY_TABLE Table[2];
-    ULONG Value = 0, Zero = 0;
+    ULONG Value = 0, Fallback = Default;
 
     if (SwPwrParamsPath[0] == L'\0') {
-        return 0;
+        return Default;
     }
     RtlZeroMemory(Table, sizeof(Table));
     /* DIRECT must be paired with TYPECHECK (RtlQueryRegistryValues docs); the table is on the stack
      * (nonpaged) and ends with the zeroed entry. */
     Table[0].Flags = RTL_QUERY_REGISTRY_DIRECT | RTL_QUERY_REGISTRY_TYPECHECK;
-    Table[0].Name = L"HoldSasMs";
+    Table[0].Name = (PWSTR)Name;
     Table[0].EntryContext = &Value;
     Table[0].DefaultType = (REG_DWORD << RTL_QUERY_REGISTRY_TYPECHECK_SHIFT) | REG_DWORD;
-    Table[0].DefaultData = &Zero;
-    Table[0].DefaultLength = sizeof(Zero);
+    Table[0].DefaultData = &Fallback;
+    Table[0].DefaultLength = sizeof(Fallback);
     if (!NT_SUCCESS(RtlQueryRegistryValues(RTL_REGISTRY_ABSOLUTE | RTL_REGISTRY_OPTIONAL, SwPwrParamsPath, Table, NULL, NULL))) {
-        return 0;
+        return Default;
     }
     if (Value == 0) {
         return 0;
@@ -900,7 +925,7 @@ VOID SwPwrEvtTimer(WDFTIMER Timer)
     if (NT_SUCCESS(Status)) {
         Dev->Failures = 0;
         Held = (Stat & ONOFFSTAT_EN0) != 0;
-        Count = swpwr_hold_step(&Dev->Hold, Dev->HoldSasMs, POLL_MS, Held,
+        Count = swpwr_hold_step(&Dev->Hold, Dev->HoldSasMs != 0 ? Dev->HoldSasMs : Dev->HoldPowerOffMs, POLL_MS, Held,
                                 !Held && (Irq & ONOFFIRQ_EN0_R) != 0, Acts);
         for (Index = 0; Index < Count; ++Index) {
             SwPwrApply(Dev, Acts[Index]);
@@ -1010,8 +1035,18 @@ NTSTATUS SwPwrEvtSelfManagedIoInit(WDFDEVICE Device)
     (VOID)SwPwrReadReg(Dev->I2c, MAX77620_ONOFFIRQ, &Irq);    /* drop edges latched before Windows */
     SwPwrTrace(L"OnOffStatAtStart", Stat);
     SwPwrTrace(L"OnOffIrqAtStart", Irq);
-    Dev->HoldSasMs = SwPwrReadHoldSasMs();
+    Dev->HoldSasMs = SwPwrReadHoldMs(L"HoldSasMs", 0);
     SwPwrTrace(L"HoldSasMs", Dev->HoldSasMs);
+    /* HoldSasMs (explicit opt-in) wins; otherwise short press = sleep, long press = power off. */
+    Dev->HoldPowerOffMs = Dev->HoldSasMs != 0 ? 0 : SwPwrReadHoldMs(L"HoldPowerOffMs", HOLD_POWEROFF_DEFAULT_MS);
+    SwPwrTrace(L"HoldPowerOffMs", Dev->HoldPowerOffMs);
+    Dev->DisplayState = 1;
+    if (Dev->DisplayCallback == NULL) {
+        /* Called once right away with the current state. Failure only loses the Wake Up usage. */
+        Status = PoRegisterPowerSettingCallback(WdfDeviceWdmGetDeviceObject(Device), &SwPwrDisplayStateGuid,
+                                                SwPwrDisplayStateCallback, Dev, &Dev->DisplayCallback);
+        SwPwrTrace(L"DisplayCallbackStatus", (ULONG)Status);
+    }
     swpwr_hold_init(&Dev->Hold, (Stat & ONOFFSTAT_EN0) != 0);
 
     if (Dev->Vhf == NULL) {
@@ -1104,6 +1139,10 @@ VOID SwPwrEvtSelfManagedIoCleanup(WDFDEVICE Device)
     if (Dev->Vhf != NULL) {
         VhfDelete(Dev->Vhf, TRUE);
         Dev->Vhf = NULL;
+    }
+    if (Dev->DisplayCallback != NULL) {
+        (VOID)PoUnregisterPowerSettingCallback(Dev->DisplayCallback);
+        Dev->DisplayCallback = NULL;
     }
     if (Dev->I2c != NULL) {
         WdfIoTargetClose(Dev->I2c);
