@@ -599,6 +599,15 @@ jobs:
             echo "TegraGpu for $m: $(find "$dest" -type f | wc -l) files"
           done
 
+          # Keep test / diagnostic drivers out of build/ (their sources stay and are still compiled by CI):
+          #   Switch-Stage0, Switch-UsbDiag, Switch-Wifi-Probe, TegraGpu/tegragpuprobe;
+          #   Switch-Gpu (bring-up driver, ACPI\SWOA0F01): the GPU driver of these sets is TegraGpu (ACPI\SWOA0F02);
+          #   hayato41200/drivers: upstream-signed stopgap binaries, replaced by the CI builds (a second certificate).
+          for m in build/*/; do
+            rm -rf "${m}drivers/Switch-Stage0" "${m}drivers/Switch-UsbDiag" "${m}drivers/Switch-Wifi-Probe" \
+                   "${m}drivers/Switch-Gpu" "${m}drivers/TegraGpu/tegragpuprobe" "${m}hayato41200/drivers"
+          done
+
       - name: Sign every driver with ONE certificate
         if: steps.assemble.outputs.have == '1'
         shell: pwsh

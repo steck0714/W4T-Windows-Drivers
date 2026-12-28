@@ -45,9 +45,10 @@ function Hash($p) { (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowe
 function Save($path, $text) { [IO.File]::WriteAllText($path, $text, (New-Object Text.UTF8Encoding $false)) }
 foreach ($m in Get-ChildItem $Root -Recurse -File -Filter MANIFEST.json) {
     $j = Get-Content $m.FullName -Raw | ConvertFrom-Json
+    $j.files = @($j.files | Where-Object { Test-Path -LiteralPath (Join-Path $m.DirectoryName $_.path) })   # drop removed drivers
     foreach ($e in $j.files) {
         $p = Join-Path $m.DirectoryName $e.path
-        if (Test-Path -LiteralPath $p) { $e.sha256 = Hash $p; $e.size = (Get-Item -LiteralPath $p).Length }
+        $e.sha256 = Hash $p; $e.size = (Get-Item -LiteralPath $p).Length
     }
     Save $m.FullName (((ConvertTo-Json $j -Depth 8) -replace "`r`n", "`n") + "`n")
 }
@@ -57,7 +58,7 @@ foreach ($s in Get-ChildItem $Root -Recurse -File -Filter 'SHA256SUMS*.txt') {
     $lines = foreach ($line in Get-Content -LiteralPath $s.FullName) {
         if ($line -match '^[0-9a-fA-F]{64}( [ *])(.+)$') {
             $sep = $Matches[1]; $rel = $Matches[2]; $p = Join-Path $base $rel
-            if (Test-Path -LiteralPath $p) { "$(Hash $p)$sep$rel" } else { $line }
+            if (Test-Path -LiteralPath $p) { "$(Hash $p)$sep$rel" }     # a removed file leaves the list
         } else { $line }
     }
     Save $s.FullName (($lines -join "`n") + "`n")
