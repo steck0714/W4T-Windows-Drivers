@@ -38,6 +38,9 @@ jobs:
           # Erista (T210): the dispatch inputs above apply to this entry only
           - board: erista
             opts: ""
+          # Erista with TegraGpu (SWOA0F02) and on-board Wi-Fi (SWOA0D01, switchwlan.sys). Untested on hardware.
+          - board: erista-gpu-wifi
+            opts: "--woa --erista-gpu --erista-hayato-wifi"
           # Erista comparison builds, to find what makes UEFI slow on the console
           - board: erista-nohandoff
             opts: "--no-handoff"
