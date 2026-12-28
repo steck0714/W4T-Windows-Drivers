@@ -921,7 +921,8 @@ gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0)
         else {
             inventory(io);
             if ((mode == GP_FALCON || mode == GP_DUMP) && falcon_ping(io, PMU, PMC_ENABLE_PMU)) r = GP_FALCON_NO_RUN;
-            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC || mode == GP_NV || mode == GP_PRAMIN) gp_privring_init(io);
+            if (mode == GP_RING || mode == GP_MMIO || mode == GP_SURVEY || mode == GP_MC || mode == GP_NV || mode == GP_PRAMIN || mode == GP_DMA) gp_privring_init(io);
+            if (mode == GP_DMA) gp_dma_test(io);
             if (mode == GP_PRAMIN) pramin_pages(io);
             if (mode == GP_MC) mc_test(io);
             if (mode == GP_PMU) gp_pmu_state(io);

@@ -11,6 +11,7 @@
   gpuping.c
   privring.c
   pmu.c
+  dma.c
   gpuping.h
 [Packages]
   MdePkg/MdePkg.dec

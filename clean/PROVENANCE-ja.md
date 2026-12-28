@@ -45,6 +45,16 @@ hekate / Switchroot nvgpu に基づくと記載）に合わせたので、`gpupi
 | プログラムの読み込みと開始の手順 | nouveau `falcon/gm200.c`（Red Hat、MIT）、`falcon/v1.c` を読んで確認。コードは写していない |
 | テストプログラム | `gpuping/falcon_ping.asm`（自作）。envyas で組み立て、envydis で逆アセンブルして確認 |
 
+## GpuPing 0.9.12 の追加分(dma)
+| 事実 | 根拠 |
+|---|---|
+| PMU のインスタンスブロック結び付け(`0x480`、`0x090` bit16、FBIF `0xe00`〜`0xe10`)と状態の読み方(`0x200` / `0x20c`) | nouveau `subdev/pmu/gm200.c`(Red Hat、MIT) |
+| 結び付け後の確認応答(`0x004` bit3、`0x058` bit1)と ITFEN `0x048` | nouveau `falcon/gm200.c`(Red Hat、MIT) |
+| インスタンスブロックの `0x200`〜`0x20c`(ページディレクトリと上限) | nouveau `subdev/mmu/vmmgf100.c`(Red Hat、MIT) |
+| 転送コマンドのビット | nouveau `falcon/ga102.c`(Red Hat、MIT)。新しい世代向けの記述で、GM20B で同じかは実機未確認 |
+
+コードは写していない(レジスタの位置と順序のみ)。
+
 NVIDIA のファームウェアは使いません。PRI リングの初期化（nouveau では NVIDIA 著作のファイルにある）は入れていないので、
 PMU のレジスタが `0xbadf....` と読める場合は、それが原因の可能性があります。
 

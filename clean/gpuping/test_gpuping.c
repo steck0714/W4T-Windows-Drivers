@@ -23,9 +23,10 @@ typedef struct {
     uint32_t window;    /* PBUS BAR0_WINDOW */
     int pramin_hits;    /* PRAMIN words served from the test page */
     uint32_t mc_int; int mc_clears;   /* MC_INTSTATUS, write 1 to clear */
+    int bind, bound, xfers, no_bind, blind; uint32_t itfen, trf_base, trf_moff;   /* dma */
 } model;
 
-static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x410], pram_blind[0x410];
+static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x1000], pram_blind[0x410];
 static const gp_page pram[] = { { pram_page, 0x92000000u }, { pram_blind, 0x93000000u } };
 static void sync_page(void *c, volatile uint32_t *p) { (void)c; (void)p; }
 static uint64_t arm_ticks;
@@ -33,7 +34,7 @@ static void ps(void *c) { (void)c; }
 static uint64_t tk(void *c) { (void)c; return arm_ticks += 19200000u; }
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -87,7 +88,7 @@ static uint32_t rd(void *c, uint32_t a)
         a -= 0x57000000;
         if (a == 0x200) return m->pmc_en;
         if (a == 0x1700) return m->window;
-        if (a >= 0x700000 && a < 0x701040 && (m->window == 0x03009200u || m->window == 0x02009200u)) return pram_page[(a - 0x700000) / 4];
+        if (a >= 0x700000 && a < 0x701040 && !m->blind && (m->window == 0x03009200u || m->window == 0x02009200u)) return pram_page[(a - 0x700000) / 4];
         if (a >= 0x700000 && a < 0x701040 && m->window == 0x03009000u) { m->pramin_hits++; return test_page[(a - 0x700000) / 4]; }
         if (a >= 0x700000 && a < 0x700010 && (m->window == 0x03009100u || m->window == 0x02009100u)) return low_page[(a - 0x700000) / 4];
         if (a >= 0x700000 && a < 0x700010) { m->mc_int |= 0x40; return 0xffffffffu; }   /* decode error */
@@ -112,6 +113,11 @@ static uint32_t rd(void *c, uint32_t a)
         } else if (a >= 0x10a000 && !(m->pmc_en & (1u << 13))) return 0xbadf1000u;
         if (a >= 0x10a000 && a < 0x10b000) {
             switch (a - 0x10a000) {
+            case 0x048: return m->itfen;
+            case 0x004: case 0x058: case 0x090: case 0x0dc: return 0;
+            case 0x118: return 2;
+            case 0x20c: return (uint32_t)m->bind << 12;
+            case 0x480: case 0xe10: return 6;
             case 0x100: return m->stopped ? 0x10 : 0;
             case 0x108: return 0x00000180;
             case 0x10c: return 0;
@@ -155,12 +161,33 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x60006294: if (!(m->clk_x & v)) m->gated_release = 1; m->rst_x &= ~v; break;
     case 0x6000667c: m->pllp = v; break;
     case 0x7000e6d4: m->clamp = v; break;
-    case 0x57000200: m->pmc_en = v; break;
+    case 0x57000200: if (!(v & (1u << 13))) { m->bind = 0; m->bound = 0; m->itfen = 0; } m->pmc_en = v; break;
+    case 0x5710a048: m->itfen = v; break;
+    case 0x5710a004: case 0x5710a090: case 0x5710a200: case 0x5710ae00: case 0x5710ae04: case 0x5710ae08:
+    case 0x5710ae0c: case 0x5710ae10: case 0x5710a11c: break;
+    case 0x5710a480:                                    /* instance block: valid, non-coherent, our first page */
+        assert(v == ((1u << 30) | (3u << 28) | (0x92000000u >> 12)) && (m->itfen & 1u));
+        assert(pram_page[0x200 / 4] == (0x92001000u | 3u) && pram_page[0x208 / 4] == 0xffffffffu && pram_page[0x20c / 4] == 0xffu);
+        if (!m->no_bind) m->bind = 5;
+        break;
+    case 0x5710a058: assert(m->bind == 5); m->bind = 0; m->bound = 1; break;
+    case 0x5710a110: m->trf_base = v; break;
+    case 0x5710a114: m->trf_moff = v; break;
+    case 0x5710a118: {
+        uint32_t off = (m->trf_base << 8) - 0x92000000u, k;
+        assert(m->bound && (v & 0x700u) == 0x600u && (v >> 12) == 4u && off + 256 <= sizeof(pram_page));
+        for (k = 0; k < 64; k++) {
+            if (v & 0x20u) pram_page[off / 4 + k] = m->dmem[m->trf_moff / 4 + k];
+            else m->dmem[m->trf_moff / 4 + k] = pram_page[off / 4 + k];
+        }
+        m->xfers++;
+        break;
+    }
     case 0x57001700: m->window = v; break;
     case 0x5710a180: assert(v == (1u << 24)); m->iport = 0; break;
     case 0x5710a184: assert(m->iport < 64); m->imem[m->iport++] = v; break;
     case 0x5710a188: assert(v == 0); break;
-    case 0x5710a1c0: m->dport = 0; break;
+    case 0x5710a1c0: m->dport = (int)((v & 0xffffu) / 4); break;
     case 0x5710a1c4: m->dmem[m->dport++ & 255] = v; break;
     case 0x5710a10c: case 0x5710a104: break;
     case 0x5710a100:
@@ -344,6 +371,14 @@ int main(void)
     assert(run(&m, GP_REPEAT, &b) == GP_WRONG_SOC && m.writes == 0); n++;
     m = initial;
     assert(run(&m, GP_FALCON, &b) == GP_OK); total = m.writes;
+    /* dma: bind, both directions, engine reset and PMC_ENABLE restored; no program is started */
+    m = initial; m.window = 0x123u;
+    assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 2 && !m.started && !m.iport && !m.bound && pram_page[0x3000 / 4 + 63] == (0xe5b00000u | 63u) &&
+           m.pmc_en == initial.pmc_en && m.window == 0x123u && same_state(&m) && !m.forbidden); n++;
+    m = initial; m.no_bind = 1;                          /* bind not acknowledged: no transfer */
+    assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
+    m = initial; m.window = 0x123u; m.blind = 1;                            /* GPU cannot read our pages: the engine is not touched */
+    assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && !m.itfen && m.window == 0x123u && same_state(&m)); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

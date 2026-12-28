@@ -1,0 +1,167 @@
+/* SPDX-License-Identifier: GPL-2.0-only
+ * Mode "dma": bind an instance block (in our own RAM) to the PMU Falcon, then move 256 bytes RAM -> DMEM and, only if
+ * that worked, 256 bytes DMEM -> RAM. No program is loaded or started. The engine is reset afterwards.
+ * Register offsets and order: Linux nouveau (MIT) subdev/pmu/gm200.c (bind_inst, bind_stat), falcon/gm200.c (fw_load),
+ * subdev/mmu/vmmgf100.c (instance block words 0x200..0x20c); transfer command bits: falcon/ga102.c.
+ * Not run on a console yet. */
+#include "gpuping.h"
+
+#define BAR0        0x57000000u
+#define PMC_ENABLE  (BAR0 + 0x000200u)
+#define PMC_PMU     (1u << 13)
+#define BAR0_WINDOW (BAR0 + 0x001700u)
+#define PRAMIN      (BAR0 + 0x700000u)
+#define WINDOW_NCOH (3u << 24)
+#define PMU         (BAR0 + 0x10a000u)
+#define MC_INT      0x70019000u
+#define SAY(s, v)   io->log(io->ctx, (s), (v))
+#define RD(a)       io->read32(io->ctx, (a))
+#define WR(a, v)    io->write32(io->ctx, (a), (v))
+
+/* byte offsets inside our 64 KiB page */
+#define INST_OFF    0x0000u
+#define PD_OFF      0x1000u
+#define SRC_OFF     0x2000u
+#define DST_OFF     0x3000u
+#define DMEM_IN     0x100u
+#define DMEM_OUT    0x200u
+#define WORDS       64u                       /* 256 bytes */
+#define CMD_256     (6u << 8)
+#define CMD_WRITE   (1u << 5)                 /* DMEM -> memory */
+#define CMD_NCOH    (4u << 12)                /* FBIF TRANSCFG4: physical, non-coherent system memory */
+
+static int page_visible(const gp_io *io, volatile uint32_t *p, uint64_t addr)
+{
+    uint32_t i, match = 0, window = WINDOW_NCOH | (uint32_t)(addr >> 16);
+
+    for (i = 0; i < 16; i++) p[i] = 0x5d3a0000u | i;
+    io->sync(io->ctx, p);
+    WR(BAR0_WINDOW, window);
+    if (RD(BAR0_WINDOW) != window) return 0;
+    for (i = 0; i < 16; i++) if (RD(PRAMIN + i * 4) == (0x5d3a0000u | i)) match++;
+    SAY("dma: GPU sees words of 16", match);
+    return match == 16;
+}
+
+static void dmem_write(const gp_io *io, uint32_t off, uint32_t seed)
+{
+    uint32_t i;
+    WR(PMU + 0x1c0, (1u << 24) | off);
+    for (i = 0; i < WORDS; i++) WR(PMU + 0x1c4, seed ? seed | i : 0);
+}
+
+static uint32_t dmem_match(const gp_io *io, uint32_t off, uint32_t seed)
+{
+    uint32_t i, match = 0;
+    WR(PMU + 0x1c0, (1u << 25) | off);
+    for (i = 0; i < WORDS; i++) {
+        uint32_t got = RD(PMU + 0x1c4);
+        if (i == 0) SAY("dma: DMEM word 0", got);
+        if (got == (seed | i)) match++;
+    }
+    return match;
+}
+
+static int bind_wait(const gp_io *io, uint32_t want)
+{
+    uint32_t n, raw = 0;
+    for (n = 0; n < 1000; n++) {
+        WR(PMU + 0x200, 0x0000030eu);
+        raw = RD(PMU + 0x20c);
+        if (((raw >> 12) & 7u) == want) break;
+        io->delay_us(io->ctx, 10);
+    }
+    SAY("dma: bind state wanted", want);
+    SAY("dma: bind state register", raw);
+    return n < 1000;
+}
+
+static int transfer(const gp_io *io, uint64_t mem, uint32_t dmem_off, uint32_t cmd)
+{
+    uint32_t n, st = 0;
+    WR(PMU + 0x110, (uint32_t)(mem >> 8));
+    WR(PMU + 0x114, dmem_off);
+    WR(PMU + 0x11c, 0);
+    SAY("dma: start transfer, DMATRFCMD", cmd);
+    WR(PMU + 0x118, cmd);
+    for (n = 0; n < 1000; n++) {
+        st = RD(PMU + 0x118);
+        if (st & 2u) break;                    /* idle */
+        io->delay_us(io->ctx, 10);
+    }
+    SAY("dma: DMATRFCMD after", st);
+    SAY("dma: MC INTSTATUS", RD(MC_INT));
+    return (st & 2u) != 0;
+}
+
+static void on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
+{
+    uint64_t base = (addr + PD_OFF) | 3u;      /* page directory, non-coherent; never walked for physical DMA */
+    uint64_t limit = 0xffffffffffull;
+    uint32_t i, match, n;
+
+    for (i = 0; i < 0x4000u / 4; i++) p[i] = 0;
+    p[0x200 / 4] = (uint32_t)base;
+    p[0x204 / 4] = (uint32_t)(base >> 32);
+    p[0x208 / 4] = (uint32_t)limit;
+    p[0x20c / 4] = (uint32_t)(limit >> 32);
+    for (i = 0; i < WORDS; i++) p[SRC_OFF / 4 + i] = 0xd3a10000u | i;
+    io->sync(io->ctx, p);
+
+    for (n = 0; n < 1000 && (RD(PMU + 0x10c) & 6u); n++) io->delay_us(io->ctx, 10);
+    if (n == 1000) { SAY("dma: memory scrubbing did not finish", RD(PMU + 0x10c)); return; }
+    dmem_write(io, DMEM_IN, 0);
+    dmem_write(io, DMEM_OUT, 0xe5b00000u);
+
+    WR(PMU + 0x048, RD(PMU + 0x048) | 1u);                 /* context interface on */
+    SAY("dma: ITFEN", RD(PMU + 0x048));
+    WR(PMU + 0xe00, 4); WR(PMU + 0xe04, 0); WR(PMU + 0xe08, 4); WR(PMU + 0xe0c, 5); WR(PMU + 0xe10, 6);
+    SAY("dma: FBIF TRANSCFG4", RD(PMU + 0xe10));
+    WR(PMU + 0x090, RD(PMU + 0x090) | 0x00010000u);
+    SAY("dma: binding instance block", (1u << 30) | (3u << 28) | (uint32_t)(addr >> 12));
+    WR(PMU + 0x480, (1u << 30) | (3u << 28) | (uint32_t)(addr >> 12));
+    if (!bind_wait(io, 5)) { SAY("dma: bind not acknowledged, no transfer", RD(PMU + 0x0dc)); return; }
+    WR(PMU + 0x004, 0x00000008u);
+    WR(PMU + 0x058, RD(PMU + 0x058) | 2u);
+    if (!bind_wait(io, 0)) { SAY("dma: bind did not finish, no transfer", RD(PMU + 0x0dc)); return; }
+    SAY("dma: instance block bound", RD(PMU + 0x480));
+
+    if (!transfer(io, addr + SRC_OFF, DMEM_IN, CMD_256 | CMD_NCOH)) { SAY("dma: transfer did not finish", 0); return; }
+    match = dmem_match(io, DMEM_IN, 0xd3a10000u);
+    SAY("dma: RAM -> DMEM words matching (of 64)", match);
+    if (match != WORDS) return;
+
+    for (i = 0; i < WORDS; i++) p[DST_OFF / 4 + i] = 0;
+    io->sync(io->ctx, p);
+    if (!transfer(io, addr + DST_OFF, DMEM_OUT, CMD_256 | CMD_NCOH | CMD_WRITE)) { SAY("dma: transfer did not finish", 0); return; }
+    io->delay_us(io->ctx, 1000);
+    io->sync(io->ctx, p);
+    for (i = 0, match = 0; i < WORDS; i++) if (p[DST_OFF / 4 + i] == (0xe5b00000u | i)) match++;
+    SAY("dma: DMEM -> RAM words matching (of 64)", match);
+}
+
+void gp_dma_test(const gp_io *io)
+{
+    uint32_t enable0 = RD(PMC_ENABLE), window0 = RD(BAR0_WINDOW);
+    int n;
+
+    for (n = 0; n < io->npages && io->sync; n++) {
+        uint64_t addr = io->pages[n].addr;
+        if (!io->pages[n].p || (addr & 0xffffu) || (addr >> 40)) continue;
+        SAY("dma: trying page at", (uint32_t)addr);
+        if (!page_visible(io, io->pages[n].p, addr)) continue;
+        WR(BAR0_WINDOW, window0);
+        WR(PMC_ENABLE, enable0 | PMC_PMU);
+        io->delay_us(io->ctx, 100);
+        if ((RD(PMU + 0x108) >> 16) == 0xbadfu) SAY("dma: falcon registers not readable", RD(PMU + 0x108));
+        else on_page(io, io->pages[n].p, addr);
+        WR(PMC_ENABLE, enable0 & ~PMC_PMU);                /* reset the engine before the page is freed */
+        io->delay_us(io->ctx, 100);
+        break;
+    }
+    if (n >= io->npages || !io->sync) SAY("dma: no page the GPU can read, nothing tried", (uint32_t)io->npages);
+    WR(BAR0_WINDOW, window0);
+    WR(PMC_ENABLE, enable0);
+    SAY("dma: PMC_ENABLE restored", RD(PMC_ENABLE));
+    SAY("dma: MC INTSTATUS after", RD(MC_INT));
+}
