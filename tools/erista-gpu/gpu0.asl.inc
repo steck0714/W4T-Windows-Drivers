@@ -26,9 +26,9 @@
                 Memory32Fixed (ReadOnly,  0x70000804, 0x00000004)   // APB_MISC HIDREV
                 Memory32Fixed (ReadOnly,  0x7000F930, 0x00000004)   // FUSE speedo
                 Memory32Fixed (ReadOnly,  0x7000FB04, 0x00000004)   // FUSE calib
-#ifdef SWITCH_ERISTA_GPU_IRQ
-                Memory32Fixed (ReadWrite, 0x60004414, 0x0000001C)   // LIC (SPI 158 fwd)
-#endif
+                // LIC bank 4 is REQUIRED: TegraGpu StartDevice fails with 0xC0000182
+                // (ResourceStatus) when this window is missing.
+                Memory32Fixed (ReadWrite, 0x60004414, 0x0000001C)   // LIC (SPI 157/158 fwd)
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 189 } // SPI 157 stall
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 190 } // SPI 158 nonstall
                 I2cSerialBusV2 (0x001C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Exclusive, )

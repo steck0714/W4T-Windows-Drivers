@@ -11,8 +11,8 @@ Changes, all under `#ifdef SWITCH_ERISTA_GPU` so other builds are unchanged:
   2. PWRB MAX77620 0x3C connection Exclusive -> Shared, so GPU0 can use the
      same I2C5 target for GPIO6 (EN of the GPU rail).
   3. GPU0 (SWOA0F02) inserted from gpu0.asl.inc.
-Build the DSDT with -DSWITCH_ERISTA_GPU=1 (add -DSWITCH_ERISTA_GPU_IRQ=1 only
-after the interrupt path is tested).
+Build the DSDT with -DSWITCH_ERISTA_GPU=1. GPU0 always lists the LIC window because
+TegraGpu requires it (the interrupt path is untested on Erista).
 """
 import pathlib, re, sys
 

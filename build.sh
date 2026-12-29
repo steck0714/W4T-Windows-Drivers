@@ -314,7 +314,7 @@ fi
 [ $ERISTA_DOCK = 1 ] && ARGS+=(-D SWITCH_ERISTA_DISPLAY=1 -D SWITCH_DOCK_DISPLAY=1)
 [ $ERISTA_WIFI = 1 ] && ARGS+=(-D SWITCH_WIFI_ERISTA=1)
 [ $JOYCON = 1 ] && ARGS+=(-D SWITCH_JOYCON=1 -D SWITCH_FAN_DUTY=76)
-[ $ERISTA_GPU = 1 ] && ARGS+=(-D SWITCH_ERISTA_GPU=1)   # leave SWITCH_ERISTA_GPU_IRQ off until the interrupt path is tested
+[ $ERISTA_GPU = 1 ] && ARGS+=(-D SWITCH_ERISTA_GPU=1)   # GPU0 includes the LIC window: TegraGpu cannot start without it (interrupt path untested on Erista)
 cd edk2; set +u; set --; . edksetup.sh >/dev/null; set -u   # `set --`: a sourced script inherits our options (--woa ...) and edksetup.sh rejects them
 make -C BaseTools -j"$(nproc)" >/dev/null
 build -a AARCH64 -p NintendoSwitchPkg/NintendoSwitch.dsc -t GCC -b RELEASE "${ARGS[@]}" -n "$(nproc)" | tee "$OUT/build.log" | tail -3
