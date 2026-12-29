@@ -1,8 +1,8 @@
 # Build info: HAC-001
 
 - model: HAC-001
-- commit: 3beedae2d11fe56b8782538ac9673121767d34dd
-- built: 2026-12-28 10:26:54Z
+- commit: 976bbecdf16c25bf5c355893c6dad1dcb24ff3ac
+- built: 2026-12-29 11:27:34Z
 - WDK for most drivers: 10.0.19041.0 (a driver with its own wdk entry, e.g. Wi-Fi, uses that one)
 - signed with: a new self-signed certificate made by this run
 
@@ -24,7 +24,7 @@
 | swoadiag | Switch-UsbDiag | OK |  |
 | switchwprobe | Switch-Wifi-Probe | OK (optional) |  |
 | switchwlan | Switch-Wlan | OK |  |
-| switchdisplay | Switch-Display | OK (optional) |  |
+| switchdisplay | Switch-Display | FAIL (optional) | link failed |
 | switchgpu | Switch-Gpu | OK (optional) |  |
 | switchjoy | Switch-Joy | OK (optional) |  |
 | switchwifi | Switch-Wifi-Erista | OK (optional) |  |

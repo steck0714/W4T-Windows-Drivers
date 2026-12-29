@@ -119,3 +119,4 @@ Broadcom ファームウェア、NVIDIA の GPU / XUSB ファームウェア、`
 |---|---|---|---|
 | [ios-on-switch-lmao](https://github.com/steck0714/ios-on-switch-lmao/) | [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn) | `drivers/SwitchBluetooth/SwitchBluetooth.cpp` の UART-D FIFO リセット手順 → `drivers/t210-icosa`・`drivers/t214-hoag` の `SwitchBluetooth/src/switchbt.c`（`SwBtUartInit`） | GPL-2.0-only |
 | 同上 | [brunostjohn](https://github.com/steck0714/ios-on-switch-lmao/commits?author=brunostjohn)、NVIDIA CORPORATION | `drivers/TegraGM20B/TegraGM20BTherm.h` の温度・過電流クロック減速設定 → 全 `TegraGpu` の `*_frontend.c` と `SwitchGpu/src/switchgpu.c` | MIT（NVIDIA の表記） |
+- 2026-12-29: hayato41200/Windows-for-Switch-Drivers `0b52aa8` → `3f88348`(2026.12.29)を `drivers/t210-icosa` へ取り込み、Erista の TegraGpu のビルドに使う mesa を steck0714/mesa-switch `woa` `276aa926` へ変更。詳細は `_UPSTREAM-SYNC-20261229-ja.md`(Claude による作業。ユーザー steck0714 の指示)

@@ -1,0 +1,48 @@
+; Opt-in WDDM display miniport for the Erista GPU ACPI device (SWOA0F02).
+[Version]
+Signature="$WINDOWS NT$"
+Class=Display
+ClassGuid={4d36e968-e325-11ce-bfc1-08002be10318}
+Provider=%Mfg%
+CatalogFile=tegragpurender.cat
+DriverVer=12/29/2026,0.1.0.433
+PnpLockdown=1
+
+[DestinationDirs]
+DefaultDestDir=12
+UmdFiles=13
+[SourceDisksNames]
+1=%Disk%,,,
+[SourceDisksFiles]
+tegragpurender.sys=1
+tegragpuno3d.dll=1
+[Manufacturer]
+%Mfg%=Models,NTarm64
+[Models.NTarm64]
+%Device%=Install,ACPI\SWOA0F02
+[Install.NT]
+CopyFiles=Copy,UmdFiles
+AddReg=UmdRegistration
+[Copy]
+tegragpurender.sys
+[UmdFiles]
+tegragpuno3d.dll
+[UmdRegistration]
+HKR,,UserModeDriverName,0x00010000,"%13%\tegragpuno3d.dll","%13%\tegragpuno3d.dll","%13%\tegragpuno3d.dll","%13%\tegragpuno3d.dll"
+[Install.NT.Services]
+AddService=tegragpurender,0x00000002,Service
+[Service]
+DisplayName=%Device%
+ServiceType=1
+StartType=3
+ErrorControl=1
+ServiceBinary=%12%\tegragpurender.sys
+AddReg=Parameters
+[Parameters]
+HKR,Parameters,InitializeStatus,0x00010001,0xFFFFFFFF
+HKR,Parameters,ResourceStatus,0x00010001,0xFFFFFFFF
+HKR,Parameters,HardwareStatus,0x00010001,0xFFFFFFFF
+[Strings]
+Mfg="SwitchWOA"
+Disk="T210 render driver"
+Device="Switch (Erista) GM20B Render Adapter (experimental)"
