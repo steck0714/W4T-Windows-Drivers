@@ -1,4 +1,4 @@
-# GpuPing 0.9.13 仕様書（コマンドと出力の読み方）
+# GpuPing 0.9.14 仕様書（コマンドと出力の読み方）
 
 Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
 実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
@@ -21,7 +21,7 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 
 | 引数 | 何をするか | 書き込み（電源操作以外） | 実機結果 |
 |---|---|---|---|
-| `dma` | ring の後、自分の RAM に作ったインスタンスブロックを PMU Falcon に結び付け、RAM→DMEM、成功したら DMEM→RAM を 256 バイトずつ DMA(`dma.c`、0.9.12) | `PMC_ENABLE` の PMU ビット、PMU の ITFEN / FBIF / インスタンスブロック / DMA / DMEM(エンジンのリセットで戻す)、`0x1700`(戻す)、自分の RAM ページ | **未実行** |
+| `dma` | ring の後、自分の RAM に作ったインスタンスブロックを PMU Falcon に結び付け、RAM→DMEM、成功したら DMEM→RAM を 256 バイトずつ DMA(`dma.c`、0.9.12) | `PMC_ELPG_ENABLE`(`0x20c`)の XBAR / PFB / HUB(戻す、0.9.14)、`PMC_ENABLE` の PMU ビット、PMU の ITFEN / FBIF / インスタンスブロック / DMA / DMEM(エンジンのリセットで戻す)、`0x1700`(戻す)、自分の RAM ページ | **未実行** |
 | `repeat` | `go`(電源投入 → BOOT_0 → 復元)を 1 回の起動で 10 回続ける。OK でない回があればそこで止まる(0.9.11) | `go` と同じ | OK（12/27、10 回） |
 | `soc` | **GPU に電源を入れずに**、描画まわりの SoC 側（電源パーティション、CAR のクロック / リセット、メモリコントローラ、Host1x、表示コントローラ A / B、DSI / DSI-B、VIC、NVDEC、NVJPG、SOR0 / SOR1。0.9.3 で B 以降を追加）を読み取りだけで記録。電源・クロックが入っていない / リセット中のユニットは読まずに状態だけ記録する | なし（書き込みゼロ） | 0.9.1 は Host1x の連続読みで固まった（12/20）。**0.9.2 は完走**（Host1x は状態のみ、表示 / DSI は 1 レジスタごとにログ） |
 | `mc` | GPU を起こして ring 初期化後、MC のエラー記録を残して消し、PRAMIN 窓から RAM を数語読んで記録の変化を見る。`MC_INTSTATUS` の消去と `BAR0_WINDOW` 以外は書かない | OK（12/25、0.9.5。12/26、0.9.10） |

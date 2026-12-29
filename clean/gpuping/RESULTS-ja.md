@@ -299,3 +299,9 @@ PMU Falcon は、過去の `falcon` / `dump` の実機ログですでに読め�
 - 結び付けは通りました(状態 5 → 0)。最初の RAM→DMEM 転送は終わらず(`DMATRFCMD=0x4600`、idle ビット 0)、MC の `INTSTATUS` は 0 でした。
 - 推定: `DMACTL` の「コンテキストを要求する」ビットが立ったままで、要求が Falcon から出ていない。
 - 0.9.13 は結び付けの後で `DMACTL=0` と `FBIF CTL` bit7 を書きます。実機は未実行です。`GpuPing-dma.txt` を保存してください。
+
+## 2026-12-29 `dma` 実機(0.9.13)と 0.9.14
+- 0.9.13 も最初の RAM→DMEM 転送が終わりませんでした(`DMACTL=0`、`FBIF CTL=0x190`、`DMATRFCMD=0x4600`、MC の `INTSTATUS` は 0)。
+- 推定: GPU 内の XBAR / PFB / HUB が無効のままで、要求がメモリコントローラーまで届かない。nvgpu(L4T / LineageOS)の `gm20b_mc_fb_reset()` はメモリを使う前に `PMC_ELPG_ENABLE`(`0x20c`)の `0x20100004` を立てます。
+- 0.9.14 は転送の前にこれを立て、終了時に元の値へ戻します。実機は未実行です。`GpuPing-dma.txt` を保存してください。
+

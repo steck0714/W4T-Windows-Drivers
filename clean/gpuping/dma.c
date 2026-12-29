@@ -5,12 +5,16 @@
  * subdev/mmu/vmmgf100.c (instance block words 0x200..0x20c); transfer command bits: falcon/ga102.c.
  * 0.9.12 on the console (12/29): bind acknowledged, but the first transfer never went idle and the MC saw nothing.
  * DMACTL still had "require a context" set. 0.9.13 clears it and allows physical addresses (nouveau falcon/gm200.c,
- * fw_load path without an instance block; nvgpu clears it before PMU boot too). Not run on a console yet. */
+ * fw_load path without an instance block; nvgpu clears it before PMU boot too).
+ * 0.9.13 on the console: same hang, the transfer never went idle. 0.9.14 first enables XBAR / PFB / HUB in
+ * PMC_ELPG_ENABLE, as nvgpu gm20b_mc_fb_reset() does before any GPU memory use. Not run on a console yet. */
 #include "gpuping.h"
 
 #define BAR0        0x57000000u
 #define PMC_ENABLE  (BAR0 + 0x000200u)
 #define PMC_PMU     (1u << 13)
+#define PMC_ELPG    (BAR0 + 0x00020cu)
+#define ELPG_FB     0x20100004u               /* XBAR | PFB | HUB */
 #define BAR0_WINDOW (BAR0 + 0x001700u)
 #define PRAMIN      (BAR0 + 0x700000u)
 #define WINDOW_NCOH (3u << 24)
@@ -150,8 +154,10 @@ static void on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
 
 void gp_dma_test(const gp_io *io)
 {
-    uint32_t enable0 = RD(PMC_ENABLE), window0 = RD(BAR0_WINDOW);
+    uint32_t enable0 = RD(PMC_ENABLE), window0 = RD(BAR0_WINDOW), elpg0 = RD(PMC_ELPG);
     int n;
+
+    SAY("dma: ELPG_ENABLE before", elpg0);
 
     for (n = 0; n < io->npages && io->sync; n++) {
         uint64_t addr = io->pages[n].addr;
@@ -159,6 +165,9 @@ void gp_dma_test(const gp_io *io)
         SAY("dma: trying page at", (uint32_t)addr);
         if (!page_visible(io, io->pages[n].p, addr)) continue;
         WR(BAR0_WINDOW, window0);
+        WR(PMC_ELPG, elpg0 | ELPG_FB);
+        SAY("dma: ELPG_ENABLE with XBAR/PFB/HUB", RD(PMC_ELPG));
+        io->delay_us(io->ctx, 100);
         WR(PMC_ENABLE, enable0 | PMC_PMU);
         io->delay_us(io->ctx, 100);
         if ((RD(PMU + 0x108) >> 16) == 0xbadfu) SAY("dma: falcon registers not readable", RD(PMU + 0x108));
@@ -171,5 +180,7 @@ void gp_dma_test(const gp_io *io)
     WR(BAR0_WINDOW, window0);
     WR(PMC_ENABLE, enable0);
     SAY("dma: PMC_ENABLE restored", RD(PMC_ENABLE));
+    WR(PMC_ELPG, elpg0);
+    SAY("dma: ELPG_ENABLE restored", RD(PMC_ELPG));
     SAY("dma: MC INTSTATUS after", RD(MC_INT));
 }

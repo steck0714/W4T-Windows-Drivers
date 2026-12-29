@@ -25,6 +25,7 @@ typedef struct {
     uint32_t mc_int; int mc_clears;   /* MC_INTSTATUS, write 1 to clear */
     int bind, bound, xfers, no_bind, blind; uint32_t itfen, trf_base, trf_moff;   /* dma */
     int ctx_free, phys_ok, stuck;          /* DMACTL require-ctx cleared, FBIF CTL bit 7, last transfer never went idle */
+    uint32_t elpg;                         /* PMC_ELPG_ENABLE */
 } model;
 
 static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x1000], pram_blind[0x410];
@@ -35,7 +36,7 @@ static void ps(void *c) { (void)c; }
 static uint64_t tk(void *c) { (void)c; return arm_ticks += 19200000u; }
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -88,6 +89,7 @@ static uint32_t rd(void *c, uint32_t a)
         if (!powered(m) || (m->rst_x & (1u << 24))) m->forbidden++;
         a -= 0x57000000;
         if (a == 0x200) return m->pmc_en;
+        if (a == 0x20c) return m->elpg;
         if (a == 0x1700) return m->window;
         if (a >= 0x700000 && a < 0x701040 && !m->blind && (m->window == 0x03009200u || m->window == 0x02009200u)) return pram_page[(a - 0x700000) / 4];
         if (a >= 0x700000 && a < 0x701040 && m->window == 0x03009000u) { m->pramin_hits++; return test_page[(a - 0x700000) / 4]; }
@@ -165,6 +167,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x7000e6d4: m->clamp = v; break;
     case 0x57000200: if (!(v & (1u << 13))) { m->bind = 0; m->bound = 0; m->itfen = 0; m->ctx_free = 0; m->phys_ok = 0; m->stuck = 0; } m->pmc_en = v; break;
     case 0x5710a048: m->itfen = v; break;
+    case 0x5700020c: m->elpg = v; break;
     case 0x5710a004: case 0x5710a090: case 0x5710a200: case 0x5710ae00: case 0x5710ae04: case 0x5710ae08:
     case 0x5710ae0c: case 0x5710ae10: case 0x5710a11c: break;
     case 0x5710a480:                                    /* instance block: valid, non-coherent, our first page */
@@ -178,7 +181,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x5710a118: {
         uint32_t off = (m->trf_base << 8) - 0x92000000u, k;
         assert(m->bound && (v & 0x700u) == 0x600u && (v >> 12) == 4u && off + 256 <= sizeof(pram_page));
-        if (!m->ctx_free) { m->stuck = 1; break; }   /* as seen on the console with 0.9.12 */
+        if (!m->ctx_free || (m->elpg & 0x20100004u) != 0x20100004u) { m->stuck = 1; break; }   /* as seen on the console; FB units assumed needed */
         for (k = 0; k < 64; k++) {
             if (v & 0x20u) pram_page[off / 4 + k] = m->dmem[m->trf_moff / 4 + k];
             else m->dmem[m->trf_moff / 4 + k] = pram_page[off / 4 + k];
@@ -379,7 +382,7 @@ int main(void)
     /* dma: bind, both directions, engine reset and PMC_ENABLE restored; no program is started */
     m = initial; m.window = 0x123u;
     assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 2 && !m.started && !m.iport && !m.bound && pram_page[0x3000 / 4 + 63] == (0xe5b00000u | 63u) &&
-           m.pmc_en == initial.pmc_en && m.window == 0x123u && same_state(&m) && !m.forbidden); n++;
+           m.pmc_en == initial.pmc_en && m.window == 0x123u && m.elpg == initial.elpg && same_state(&m) && !m.forbidden); n++;
     m = initial; m.no_bind = 1;                          /* bind not acknowledged: no transfer */
     assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
     m = initial; m.window = 0x123u; m.blind = 1;                            /* GPU cannot read our pages: the engine is not touched */
