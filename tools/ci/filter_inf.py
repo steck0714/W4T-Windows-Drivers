@@ -24,7 +24,9 @@ def filter_inf(text, drop):
             continue
         body = line.split(";")[0].strip()
         if section in drop_l and body:
-            dropped_files.add(body.split(",")[0].strip().lower())
+            # "destination,source": SourceDisksFiles lists the source name
+            parts = [p.strip().lower() for p in body.split(",")]
+            dropped_files.add(parts[1] if len(parts) > 1 and parts[1] else parts[0])
     missing = drop_l - found
     if missing:
         raise ValueError("section(s) not in the INF: %s" % ", ".join(sorted(missing)))

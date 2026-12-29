@@ -559,6 +559,11 @@ jobs:
         with:
           pattern: '*-GPU'
           path: dl-gpu
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: Erista-GPU-Display   # one match unpacks straight into the path
+          path: dl-gpu-display
+          merge-multiple: true
       - name: Put the artifacts into build/<model>
         id: assemble
         env:
@@ -598,6 +603,16 @@ jobs:
             (cd "$dest" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum | sed 's/ \*/  /' > SHA256SUMS.txt)   # Git Bash marks binary mode with '*'
             echo "TegraGpu for $m: $(find "$dest" -type f | wc -l) files"
           done
+
+          # Erista internal panel variant: kept OUTSIDE drivers/ so that a recursive install of drivers/ never picks it up
+          # (same HWID as drivers/TegraGpu/tegragpurender). Kept from the previous run when the GPU job did not deliver one.
+          if [ -f dl-gpu-display/tegragpurender/tegragpurender.inf ]; then
+            dest=build/HAC-001/display-and-probe
+            rm -rf "$dest"; mkdir -p "$dest"
+            cp -r dl-gpu-display/. "$dest/"
+            cp tools/ci/erista-display-README-ja.md "$dest/README-ja.md"
+            (cd "$dest" && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum | sed 's/ \*/  /' > SHA256SUMS.txt)
+          fi
 
           # Keep test / diagnostic drivers out of build/ (their sources stay and are still compiled by CI):
           #   Switch-Stage0, Switch-UsbDiag, Switch-Wifi-Probe, TegraGpu/tegragpuprobe;

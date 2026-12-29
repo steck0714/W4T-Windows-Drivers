@@ -22,10 +22,10 @@ on:
     inputs:
       firmware_url: { description: "URL of the firmware zip (optional)", required: false, default: "" }
   push:
-    paths: ['drivers/t210-icosa/drivers/TegraGpu/**', 'acpi/t210/icosa/**', 'tools/ci/mesa-switch-woa.rev', '.github/workflows/build-erista-gpu.yml']
+    paths: ['drivers/t210-icosa/drivers/TegraGpu/**', 'acpi/t210/icosa/**', 'tools/ci/mesa-erista.rev', '.github/workflows/build-erista-gpu.yml']
 
-# ruje0504-2/mesa-switch-woa (tgd3d-vulkan): the display/NVDEC-integrated core needs its NVK tree, not plain mesa-switch.
-# The commit is pinned in ONE place for every TegraGpu workflow: tools/ci/mesa-switch-woa.rev.
+# Erista builds against the NVK tree of steck0714/mesa-switch (branch woa), pinned in tools/ci/mesa-erista.rev.
+# The Lite / OLED workflows still use ruje0504-2/mesa-switch-woa (tools/ci/mesa-switch-woa.rev).
 
 jobs:
   host:
@@ -33,11 +33,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y clang acpica-tools
-      - name: mesa-switch-woa at the pinned commit
+      - name: mesa-switch (woa) at the pinned commit
         run: |
           git init -q mesa-switch
-          git -C mesa-switch remote add origin https://github.com/ruje0504-2/mesa-switch-woa.git
-          MESA_REV=$(tr -d '[:space:]' < tools/ci/mesa-switch-woa.rev)
+          git -C mesa-switch remote add origin https://github.com/steck0714/mesa-switch.git
+          MESA_REV=$(tr -d '[:space:]' < tools/ci/mesa-erista.rev)
           git -C mesa-switch fetch -q --depth 1 origin "$MESA_REV"
           git -C mesa-switch checkout -q FETCH_HEAD
           test "$(git -C mesa-switch rev-parse HEAD)" = "$MESA_REV"
@@ -99,11 +99,11 @@ jobs:
           GPU_DIR: ${{ steps.fw.outputs.gpu-dir }}
         run: |
           git init -q mesa-switch
-          git -C mesa-switch remote add origin https://github.com/ruje0504-2/mesa-switch-woa.git
-          $rev = (Get-Content tools/ci/mesa-switch-woa.rev -Raw).Trim()
+          git -C mesa-switch remote add origin https://github.com/steck0714/mesa-switch.git
+          $rev = (Get-Content tools/ci/mesa-erista.rev -Raw).Trim()
           git -C mesa-switch fetch -q --depth 1 origin $rev
           git -C mesa-switch checkout -q FETCH_HEAD
-          if ((git -C mesa-switch rev-parse HEAD).Trim() -ne $rev) { throw "mesa-switch-woa is not at $rev" }
+          if ((git -C mesa-switch rev-parse HEAD).Trim() -ne $rev) { throw "mesa-switch is not at $rev" }
           if ($env:GPU_DIR) {
             $need = 'NETB_img.bin','fecs.bin','gpccs.bin','nv_acr_ucode_prod.bin','pmu_bl.bin','gpmu_ucode_image.bin','gpmu_ucode_desc.bin','pmu_sig.bin','fecs_sig.bin'
             $miss = @($need | Where-Object { -not (Test-Path (Join-Path $env:GPU_DIR $_)) })
@@ -119,6 +119,16 @@ jobs:
           if ($env:HAVE_FW) { $bargs += @('--gr-firmware',$env:GPU_FW,'--acr-firmware',$env:GPU_FW) }  # only for host-side checks
           python @bargs
           if ($LASTEXITCODE -ne 0) { throw 'build failed' }
+          # Internal panel variant (same HWID as the render package: install ONE of the two). No --native-test-version:
+          # paging only, no 3D submission, and no AllowNativeBoot registry permit needed. Not run on a console.
+          $dargs = @('drivers\t210-icosa\drivers\TegraGpu\tools\build.py','--mesa','mesa-switch','--wdk-include',$inc,'--sdk-include',$inc,'--out','build\gpu-display','--probe','--display')
+          python @dargs
+          if ($LASTEXITCODE -ne 0) { throw 'display build failed' }
+          # Rank above the render-only package of the same run so that installing it replaces that one.
+          $inf = 'build\gpu-display\kit\tegragpurender\tegragpurender.inf'
+          $ver = 'DriverVer=' + (Get-Date).ToUniversalTime().ToString('MM/dd/yyyy', [Globalization.CultureInfo]::InvariantCulture) + ",0.1.0.$(300 + [int]$env:GITHUB_RUN_NUMBER)"
+          (Get-Content $inf) -replace '^DriverVer=.*$', $ver | Set-Content $inf -Encoding ascii
+          if (-not (Select-String -Path $inf -SimpleMatch $ver)) { throw 'display INF was not stamped' }
       - name: Sign probe and make catalog
         shell: pwsh
         env: { PFX_B64: "${{ secrets.SWOA_PFX_BASE64 }}", PFX_PASS: "${{ secrets.SWOA_PFX_PASSWORD }}" }
@@ -134,7 +144,8 @@ jobs:
           }
           Export-Certificate -Cert $c -FilePath 'build\gpu\kit\SwitchWOA-Test.cer' | Out-Null
           # every package in the kit (tegragpuprobe, tegragpurender): all .sys and .dll signed, catalog made, catalog signed
-          foreach ($dir in Get-ChildItem 'build\gpu\kit' -Directory) {
+          Copy-Item 'build\gpu\kit\SwitchWOA-Test.cer' 'build\gpu-display\kit\SwitchWOA-Test.cer'
+          foreach ($dir in @(Get-ChildItem 'build\gpu\kit' -Directory) + @(Get-Item 'build\gpu-display\kit\tegragpurender')) {
             $d = $dir.FullName
             Get-ChildItem $d -File | Where-Object { $_.Extension -in '.sys', '.dll' } | ForEach-Object { & $sign sign /q /fd sha256 /sha1 $c.Thumbprint /s My $_.FullName; if ($LASTEXITCODE) { throw "sign $($_.Name)" } }
             & $cat "/driver:$d" /os:10_VB_ARM64 /uselocaltime | Out-Null; if ($LASTEXITCODE) { throw "Inf2Cat $($dir.Name)" }
@@ -142,10 +153,21 @@ jobs:
           }
       - name: Verify the signed kit (ARM64 native images, INF/CAT present; not a hardware test)
         shell: pwsh
-        run: python tools/ci/verify_build.py build/gpu/kit
+        run: |
+          python tools/ci/verify_build.py build/gpu/kit
+          if ($LASTEXITCODE -ne 0) { throw 'render kit check failed' }
+          python tools/ci/verify_build.py build/gpu-display/kit/tegragpurender
+          if ($LASTEXITCODE -ne 0) { throw 'display kit check failed' }
       - uses: actions/upload-artifact@v4
         with:
           name: Erista-GPU
           path: |
             build/gpu/kit
             build/gpu/TegraGpuCore.lib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Erista-GPU-Display
+          path: |
+            build/gpu-display/kit/tegragpurender
+            build/gpu-display/kit/SwitchWOA-Test.cer
+          if-no-files-found: error
