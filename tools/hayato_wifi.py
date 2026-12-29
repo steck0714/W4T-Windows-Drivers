@@ -47,8 +47,15 @@ def main(pkg, ref):
                     "// R404: Wi-Fi, stage 1.", "// RunTest, then the Wi-Fi PCIe probe", "R404 block")
     node = between(read(ref / "AcpiTables/Dsdt/Dsdt.asl"),
                    "        // R405: Wi-Fi for switchwifi.sys", "        // R408: built-in panel", "WLN0 node")
-    # upstream keeps the log on screen for 3 s
-    block = once(block, "gBS->Stall (3000000);", "gBS->Stall (100000);", "final stall")
+    # upstream keeps the log on screen for 3 s. Since R451H (2026-12-29) the line reads `R451_TRIM ? 100000 : 3000000`,
+    # and R451_TRIM is defined outside this block, so both spellings become a plain 100 ms stall.
+    stall = "gBS->Stall (R451_TRIM ? 100000 : 3000000);"
+    if stall not in block:
+        stall = "gBS->Stall (3000000);"
+    block = once(block, stall, "gBS->Stall (100000);", "final stall")
+    # R452H declares mR404Found outside this block (their settings screen reads it); declare it here.
+    if "mR404Found" in block:
+        block = "STATIC BOOLEAN mR404Found;\n\n" + block
     wrapper = ("// %s: board bring-up first (XUSB takes PLLE), then PCIe.\n"
                "STATIC VOID EFIAPI R404RunAll (EFI_EVENT Event, VOID *Context) {\n"
                "  RunTest (Event, Context);\n"
