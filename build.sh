@@ -2,7 +2,7 @@
 # winx-bl33-builder: builds bl33.bin for Nintendo Switch (Erista first) from scratch on edk2-stable202611.
 #   - every run deletes work/ and downloads everything again. There is NO cache and NO skip branch.
 #   - any failed download / failed patch / no-op migration rule stops the build.
-# usage: ./build.sh [--ehci] [--ehci-irq] [--boot-log] [--ram-4g] [--no-handoff] [--verbose-init] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-dock] [--erista-wifi] [--erista-hayato-wifi] [--erista-hayato-gpu] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
+# usage: ./build.sh [--ehci] [--ehci-irq] [--boot-log] [--ram-4g] [--no-handoff] [--verbose-init] [--win-landscape] [--iowa|--aula] [--no-fsdrv] [--woa] [--fast-init] [--sd-fast] [--erista-gpu] [--erista-gpu-display] [--erista-dock] [--erista-wifi] [--erista-hayato-wifi] [--erista-hayato-gpu] [--joycon] [--ruje-uefi] [--hayato-extras] [--hayato-touch] [--gpu-probe] [--skip-patch=NNNN]   (needs: git python3 gcc-aarch64-linux-gnu acpica-tools uuid-dev build-essential)
 #   default : (Erista) same as --woa: hayato41200's board bring-up (UsbPowerAuditDxe) powers and clocks the SWOA
 #             devices, and the boot manager waits for it to finish before Windows starts. xHCI needs
 #             \tegra21x_xusb_firmware on the ESP; without it UEFI falls back to EHCI and Windows is shown EHC0
@@ -18,6 +18,7 @@
 #   --hayato-touch : use hayato41200 SwitchTouchDxe INSTEAD of TouchPanelDxe in the FV (never both: same FTM4, same FIFO).
 #   --gpu-probe  : also build GpuProbe.efi and XusbProbe.efi (read-only PMC/CAR/PMIC dumps for the GPU and XUSB bring-up; copied to out/).
 #   --sd-fast      : SdMmcDxe 50 MHz high-speed with 25 MHz read recovery and verified high-speed re-entry + 256 KiB requests / Auto CMD12 (patches 0016/0022/0023/0024; untested on hardware).
+#   --erista-gpu-display : --erista-gpu plus panel resources on SWOA0F02 (TegraGpu display package). Untested on hardware.
 #   --erista-dock  : Erista + genuine dock display. Implies --ruje-uefi --woa --erista-gpu. Untested on hardware.
 #   --erista-hayato-wifi : on-board Wi-Fi hand-off from hayato41200 (tools/hayato_wifi.py, ACPI\SWOA0D01 for switchwlan.sys). Not with --ruje-uefi / --erista-wifi. Untested on hardware.
 #   --erista-hayato-gpu  : hayato41200 DSDT nodes DISP (SWOA0E01) and GPU0 (SWOA0F01) for switchdisplay.sys / switchgpu.sys (tools/hayato_display.py). With --erista-gpu only DISP is added, next to SWOA0F02 (TegraGpu.sys). Untested on hardware.
@@ -43,7 +44,7 @@ RUJE_STECK_BASE=2a081e25012cacfa6194238d30c089770a7bebda   # steck0714/winx merg
 EFIFS_TAG=v1.13;  EFIFS_COMMIT=0f1b63b92f61f23fe17697d24df7164f1d13fa1f
 GRUB_SHA=f10ad08fa2a02dce95774c1b5caee38254b30531
 GNUEFI_SHA=3cf072ace613e4459a0308b06309f4072cf4aa36
-SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; HAYATO_WIFI=0; HAYATO_GPU=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; EHCI_IRQ=0; BOOT_LOG=0; RAM_4G=0; NO_HANDOFF=0; VERBOSE_INIT=0; B01=""
+SKIP_PATCHES=""; WINX_REV=""; LITE=0; LITE_TARGET=""; LITE_UNBOUND=0; FSDRV=1; WOA=0; ERISTA_BOARD=0; ERISTA_GPU=0; RUJE_UEFI=0; HAYATO_EXTRAS=0; HAYATO_TOUCH=0; GPU_PROBE=0; FAST_INIT=0; SD_FAST=0; ERISTA_DOCK=0; ERISTA_WIFI=0; HAYATO_WIFI=0; HAYATO_GPU=0; ERISTA_PANEL=0; JOYCON=0; WIN_LANDSCAPE=0; WIN_PORTRAIT=0; EHCI=0; EHCI_IRQ=0; BOOT_LOG=0; RAM_4G=0; NO_HANDOFF=0; VERBOSE_INIT=0; B01=""
 for a in "$@"; do
   case "$a" in
     --no-fsdrv) FSDRV=0 ;;
@@ -73,6 +74,7 @@ for a in "$@"; do
     --erista-hayato-wifi) HAYATO_WIFI=1 ;;   # on-board Wi-Fi as hayato41200 R404/R405 does it (ACPI\SWOA0D01, switchwlan.sys); default base + WOA only. Untested on hardware
     --erista-wifi) ERISTA_WIFI=1; ERISTA_BOARD=1 ;;   # internal Wi-Fi hand-off for T210 (SWITCH_WIFI_ERISTA, ruje tree; combine with --erista-dock). USB Wi-Fi dongles need no flag: they work through the xHCI stack (--woa)
     --erista-hayato-gpu) HAYATO_GPU=1 ;;   # panel + GPU devices as hayato41200 (ACPI\SWOA0E01 / SWOA0F01: switchdisplay.sys, switchgpu.sys). With --erista-gpu: DISP only. Untested on hardware
+    --erista-gpu-display) ERISTA_PANEL=1; ERISTA_GPU=1; ERISTA_BOARD=1 ;;   # TegraGpu owns the internal panel
     --erista-gpu) ERISTA_GPU=1; ERISTA_BOARD=1 ;;   # selects the T210/Icosa profile and adds ACPI\SWOA0F02; see tools/erista-gpu
     *) echo "unknown option: $a" >&2; exit 1 ;;
   esac
@@ -109,6 +111,9 @@ if [ "$WIN_LANDSCAPE" = 1 ] && [ "$ERISTA_DOCK" = 1 ]; then
   echo "--win-landscape is for the internal panel only; do not combine with --erista-dock" >&2; exit 1
 fi
 if [ "$EHCI$LITE" = 00 ] && [ -z "$B01" ]; then WOA=1; fi
+if [ "$ERISTA_PANEL" = 1 ] && [ "$HAYATO_GPU$WIN_LANDSCAPE" != 00 ]; then
+  echo "--erista-gpu-display needs the 720x1280 POST buffer and owns Display A: do not combine with --erista-hayato-gpu / --win-landscape" >&2; exit 1
+fi
 if [ "$FAST_INIT" = 1 ] && [ "$WOA" != 1 ]; then
   echo "--fast-init requires --woa (UsbPowerAuditDxe is not in the EHCI profile)" >&2
   exit 1
@@ -312,6 +317,8 @@ fi
 [ $GPU_PROBE = 1 ] && ARGS+=(-D SWITCH_GPU_PROBE=1)
 [ $ERISTA_BOARD = 1 ] && ARGS+=(-D SWITCH_BOARD_ERISTA=1)
 [ $ERISTA_DOCK = 1 ] && ARGS+=(-D SWITCH_ERISTA_DISPLAY=1 -D SWITCH_DOCK_DISPLAY=1)
+# --erista-dock already passes SWITCH_ERISTA_DISPLAY
+[ "$ERISTA_PANEL$ERISTA_DOCK" = 10 ] && ARGS+=(-D SWITCH_ERISTA_DISPLAY=1)
 [ $ERISTA_WIFI = 1 ] && ARGS+=(-D SWITCH_WIFI_ERISTA=1)
 [ $JOYCON = 1 ] && ARGS+=(-D SWITCH_JOYCON=1 -D SWITCH_FAN_DUTY=76)
 [ $ERISTA_GPU = 1 ] && ARGS+=(-D SWITCH_ERISTA_GPU=1)   # GPU0 includes the LIC window: TegraGpu cannot start without it (interrupt path untested on Erista)

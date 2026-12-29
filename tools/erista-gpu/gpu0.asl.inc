@@ -29,8 +29,16 @@
                 // LIC bank 4 is REQUIRED: TegraGpu StartDevice fails with 0xC0000182
                 // (ResourceStatus) when this window is missing.
                 Memory32Fixed (ReadWrite, 0x60004414, 0x0000001C)   // LIC (SPI 157/158 fwd)
+#ifdef SWITCH_ERISTA_DISPLAY
+                // Panel for the TegraGpu display package: POST framebuffer + Display A.
+                Memory32Fixed (ReadWrite, 0xF5A00000, 0x00384000)
+                Memory32Fixed (ReadWrite, 0x54200000, 0x00004000)
+#endif
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 189 } // SPI 157 stall
                 Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 190 } // SPI 158 nonstall
+#ifdef SWITCH_ERISTA_DISPLAY
+                Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { 105 } // Display A (must be third)
+#endif
                 I2cSerialBusV2 (0x001C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Exclusive, )
                 I2cSerialBusV2 (0x003C, ControllerInitiated, 400000, AddressingMode7Bit, "\\_SB.I2C5", 0x00, ResourceConsumer, , Shared, )
             })
