@@ -41,6 +41,9 @@ jobs:
           # Erista with TegraGpu (SWOA0F02) and on-board Wi-Fi (SWOA0D01, switchwlan.sys). Untested on hardware.
           - board: erista-gpu-wifi
             opts: "--woa --erista-gpu --erista-hayato-wifi"
+          # TegraGpu drives the internal panel too (install erista/display-and-probe). Untested on hardware.
+          - board: erista-tegradisplay-wifi
+            opts: "--woa --erista-gpu-display --erista-hayato-wifi"
           # hayato41200 panel + GPU nodes (SWOA0E01 / SWOA0F01). Untested on hardware.
           - board: erista-hayato-gpu
             opts: "--woa --erista-hayato-gpu"
