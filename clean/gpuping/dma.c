@@ -3,7 +3,9 @@
  * that worked, 256 bytes DMEM -> RAM. No program is loaded or started. The engine is reset afterwards.
  * Register offsets and order: Linux nouveau (MIT) subdev/pmu/gm200.c (bind_inst, bind_stat), falcon/gm200.c (fw_load),
  * subdev/mmu/vmmgf100.c (instance block words 0x200..0x20c); transfer command bits: falcon/ga102.c.
- * Not run on a console yet. */
+ * 0.9.12 on the console (12/29): bind acknowledged, but the first transfer never went idle and the MC saw nothing.
+ * DMACTL still had "require a context" set. 0.9.13 clears it and allows physical addresses (nouveau falcon/gm200.c,
+ * fw_load path without an instance block; nvgpu clears it before PMU boot too). Not run on a console yet. */
 #include "gpuping.h"
 
 #define BAR0        0x57000000u
@@ -125,6 +127,12 @@ static void on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
     WR(PMU + 0x058, RD(PMU + 0x058) | 2u);
     if (!bind_wait(io, 0)) { SAY("dma: bind did not finish, no transfer", RD(PMU + 0x0dc)); return; }
     SAY("dma: instance block bound", RD(PMU + 0x480));
+
+    SAY("dma: DMACTL before", RD(PMU + 0x10c));
+    WR(PMU + 0x10c, 0);                                   /* do not wait for a current context */
+    WR(PMU + 0xe24, RD(PMU + 0xe24) | (1u << 7));         /* FBIF: physical addresses without a context */
+    SAY("dma: DMACTL after", RD(PMU + 0x10c));
+    SAY("dma: FBIF CTL", RD(PMU + 0xe24));
 
     if (!transfer(io, addr + SRC_OFF, DMEM_IN, CMD_256 | CMD_NCOH)) { SAY("dma: transfer did not finish", 0); return; }
     match = dmem_match(io, DMEM_IN, 0xd3a10000u);

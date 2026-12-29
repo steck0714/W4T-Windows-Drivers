@@ -24,6 +24,7 @@ typedef struct {
     int pramin_hits;    /* PRAMIN words served from the test page */
     uint32_t mc_int; int mc_clears;   /* MC_INTSTATUS, write 1 to clear */
     int bind, bound, xfers, no_bind, blind; uint32_t itfen, trf_base, trf_moff;   /* dma */
+    int ctx_free, phys_ok, stuck;          /* DMACTL require-ctx cleared, FBIF CTL bit 7, last transfer never went idle */
 } model;
 
 static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x1000], pram_blind[0x410];
@@ -34,7 +35,7 @@ static void ps(void *c) { (void)c; }
 static uint64_t tk(void *c) { (void)c; return arm_ticks += 19200000u; }
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -115,12 +116,13 @@ static uint32_t rd(void *c, uint32_t a)
             switch (a - 0x10a000) {
             case 0x048: return m->itfen;
             case 0x004: case 0x058: case 0x090: case 0x0dc: return 0;
-            case 0x118: return 2;
+            case 0x118: return m->stuck ? 0x4600u : 2u;
+            case 0xe24: return 0x110u | (m->phys_ok ? 0x80u : 0u);
             case 0x20c: return (uint32_t)m->bind << 12;
             case 0x480: case 0xe10: return 6;
             case 0x100: return m->stopped ? 0x10 : 0;
             case 0x108: return 0x00000180;
-            case 0x10c: return 0;
+            case 0x10c: return m->ctx_free ? 0u : 1u;
             case 0x12c: return (uint32_t)m->falcon_ver;
             case 0x240: return 0;
             case 0x1c4: return m->dmem[m->dport++ & 255];
@@ -161,7 +163,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x60006294: if (!(m->clk_x & v)) m->gated_release = 1; m->rst_x &= ~v; break;
     case 0x6000667c: m->pllp = v; break;
     case 0x7000e6d4: m->clamp = v; break;
-    case 0x57000200: if (!(v & (1u << 13))) { m->bind = 0; m->bound = 0; m->itfen = 0; } m->pmc_en = v; break;
+    case 0x57000200: if (!(v & (1u << 13))) { m->bind = 0; m->bound = 0; m->itfen = 0; m->ctx_free = 0; m->phys_ok = 0; m->stuck = 0; } m->pmc_en = v; break;
     case 0x5710a048: m->itfen = v; break;
     case 0x5710a004: case 0x5710a090: case 0x5710a200: case 0x5710ae00: case 0x5710ae04: case 0x5710ae08:
     case 0x5710ae0c: case 0x5710ae10: case 0x5710a11c: break;
@@ -176,6 +178,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x5710a118: {
         uint32_t off = (m->trf_base << 8) - 0x92000000u, k;
         assert(m->bound && (v & 0x700u) == 0x600u && (v >> 12) == 4u && off + 256 <= sizeof(pram_page));
+        if (!m->ctx_free) { m->stuck = 1; break; }   /* as seen on the console with 0.9.12 */
         for (k = 0; k < 64; k++) {
             if (v & 0x20u) pram_page[off / 4 + k] = m->dmem[m->trf_moff / 4 + k];
             else m->dmem[m->trf_moff / 4 + k] = pram_page[off / 4 + k];
@@ -189,7 +192,9 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x5710a188: assert(v == 0); break;
     case 0x5710a1c0: m->dport = (int)((v & 0xffffu) / 4); break;
     case 0x5710a1c4: m->dmem[m->dport++ & 255] = v; break;
-    case 0x5710a10c: case 0x5710a104: break;
+    case 0x5710a10c: m->ctx_free = !(v & 1u); break;
+    case 0x5710ae24: m->phys_ok = (v >> 7) & 1u; break;
+    case 0x5710a104: break;
     case 0x5710a100:
         assert(v == 2 && m->iport == 64);
         m->started = 1;
