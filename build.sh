@@ -267,6 +267,7 @@ python3 -I "$HERE/tools/ehci_poll.py" NintendoSwitchPkg   # bm92t36 poll: 1 s, s
 [ $WOA = 0 ] || python3 -I "$HERE/tools/xusb_skip.py" NintendoSwitchPkg   # no XUSB firmware: go to EHCI without trying xHCI
 [ $WOA = 0 ] || [ -n "$B01" ] || python3 -I "$HERE/tools/hekate_usb.py" NintendoSwitchPkg   # after xusb_skip: R412H-R414H for the xHCI path only
 [ $WOA = 0 ] || [ -n "$B01" ] || [ $RUJE_UEFI = 1 ] || python3 -I "$HERE/tools/usb_vbus_boot.py" NintendoSwitchPkg   # VBUS on at boot with nothing plugged in (keyboard plugged later)
+[ $WOA = 0 ] || [ -n "$B01" ] || [ $RUJE_UEFI = 1 ] || python3 -I "$HERE/tools/usb_hotplug.py" NintendoSwitchPkg   # xHCI: redo VBUS on plug/unplug, as EhciDxeTegra does
 [ $WOA = 0 ] || [ -n "$B01" ] || [ $RUJE_UEFI = 1 ] || python3 -I "$HERE/tools/acpi_i2c_dep.py" NintendoSwitchPkg   # FAN0 / BAT0 start after I2C1
 [ $HAYATO_WIFI = 0 ] || python3 -I "$HERE/tools/hayato_wifi.py" NintendoSwitchPkg ref_hayato   # after hayato_handoff (LDO1 / pinmux)
 [ $HAYATO_GPU = 0 ] || python3 -I "$HERE/tools/hayato_display.py" NintendoSwitchPkg ref_hayato $([ $ERISTA_GPU = 0 ] || echo --display-only)
