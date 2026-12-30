@@ -53,9 +53,12 @@ def main(pkg, ref):
     if stall not in block:
         stall = "gBS->Stall (3000000);"
     block = once(block, stall, "gBS->Stall (100000);", "final stall")
-    # R452H declares mR404Found outside this block (their settings screen reads it); declare it here.
-    if "mR404Found" in block:
-        block = "STATIC BOOLEAN mR404Found;\n\n" + block
+    # R452H+ declare these outside this block (their settings screen reads them); declare them here.
+    decls = [d for name, d in (("mR404Found", "STATIC BOOLEAN mR404Found;\n"),
+                               ("mR404Why", "STATIC CONST CHAR16 *mR404Why;\n"))
+             if name in block and d.rstrip(";\n") not in block]
+    if decls:
+        block = "".join(decls) + "\n" + block
     wrapper = ("// %s: board bring-up first (XUSB takes PLLE), then PCIe.\n"
                "STATIC VOID EFIAPI R404RunAll (EFI_EVENT Event, VOID *Context) {\n"
                "  RunTest (Event, Context);\n"
