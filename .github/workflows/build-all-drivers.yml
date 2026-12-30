@@ -617,10 +617,11 @@ jobs:
           # Keep test / diagnostic drivers out of build/ (their sources stay and are still compiled by CI):
           #   Switch-Stage0, Switch-UsbDiag, Switch-Wifi-Probe, TegraGpu/tegragpuprobe;
           #   Switch-Gpu (bring-up driver, ACPI\SWOA0F01): the GPU driver of these sets is TegraGpu (ACPI\SWOA0F02);
-          #   hayato41200/drivers: upstream-signed stopgap binaries, replaced by the CI builds (a second certificate).
+          #   hayato41200/drivers: upstream-signed stopgap binaries, replaced by the CI builds (a second certificate);
+          #   hayato41200/kits/Switch-Gpu: scripts for Switch-Gpu, which these sets do not carry.
           for m in build/*/; do
             rm -rf "${m}drivers/Switch-Stage0" "${m}drivers/Switch-UsbDiag" "${m}drivers/Switch-Wifi-Probe" \
-                   "${m}drivers/Switch-Gpu" "${m}drivers/TegraGpu/tegragpuprobe" "${m}hayato41200/drivers"
+                   "${m}drivers/Switch-Gpu" "${m}drivers/TegraGpu/tegragpuprobe" "${m}hayato41200/drivers" "${m}hayato41200/kits/Switch-Gpu"
           done
 
       - name: Sign every driver with ONE certificate
