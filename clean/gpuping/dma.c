@@ -7,7 +7,8 @@
  * DMACTL still had "require a context" set. 0.9.13 clears it and allows physical addresses (nouveau falcon/gm200.c,
  * fw_load path without an instance block; nvgpu clears it before PMU boot too).
  * 0.9.13 on the console: same hang, the transfer never went idle. 0.9.14 first enables XBAR / PFB / HUB in
- * PMC_ELPG_ENABLE, as nvgpu gm20b_mc_fb_reset() does before any GPU memory use. Not run on a console yet. */
+ * PMC_ELPG_ENABLE, as nvgpu gm20b_mc_fb_reset() does before any GPU memory use. Not run on a console yet.
+ * 0.9.15 logs a read-only snapshot when a transfer never goes idle. Not run on a console yet. */
 #include "gpuping.h"
 
 #define BAR0        0x57000000u
@@ -82,6 +83,19 @@ static int bind_wait(const gp_io *io, uint32_t want)
     return n < 1000;
 }
 
+static void stuck_snapshot(const gp_io *io)
+{
+    SAY("dma: stuck, falcon IRQSTAT", RD(PMU + 0x008));
+    SAY("dma: stuck, falcon IDLESTATE", RD(PMU + 0x04c));
+    SAY("dma: stuck, falcon CPUCTL", RD(PMU + 0x100));
+    SAY("dma: stuck, falcon DMACTL", RD(PMU + 0x10c));
+    SAY("dma: stuck, FBIF CTL", RD(PMU + 0xe24));
+    SAY("dma: stuck, PMC_INTR", RD(BAR0 + 0x000100u));
+    SAY("dma: stuck, PMC_ELPG_ENABLE", RD(PMC_ELPG));
+    SAY("dma: stuck, ring status", RD(BAR0 + 0x120058u));
+    SAY("dma: stuck, PFB MMU_CTRL", RD(BAR0 + 0x100c80u));
+}
+
 static int transfer(const gp_io *io, uint64_t mem, uint32_t dmem_off, uint32_t cmd)
 {
     uint32_t n, st = 0;
@@ -97,6 +111,7 @@ static int transfer(const gp_io *io, uint64_t mem, uint32_t dmem_off, uint32_t c
     }
     SAY("dma: DMATRFCMD after", st);
     SAY("dma: MC INTSTATUS", RD(MC_INT));
+    if (!(st & 2u)) stuck_snapshot(io);
     return (st & 2u) != 0;
 }
 

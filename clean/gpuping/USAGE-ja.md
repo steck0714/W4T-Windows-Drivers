@@ -1,4 +1,4 @@
-# GpuPing 0.9.14 仕様書（コマンドと出力の読み方）
+# GpuPing 0.9.15 仕様書（コマンドと出力の読み方）
 
 Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
 実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
@@ -56,6 +56,7 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 | `dma: DMATRFCMD after` | bit1 が 1 なら転送は終了(idle) |
 | `dma: RAM -> DMEM words matching` | 64(`0x40`)なら読み込み成功。このときだけ逆方向を試す |
 | `dma: DMEM -> RAM words matching` | 64 なら書き戻し成功 |
+| `dma: stuck, …` | 転送が idle にならなかった時だけ出る、読み取りのみの状態記録(0.9.15) |
 | `dma: MC INTSTATUS` | 0 以外ならメモリコントローラがエラーを記録した |
 
 手順は Linux nouveau(MIT)を読んで合わせたもので、ファームウェアもプログラムも読み込みません。固まった場合は電源を切ってください。

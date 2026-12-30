@@ -106,7 +106,7 @@ static uint32_t rd(void *c, uint32_t a)
             return a == 0x400100 ? 0 : 0;
         }
         if ((a >= 0x1000 && a < 0x1400) || (a >= 0x2000 && a < 0x2400) || (a >= 0x40000 && a < 0x40200) ||
-            (a >= 0x100000 && a < 0x100400) || (a >= 0x17e000 && a < 0x17e100) || (a >= 0x120000 && a < 0x120100) ||
+            (a >= 0x100000 && a < 0x100400) || a == 0x100c80 || (a >= 0x17e000 && a < 0x17e100) || (a >= 0x120000 && a < 0x120100) ||
             (a >= 0x122000 && a < 0x122100)) return a == 0x2200 ? 0xbad00200u : 0;
         if (a >= 0x41a000 && a < 0x41b000 && !m->ring) return 0xbadf3000u;
         if (a >= 0x22700 && a < 0x22800) return a == 0x22700 ? 0x80000001u : 0;
@@ -387,6 +387,8 @@ int main(void)
     assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;
     m = initial; m.window = 0x123u; m.blind = 1;                            /* GPU cannot read our pages: the engine is not touched */
     assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && !m.itfen && m.window == 0x123u && same_state(&m)); n++;
+    m = initial; m.stuck = 1;                            /* transfer never idle: snapshot is read-only, state restored */
+    assert(run(&m, GP_DMA, &b) == GP_OK && m.pmc_en == initial.pmc_en && m.elpg == initial.elpg && same_state(&m) && !m.forbidden); n++;
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }
