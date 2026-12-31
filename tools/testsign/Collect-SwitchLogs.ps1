@@ -24,6 +24,7 @@ Save 'devices.txt' {
     Where-Object { $_.PNPDeviceID -like 'ACPI\SWOA*' -or $_.PNPDeviceID -like 'ACPI\NVDA*' -or $_.ConfigManagerErrorCode -ne 0 } |
     Sort-Object PNPDeviceID | Format-Table ConfigManagerErrorCode, PNPDeviceID, Service, Name -AutoSize
 }
+Save 'tegragpu.txt' { 'AllowNativeBoot present: ' + (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Services\tegragpurender\AllowNativeBoot') }
 Save 'battery.txt' { Get-CimInstance Win32_Battery | Format-List * }
 
 # the drivers' Parameters keys, numbers and strings only (binary values can hold Bluetooth keys)

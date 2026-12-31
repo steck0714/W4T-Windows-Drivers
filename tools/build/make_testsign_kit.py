@@ -13,7 +13,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 SRC = os.path.join(ROOT, "tools", "testsign")
 FILES = ["Install-TestSigning.cmd", "Stage0-SwitchSetup.ps1", "Set-SwitchTestSigning.ps1", "Update-SwitchDrivers.ps1",
          "SetButtons-LikeSwitch.cmd", "Set-JapaneseKeyboard.cmd",
-         "Collect-SwitchLogs.cmd", "Collect-SwitchLogs.ps1", "README-ja.md"]
+         "Collect-SwitchLogs.cmd", "Collect-SwitchLogs.ps1",
+         "TegraGpu-Enable.cmd", "README-ja.md"]
 FORBIDDEN = {".pfx", ".p12", ".pvk", ".key", ".pem", ".snk"}
 
 
