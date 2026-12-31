@@ -12,7 +12,10 @@
  * 0.9.16: PMC_ENABLE on the console is 0xC0012020, so XBAR / L2 / PFB / HUB were all off. Turn them on (the four units
  * nvgpu and SwitchGpu treat as the memory path) and enumerate the priv ring again. Also: refuse if the MC translates the
  * GPU through the SMMU, give the FB flush its own page, and block the GPU at the MC before reset if a transfer hangs.
- * Not run on a console yet. */
+ * 0.9.16 on the console (12/31): stopped before any transfer, because the GPU ASID register reads 0x80000000.
+ * 0.9.17: that check was too strict. On GM20B only addresses with bit 34 set go through the SMMU (nouveau
+ * iommu_bit = 34, nvgpu), and the pramin mode reads and writes our RAM by physical address with the same ASID
+ * value. Keep logging the register, and only use pages below 1 << 34. Not run on a console yet. */
 #include "gpuping.h"
 
 #define BAR0        0x57000000u
@@ -31,7 +34,7 @@
 #define MC_HOTCTL   0x70019970u
 #define MC_HOTSTAT  0x70019974u
 #define MC_HOT_GPU  (1u << 2)
-#define MC_GPU_ASID 0x70019aacu               /* bit 31: GPU goes through the SMMU */
+#define MC_GPU_ASID 0x70019aacu               /* bit 31: SMMU enabled for addresses with bit 34 set */
 #define SAY(s, v)   io->log(io->ctx, (s), (v))
 #define RD(a)       io->read32(io->ctx, (a))
 #define WR(a, v)    io->write32(io->ctx, (a), (v))
@@ -200,11 +203,10 @@ void gp_dma_test(const gp_io *io)
 
     SAY("dma: ELPG_ENABLE before", elpg0);
     SAY("dma: MC SMMU GPU ASID", asid);
-    if (asid & 0x80000000u) { SAY("dma: GPU is translated by the SMMU, physical DMA refused", asid); return; }
 
     for (n = 0; n < io->npages && io->sync; n++) {
         uint64_t addr = io->pages[n].addr;
-        if (!io->pages[n].p || (addr & 0xffffu) || (addr >> 40)) continue;
+        if (!io->pages[n].p || (addr & 0xffffu) || (addr >> 34)) continue;   /* bit 34 selects the SMMU */
         SAY("dma: trying page at", (uint32_t)addr);
         if (!page_visible(io, io->pages[n].p, addr)) continue;
         WR(BAR0_WINDOW, window0);

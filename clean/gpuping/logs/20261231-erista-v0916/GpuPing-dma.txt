@@ -1,0 +1,147 @@
+GpuPing 0.9.16 (dma)
+memmap: type  7  start 0x0080000000  pages 0x00020000
+memmap: type  7  start 0x00A0100000  pages 0x00009F00
+memmap: type  3  start 0x00AA000000  pages 0x00000100
+memmap: type  7  start 0x00AA100000  pages 0x00015E80
+memmap: type  4  start 0x00BFF80000  pages 0x00000080
+memmap: type  7  start 0x00C0000000  pages 0x00035A00
+memmap: type  7  start 0x00F6A00000  pages 0x000075A0
+memmap: type  0  start 0x00FDFA0000  pages 0x00000020
+memmap: type  7  start 0x00FDFC0000  pages 0x0000000F
+memmap: type  4  start 0x00FDFCF000  pages 0x00000001
+memmap: type 10  start 0x00FDFD0000  pages 0x00000010
+memmap: type  6  start 0x00FDFE0000  pages 0x00000020
+memmap: type  7  start 0x0100000000  pages 0x0006E200
+memmap: type  6  start 0x016E200000  pages 0x00000070
+memmap: type  7  start 0x016E270000  pages 0x00000006
+memmap: type  1  start 0x016E276000  pages 0x00000119
+memmap: type  7  start 0x016E38F000  pages 0x0000001B
+memmap: type  4  start 0x016E3AA000  pages 0x00000023
+memmap: type  7  start 0x016E3CD000  pages 0x0000005E
+memmap: type  1  start 0x016E42B000  pages 0x0000000D
+memmap: type  7  start 0x016E438000  pages 0x0000000E
+memmap: type  4  start 0x016E446000  pages 0x0000000A
+memmap: type  7  start 0x016E450000  pages 0x00000007
+memmap: type  4  start 0x016E457000  pages 0x00000609
+memmap: type  0  start 0x016EA60000  pages 0x00000080
+memmap: type  4  start 0x016EAE0000  pages 0x00000004
+memmap: type  3  start 0x016EAE4000  pages 0x0000001F
+memmap: type  4  start 0x016EB03000  pages 0x00000051
+memmap: type  3  start 0x016EB54000  pages 0x00000029
+memmap: type  4  start 0x016EB7D000  pages 0x0000000E
+memmap: type  3  start 0x016EB8B000  pages 0x00000007
+memmap: type  4  start 0x016EB92000  pages 0x0000002E
+memmap: type  3  start 0x016EBC0000  pages 0x0000000D
+memmap: type  4  start 0x016EBCD000  pages 0x0000000E
+memmap: type  3  start 0x016EBDB000  pages 0x0000002C
+memmap: type  4  start 0x016EC07000  pages 0x00000006
+memmap: type  3  start 0x016EC0D000  pages 0x0000001B
+memmap: type  4  start 0x016EC28000  pages 0x00000005
+memmap: type  3  start 0x016EC2D000  pages 0x0000008C
+memmap: type  4  start 0x016ECB9000  pages 0x00000003
+memmap: type  3  start 0x016ECBC000  pages 0x00000027
+memmap: type  4  start 0x016ECE3000  pages 0x00000002
+memmap: type  3  start 0x016ECE5000  pages 0x0000000F
+memmap: type  4  start 0x016ECF4000  pages 0x00000002
+memmap: type  3  start 0x016ECF6000  pages 0x00000005
+memmap: type  4  start 0x016ECFB000  pages 0x00000009
+memmap: type  3  start 0x016ED04000  pages 0x0000007E
+memmap: type  4  start 0x016ED82000  pages 0x00000002
+memmap: type  3  start 0x016ED84000  pages 0x00000007
+memmap: type  4  start 0x016ED8B000  pages 0x00000008
+memmap: type  3  start 0x016ED93000  pages 0x0000001A
+memmap: type  4  start 0x016EDAD000  pages 0x00000006
+memmap: type  3  start 0x016EDB3000  pages 0x00000039
+memmap: type  4  start 0x016EDEC000  pages 0x00000005
+memmap: type  3  start 0x016EDF1000  pages 0x0000000B
+memmap: type  4  start 0x016EDFC000  pages 0x00000007
+memmap: type  3  start 0x016EE03000  pages 0x00000015
+memmap: type  4  start 0x016EE18000  pages 0x0000000C
+memmap: type  3  start 0x016EE24000  pages 0x0000003C
+memmap: type  5  start 0x016EE60000  pages 0x000000C0
+memmap: type  4  start 0x016EF20000  pages 0x00000002
+memmap: type  3  start 0x016EF22000  pages 0x0000000E
+memmap: type  6  start 0x016EF30000  pages 0x00000010
+memmap: type  3  start 0x016EF40000  pages 0x0000000F
+memmap: type  4  start 0x016EF4F000  pages 0x00000004
+memmap: type  9  start 0x016EF53000  pages 0x00000001
+memmap: type  4  start 0x016EF54000  pages 0x00000002
+memmap: type  3  start 0x016EF56000  pages 0x0000002F
+memmap: type  4  start 0x016EF85000  pages 0x00000007
+memmap: type  3  start 0x016EF8C000  pages 0x00000015
+memmap: type  4  start 0x016EFA1000  pages 0x00000006
+memmap: type  3  start 0x016EFA7000  pages 0x00000007
+memmap: type  4  start 0x016EFAE000  pages 0x00000001
+memmap: type  9  start 0x016EFAF000  pages 0x00000001
+memmap: type  5  start 0x016EFB0000  pages 0x00000050
+memmap: type  3  start 0x016F000000  pages 0x00000008
+memmap: type  4  start 0x016F008000  pages 0x00000002
+memmap: type  3  start 0x016F00A000  pages 0x00000016
+memmap: type  6  start 0x016F020000  pages 0x00000020
+memmap: type  3  start 0x016F040000  pages 0x0000001B
+memmap: type  4  start 0x016F05B000  pages 0x0000000E
+memmap: type  3  start 0x016F069000  pages 0x0000000F
+memmap: type  4  start 0x016F078000  pages 0x000006B8
+memmap: type  3  start 0x016F730000  pages 0x0000000E
+memmap: type  4  start 0x016F73E000  pages 0x00000002
+memmap: type  5  start 0x016F740000  pages 0x000000A0
+memmap: type  6  start 0x016F7E0000  pages 0x00000130
+memmap: type  7  start 0x016F910000  pages 0x00000009
+memmap: type  4  start 0x016F919000  pages 0x00000001
+memmap: type  3  start 0x016F91A000  pages 0x0000004A
+memmap: type  4  start 0x016F964000  pages 0x0000069C
+memmap: type  0  start 0x00A0000000  pages 0x00000100
+memmap: type  0  start 0x00F5A00000  pages 0x00001000
+pramin: not free, skipped : 0x016E320000
+pramin: not free, skipped : 0x016E4E0000
+pramin: not free, skipped : 0x016E4C0000
+pramin: not free, skipped : 0x016E500000
+pramin: not free, skipped : 0x0170000000
+pramin: not free, skipped : 0x00FDFA0000
+HIDREV : 0x00022117
+rail ID1 : 0x00000012
+rail VOUT : 0x0000003F
+rail VOUT_DVS : 0x000000BF
+rail CONTROL1 : 0x00000002
+rail CONTROL2 : 0x0000009D
+GPIO6 : 0x00000002
+AME_GPIO : 0x0000001C
+saved CLK_ENB_X : 0x23020780
+saved PLLP_OUT5 : 0x00030000
+step 1: rail CONTROL1/2 : 0x0000B0C1
+step 2: both voltage slots, enable bit : 0x000000BF
+step 3: GPIO6 high : 0x00000009
+step 4: PLLP_OUT5 204 MHz : 0x02070000
+step 5: GPU clocks on : 0x21000000
+step 6: hold reset, remove clamp : 0x00000000
+step 7: release reset with the gate clock stopped : 0x01000000
+step 8: read BOOT_0 (a hang here means the GPU did not answer) : 0x57000000
+BOOT_0 : 0x12B000A1
+inventory: reading GPU registers : 0x57000000
+PMC_ENABLE : 0xC0012020
+PTOP index : 0x00000000
+PTOP value : 0x8006183E
+PTOP index : 0x00000001
+PTOP value : 0x80000003
+PTOP index : 0x00000002
+PTOP value : 0x00400005
+PTOP index : 0x00000009
+PTOP value : 0x8403AA3E
+PTOP index : 0x0000000A
+PTOP value : 0x8000000F
+PTOP index : 0x0000000B
+PTOP value : 0x001060DD
+ring: write 0x137250 : 0x81100000
+ring: write 0x000200 : 0xC0012000
+ring: write 0x000200 : 0xC0012020
+ring: write 0x12004c : 0x00000004
+ring: write 0x122204 : 0x00000002
+ring: write 0x122354 : 0x00000800
+ring: write 0x128328 : 0x00000800
+ring: write 0x124320 : 0x00000800
+ring: status 0x120058 : 0x00000000
+dma: ELPG_ENABLE before : 0x20301004
+dma: MC SMMU GPU ASID : 0x80000000
+dma: GPU is translated by the SMMU, physical DMA refused : 0x80000000
+restore from stage : 0x00000007
+RESULT: OK  BOOT_0=0x12B000A1

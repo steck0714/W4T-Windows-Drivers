@@ -425,8 +425,8 @@ int main(void)
             n++;
         }
         sim_reset(NEED_ELPG | NEED_UNITS | NEED_RING);
-        m = initial; sim.asid = 0x80000000u;                  /* SMMU on: nothing but the ring init, no transfer */
-        assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && !m.itfen && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
+        m = initial; sim.asid = 0x80000000u;                  /* console value: physical DMA below bit 34 still runs */
+        assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 2 && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
         sim_reset(NEED_ELPG | NEED_UNITS | NEED_RING);
     }
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);

@@ -318,3 +318,10 @@ PMU Falcon は、過去の `falcon` / `dump` の実機ログですでに読め�
 - あわせて追加: SMMU が GPU を変換している場合は中止、DMEM→RAM の後に FB flush、転送が固まった場合は MC で GPU を止めてからリセット。
 - 模擬 GPU は「DMA に何が必要か」を 16 通りに切り替え、さらにユニットが有効にならない場合も試します(ホストテスト 147 件 PASS)。AArch64 ビルドと QEMU 起動テストも PASS。**模擬の結果は実機で直ることの証明ではありません。**
 - 実機で見る行: `dma: PMC_ENABLE with XBAR/L2/PFB/HUB`(`0xE011202C` 前後になるか)、`dma: DMATRFCMD after`、`dma: RAM -> DMEM words matching`。
+
+## 2026-12-31 `dma` 実機(0.9.16)と 0.9.17
+- 生ログは `logs/20261231-erista-v0916/`。
+- 0.9.16 は `MC_SMMU_GPU_ASID = 0x80000000` を見て、転送の前に中止しました。4 ユニット有効化の効果は未確認のままです。
+- この中止は厳しすぎました。GM20B で SMMU を通るのはビット 34 が立ったアドレスだけです(nouveau の `iommu_bit = 34`、nvgpu)。同じ ASID の値で `pramin` は物理アドレスの読み書きに成功しています。`SMMU_CONFIG` は CPU からは `0xFFFFFFFF` で読めないため、SMMU 全体の有効状態は確認できていません。
+- 0.9.17 は値を記録するだけにして、2^34 未満のページだけを使います。ホストテスト 147 件 PASS。実機は未実行です。
+- `dma: ELPG_ENABLE before` は `0x20301004` で、`0x20100004` は最初から立っていました。0.9.14 の推定(XBAR / PFB / HUB が ELPG で無効)は外れです。
