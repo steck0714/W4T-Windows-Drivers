@@ -34,3 +34,10 @@
 - `SetButtons-LikeSwitch.cmd`: 電源ボタンの単発 = スリープ、3 秒の長押し = シャットダウン。
 - `Set-JapaneseKeyboard.cmd`: キーボードを日本語 106/109 配列にする(半角/全角で IME を切り替えられる)。実行後に再起動。`us` を付けると英語 101/102 配列に戻る。
 - `Collect-SwitchLogs.cmd`: ドライバーのログ、デバイスの状態(問題コード)、バッテリー、ドライバーの設定値をデスクトップの `SwitchLogs-日時.zip` にまとめる(読むだけ)。不具合を調べるときはこの zip を使う。ログには Bluetooth の機器アドレスなどが入ることがあるので、公開の場には貼らない。
+
+## TegraGPU(Erista、実験用)
+
+- ドライバー `tegragpurender` は、サービスのキーに `AllowNativeBoot` が無いと起動しない(コード 43)。INF と `Update-SwitchDrivers.ps1` はこのキーを作らない。入れた後に `TegraGpu-Enable.cmd` を管理者で実行して再起動する。`TegraGpu-Enable.cmd off` で戻る。
+- 有効にした後で起動できなくなったときは、SD を PC に挿して管理者のコマンドプロンプトで(SD の Windows が `E:` の場合):
+  `reg load HKLM\sw E:\Windows\System32\config\SYSTEM` → `reg delete HKLM\sw\ControlSet001\Services\tegragpurender\AllowNativeBoot /f` → `reg unload HKLM\sw`
+- `build/` の TegraGPU には 3D の DLL が無い(`tegragpuno3d.dll` だけ)。このパッケージだけでは描画は CPU で行われる。3D を試すには steck0714/mesa-switch(woa)の CI「Erista 3D driver only」の artifact `erista-3d` を使う。
