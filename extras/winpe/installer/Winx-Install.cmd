@@ -40,6 +40,8 @@ set "BOOT_SERVICES=nvtsdhc sdbus sdstor"
 set "FORCE_SERVICE_KEYS=0"
 set "DRIVER_MODE=auto"
 set "FORCE_UNSIGNED=0"
+set "WINRE=1"
+set "WINRE_INFS=nvtsdhc tegra210gpio tegra210i2c switchpwrbtn switchtouch switchjoy switchfan switchbattery tegraxusb"
 set "ALLOW_FORMAT=0"
 set "AUTO=0"
 set "CONFIRM=1"
@@ -56,7 +58,7 @@ set "INI=%SELF%\winx-install.ini"
 if defined WINX_DATA if exist "%WINX_DATA%\winx-install.ini" set "INI=%WINX_DATA%\winx-install.ini"
 if exist "%INI%" (
     for /f "usebackq eol=# tokens=1,* delims==" %%A in ("%INI%") do (
-        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED ALLOW_FORMAT AUTO CONFIRM SD_LOADER BOOT_PREFIX REQUIRE_RESCUE) do (
+        for %%K in (TARGET TARGET_LABEL BOOT_VOL IMAGE INDEX KIT CERT THUMBPRINT SKIP_CERT TESTSIGNING BOOT_SERVICES FORCE_SERVICE_KEYS DRIVER_MODE FORCE_UNSIGNED WINRE WINRE_INFS ALLOW_FORMAT AUTO CONFIRM SD_LOADER BOOT_PREFIX REQUIRE_RESCUE) do (
             if /i "%%A"=="%%K" set "%%K=%%B"
         )
     )
@@ -90,10 +92,11 @@ echo   5  Choose the image and apply it with DISM
 echo   6  Trust the test certificate in the offline Windows
 echo   7  Add drivers with DISM
 echo   8  Set boot storage services to Start=0
+echo   W  Add drivers and certificate to the recovery image (WinRE)
 echo   9  Create boot files with BCDBoot and set test signing
 echo   A  Verify the result
 echo   H  Finish: checkpoint, first-boot state flags, deployed.flag  (after A passes)
-echo   R  Run 5 to 9, A and H in order
+echo   R  Run 5 to 9, W, A and H in order
 echo   F  Format the target  - only when ALLOW_FORMAT=1
 echo   S  Save the log to the WINX_INSTALL_HERE volume
 echo   C  Command prompt     T  Restart     Q  Leave this menu
@@ -110,6 +113,7 @@ if /i "!ans!"=="6" (call :s_cert & goto menu_pause)
 if /i "!ans!"=="7" (call :s_drivers & goto menu_pause)
 if /i "!ans!"=="8" (call :s_services & goto menu_pause)
 if /i "!ans!"=="9" (call :s_boot & goto menu_pause)
+if /i "!ans!"=="W" (call :s_winre & goto menu_pause)
 if /i "!ans!"=="A" (call :s_verify & goto menu_pause)
 if /i "!ans!"=="H" (call :s_final & goto menu_pause)
 if /i "!ans!"=="R" (call :run_all & goto menu_pause)
@@ -467,6 +471,13 @@ if not exist "!TARGET!\Windows\System32\config\SOFTWARE" (
     echo No Windows on !TARGET!. Apply the image first.
     exit /b 1
 )
+call :cert_prepare || exit /b 1
+call :cert_into "!TARGET!\Windows\System32\config\SOFTWARE" || exit /b 1
+echo Certificate trusted in the offline Windows.
+exit /b 0
+
+:cert_prepare
+rem Find the .cer and its thumbprint, and add it to the WinPE stores (source of the offline copy).
 call :find_kit
 call :find_cert
 if errorlevel 1 (
@@ -492,7 +503,11 @@ certutil -addstore -f Root "!CERT!" >nul
 if errorlevel 1 exit /b 1
 certutil -addstore -f TrustedPublisher "!CERT!" >nul
 if errorlevel 1 exit /b 1
-reg load HKLM\WINX_SW "!TARGET!\Windows\System32\config\SOFTWARE" >nul
+exit /b 0
+
+:cert_into
+rem %1 = offline SOFTWARE hive file
+reg load HKLM\WINX_SW "%~1" >nul
 if errorlevel 1 (
     echo Could not load the offline SOFTWARE hive.
     exit /b 1
@@ -507,7 +522,6 @@ if "!_certfail!"=="1" (
     echo Copying the certificate into the offline hive failed.
     exit /b 1
 )
-echo Certificate trusted in the offline Windows.
 exit /b 0
 
 :unload_hive
@@ -595,6 +609,84 @@ dism /Image:!TARGET!\ /Get-Drivers /Format:Table >"%LOGDIR%\drivers-after.txt" 2
 type "%LOGDIR%\drivers-after.txt"
 echo Driver list saved to %LOGDIR%\drivers-after.txt
 exit /b 0
+
+rem ============================================================================
+rem W  recovery image (WinRE): storage / input drivers and the certificate
+rem ============================================================================
+:s_winre
+if not "!WINRE!"=="1" (
+    echo WINRE is not 1 - recovery image step skipped.
+    exit /b 0
+)
+call :chk_target || exit /b 1
+set "_wim=!TARGET!\Windows\System32\Recovery\Winre.wim"
+if not exist "!TARGET!\Windows\System32\Recovery\" (
+    echo No Windows on !TARGET!. Apply the image first.
+    exit /b 1
+)
+attrib -s -h -r "!_wim!" >nul 2>&1
+if not exist "!_wim!" (
+    echo NOTE: this image has no Winre.wim, so there is no recovery menu to prepare.
+    call :log "winre: no Winre.wim"
+    exit /b 0
+)
+call :find_kit
+if errorlevel 1 (
+    echo No driver kit. Set KIT in the ini.
+    exit /b 1
+)
+if not "!SKIP_CERT!"=="1" (call :cert_prepare || exit /b 1)
+if not exist "!_wim!.winx-bak" (
+    copy /y "!_wim!" "!_wim!.winx-bak" >nul
+    if errorlevel 1 (
+        echo Could not back up Winre.wim. Nothing was changed.
+        exit /b 1
+    )
+)
+set "_mnt=!TARGET!\winx-winre-mount"
+set "_scr=!TARGET!\winx-winre-scratch"
+if not exist "!_mnt!\" mkdir "!_mnt!"
+if not exist "!_scr!\" mkdir "!_scr!"
+call :log "winre: mount !_wim!"
+dism /Mount-Image /ImageFile:"!_wim!" /Index:1 /MountDir:"!_mnt!" /ScratchDir:"!_scr!"
+if errorlevel 1 (
+    echo Could not mount Winre.wim.
+    call :log "winre: mount failed"
+    goto winre_clean_fail
+)
+set "_fu="
+if "!FORCE_UNSIGNED!"=="1" set "_fu=/ForceUnsigned"
+set "_sd=0"
+set "_wrfail=0"
+for %%N in (!WINRE_INFS!) do (
+    for /f "delims=" %%F in ('dir /b /s /a-d "!KIT!\%%N.inf" 2^>nul') do (
+        dism /Image:"!_mnt!" /Add-Driver /Driver:"%%F" /ScratchDir:"!_scr!" !_fu!
+        if errorlevel 1 (
+            set "_wrfail=1"
+        ) else (
+            if /i "%%N"=="nvtsdhc" set "_sd=1"
+        )
+    )
+)
+if "!_wrfail!"=="1" goto winre_discard
+if not "!SKIP_CERT!"=="1" (call :cert_into "!_mnt!\Windows\System32\config\SOFTWARE" || goto winre_discard)
+dism /Unmount-Image /MountDir:"!_mnt!" /Commit /ScratchDir:"!_scr!"
+if errorlevel 1 goto winre_discard
+rd /s /q "!_scr!" >nul 2>&1
+rd "!_mnt!" >nul 2>&1
+call :log "winre: done sd=!_sd!"
+if "!_sd!"=="0" echo WARNING: nvtsdhc.inf was not in the kit. The recovery menu may not see Windows on the SD card.
+echo Recovery image prepared. Backup: !_wim!.winx-bak
+exit /b 0
+
+:winre_discard
+echo Failed. Discarding the changes to Winre.wim.
+call :log "winre: discard"
+dism /Unmount-Image /MountDir:"!_mnt!" /Discard
+:winre_clean_fail
+rd /s /q "!_scr!" >nul 2>&1
+rd "!_mnt!" >nul 2>&1
+exit /b 1
 
 rem ============================================================================
 rem 8  boot storage services
@@ -703,6 +795,12 @@ if "!TESTSIGNING!"=="1" (
     if errorlevel 1 (
         echo bcdedit testsigning failed.
         exit /b 1
+    )
+    rem The recovery entry that Windows creates later inherits this, so WinRE loads the test drivers too.
+    bcdedit /store "!_bcd!" /set {bootloadersettings} testsigning on
+    if errorlevel 1 (
+        echo WARNING: could not set test signing for the recovery entry.
+        call :log "WARNING bootloadersettings testsigning failed"
     )
 )
 if defined _pfx (
@@ -824,6 +922,8 @@ set "_step=6 certificate"
 call :s_cert || goto run_fail
 set "_step=7 drivers"
 call :s_drivers || goto run_fail
+set "_step=W recovery image"
+call :s_winre || goto run_fail
 set "_step=8 services"
 call :s_services || goto run_fail
 set "_step=9 boot files"

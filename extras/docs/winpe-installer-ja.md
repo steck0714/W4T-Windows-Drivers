@@ -83,6 +83,12 @@ PC の管理者 PowerShell で:
 - winx の配置: `winx-install.ini` に `BOOT_PREFIX=switchroot\winx\windows` を書くと、bcdboot のあとに `EFI\Microsoft\Boot`（bootmgfw.efi と BCD）を `<BOOT_VOL>\switchroot\winx\windows\EFI\Microsoft\Boot` へコピーし、`SD_LOADER` を `<BOOT_VOL>\switchroot\winx\windows\EFI\BOOT\BOOTAA64.EFI` に置きます（UEFI は `...\EFI\BOOTAA64.EFI` も検出します）。コピーのみで、従来の `\EFI\Microsoft\Boot` は消しません。UEFI の起動メニュー（`SwitchBootEntries.c`）と Lite の直接起動（`LiteHomeBoot.c`）は、この配置を先に探します。実機未確認。
 - 全項目は `winx-install.sample.ini` のコメントにあります。
 
+### 回復メニュー (WinRE)
+
+手順 7 のあとにメニュー `W` を実行すると (`R` なら自動)、`Windows\System32\Recovery\Winre.wim` に SD・入力・ファンのドライバと証明書を入れます。元のファイルは `Winre.wim.winx-bak` に残ります。画面・音・ネットワークのドライバは入れません。
+手順 9 は `{bootloadersettings}` にもテスト署名を設定します。あとで Windows が作る回復用の起動項目は、この設定を引き継ぐ想定です。
+実機と WinPE での実行は未確認です。失敗したときは `winx-install.ini` に `WINRE=0` を指定すると、この手順を飛ばせます。
+
 ## メニューを使わず、全部手打ちする場合
 
 `W:` を空の Windows 区画、`D:` をイメージ、`K:\Stage6Kit` をキットとして、Stage 6 のコマンドをそのまま打てます（文字は環境に合わせて替える）。
