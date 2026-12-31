@@ -41,6 +41,8 @@ static VOID run(PVOID context)
             }
             if(!NT_SUCCESS(status))break;
         }
+        if(!pending && wait==STATUS_WAIT_0+1 && !w->Queue->Engine->PagingOnly)
+            TgGpuThermalPace(&w->Thermal,&w->Stop);
         if(pending || wait==STATUS_WAIT_0+1) {
             if(!pending && dvfs)TgGpuDvfsNoteServiceBegin(&w->Hardware->Dvfs);
             status=TgGpuServiceWorkQueue(w->Queue,&w->Hardware->Io,&w->Hardware->Power);
@@ -77,6 +79,7 @@ NTSTATUS TgGpuStartWorker(TG_GPU_WORKER *w,TG_GPU_WORK_QUEUE *q,TG_GPU_HARDWARE 
     KeReleaseSpinLock(&q->Lock,irql);
     if(!NT_SUCCESS(status))return status;
     w->Queue=q;w->Hardware=h;w->Failure=STATUS_SUCCESS;
+    w->Thermal=(TG_GPU_THERMAL){0};
     KeInitializeEvent(&w->Stop,NotificationEvent,FALSE);
     KeInitializeEvent(&w->PlatformSignal,NotificationEvent,FALSE);
     InitializeObjectAttributes(&attributes,NULL,OBJ_KERNEL_HANDLE,NULL,NULL);

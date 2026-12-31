@@ -120,7 +120,7 @@ static LONG InterlockedCompareExchange(volatile LONG *p,LONG exchange,LONG compa
 #define TG_GPU_COMMAND_SNAPSHOT_H
 #define TG_GPU_PLATFORM_IO_H
 #define TG_GPU_WINDOWS_HARDWARE_H
-typedef struct { BOOLEAN UserdBar1Ready; } TG_GPU_CONTEXT_ENGINE;
+typedef struct { BOOLEAN UserdBar1Ready,PagingOnly; } TG_GPU_CONTEXT_ENGINE;
 typedef struct { int unused; } TG_GPU_CONTEXT_WORK;
 typedef struct TG_GPU_COMMAND_SNAPSHOT TG_GPU_COMMAND_SNAPSHOT;
 typedef struct { PVOID Flink,Blink; } LIST_ENTRY;
@@ -177,9 +177,11 @@ NTSTATUS TgGpuServiceWorkQueue(TG_GPU_WORK_QUEUE *q,const struct tg_gpu_power_io
 static NTSTATUS TgGpuRequestEngineRecoveryAt(TG_GPU_CONTEXT_ENGINE *e,NTSTATUS status,int source,
     const DXGKARG_SUBMITCOMMANDVIRTUAL *a){(void)e;(void)status;assert(source==TgGpuRecoveryWorker&&!a);++recoveries;return STATUS_SUCCESS;}
 static void TgGpuStartFaultWork(TG_GPU_CONTEXT_ENGINE *e){assert(e);}
+static unsigned paced;
+void TgGpuThermalPace(TG_GPU_THERMAL *t,PKEVENT stop){(void)t;(void)stop;++paced;}
 #include "../windows/worker.c"
 
-static TG_GPU_CONTEXT_ENGINE engine={TRUE};static TG_GPU_HARDWARE hardware;
+static TG_GPU_CONTEXT_ENGINE engine={TRUE,FALSE};static TG_GPU_HARDWARE hardware;
 static TG_GPU_WORK_QUEUE queue;static TG_GPU_WORKER worker;
 static void setup(void) {
     assert(!worker.Thread);memset(&queue,0,sizeof(queue));memset(&worker,0,sizeof(worker));memset(&hardware,0,sizeof(hardware));

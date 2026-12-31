@@ -349,6 +349,9 @@ VOID SwFanEvtTimer(WDFTIMER Timer)
     UCHAR Local = 0, Remote = 0;
     NTSTATUS Status;
 
+    if (Dev->Sensor == NULL) {
+        SwFanTrace(L"OpenSensorStatus", (ULONG)SwFanOpenTarget(SwFanGetTimer(Timer)->Device, Dev->SensorId, &Dev->Sensor));
+    }
     SwFanWakeSensor(Dev);
     Status = SwFanReadReg(Dev->Sensor, TMP451_REMOTE, &Remote);
     if (NT_SUCCESS(Status)) {
@@ -588,10 +591,8 @@ NTSTATUS SwFanEvtSelfManagedIoInit(WDFDEVICE Device)
 
     Status = SwFanOpenTarget(Device, Dev->SensorId, &Dev->Sensor);
     SwFanTrace(L"OpenSensorStatus", (ULONG)Status);
-    if (!NT_SUCCESS(Status)) {
-        SwFanSetDuty(Dev, FAILSAFE_DUTY);
-        return Status;
-    }
+    /* A missing sensor must not fail the device: that would take the backlight
+     * control with it (code 10). The timer retries and applies the failsafe. */
     WdfWaitLockAcquire(Dev->FanLock, NULL);
     Dev->Duty = 76;                 /* what UEFI R366+ set */
     Dev->AutoDuty = 76;
@@ -614,7 +615,8 @@ NTSTATUS SwFanEvtSelfManagedIoInit(WDFDEVICE Device)
         SwFanTrace(L"TimerCreateStatus", (ULONG)Status);
         if (!NT_SUCCESS(Status)) {
             Dev->Timer = NULL;
-            return Status;
+            SwFanSetDuty(Dev, FAILSAFE_DUTY);    /* nothing will poll: keep cooling */
+            return STATUS_SUCCESS;
         }
         SwFanGetTimer(Dev->Timer)->Device = Device;
     }

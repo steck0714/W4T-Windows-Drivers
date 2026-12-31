@@ -9,11 +9,15 @@
   -Mode Watch     : print the driver counters and last touch every second (Ctrl+C to stop)
   -Mode Calibrate : touch the TOP-LEFT corner of the screen; sets CfgInvertX/Y and restarts the device
   -Mode Restart   : restart the device (re-reads the Cfg* values)
+  -Mode Set       : change -ReleaseMs / -HoldRadius / -MergeRadius / -BounceMs, then restart.
+                    Without any of them, show the current values.
   -Mode Remove    : remove the driver package
 
   Log: %SystemDrive%\SwitchWOA-Touch.txt
 #>
-param([Parameter(Mandatory = $true)][ValidateSet('Install', 'Status', 'Watch', 'Calibrate', 'Restart', 'Remove')][string]$Mode)
+param([Parameter(Mandatory = $true)][ValidateSet('Install', 'Status', 'Watch', 'Calibrate', 'Restart', 'Remove', 'Set')][string]$Mode,
+      [ValidateRange(0, 500)][int]$ReleaseMs, [ValidateRange(0, 200)][int]$HoldRadius,
+      [ValidateRange(0, 200)][int]$MergeRadius, [ValidateRange(0, 300)][int]$BounceMs)
 
 $ErrorActionPreference = 'Continue'
 # Windows PowerShell on Windows 10 ARM64 is x86: reach System32 via Sysnative.
@@ -106,6 +110,27 @@ switch ($Mode) {
     }
     Start-Sleep -Seconds 3
     Show-Status
+  }
+  'Set' {
+    Log ''
+    Log "=== Touch Set  $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
+    if (-not (Test-Path $Key)) { Log 'No Parameters key. Is the driver installed? (-Mode Status)'; break }
+    $changed = $false
+    foreach ($n in 'ReleaseMs', 'HoldRadius', 'MergeRadius', 'BounceMs') {
+      if ($PSBoundParameters.ContainsKey($n)) {
+        Set-ItemProperty $Key -Name "Cfg$n" -Value $PSBoundParameters[$n] -Type DWord
+        $changed = $true
+      }
+    }
+    $p = Get-ItemProperty $Key
+    foreach ($n in 'CfgReleaseMs', 'CfgHoldRadius', 'CfgMergeRadius', 'CfgBounceMs') {
+      Log ("{0} = {1}" -f $n, $(if ($null -ne $p.$n) { $p.$n } else { '(driver default)' }))
+    }
+    if ($changed) {
+      foreach ($d in Get-TouchDevice) {
+        (& $Pnputil /restart-device $d.PNPDeviceID 2>&1) | ForEach-Object { Log "  $_" }
+      }
+    }
   }
   'Remove' {
     $oem = & $Pnputil /enum-drivers 2>&1 | Out-String

@@ -3,12 +3,14 @@
 #define TG_GPU_WINDOWS_WORKER_H
 #include "work_queue.h"
 #include "hardware.h"
+#include "thermal.h"
 typedef struct _TG_GPU_WORKER {
     TG_GPU_WORK_QUEUE *Queue;
     TG_GPU_HARDWARE *Hardware;
     HANDLE Thread;
     KEVENT Stop, PlatformSignal;
     NTSTATUS Failure;
+    TG_GPU_THERMAL Thermal;
 } TG_GPU_WORKER;
 /* PASSIVE, serialized adapter lifetime. Queue/hardware/IO must remain alive
  * until Stop joins and closes the kernel handle. Faults pause admission and
