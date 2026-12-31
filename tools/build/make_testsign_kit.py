@@ -14,7 +14,7 @@ SRC = os.path.join(ROOT, "tools", "testsign")
 FILES = ["Install-TestSigning.cmd", "Stage0-SwitchSetup.ps1", "Set-SwitchTestSigning.ps1", "Update-SwitchDrivers.ps1",
          "SetButtons-LikeSwitch.cmd", "Set-JapaneseKeyboard.cmd",
          "Collect-SwitchLogs.cmd", "Collect-SwitchLogs.ps1",
-         "TegraGpu-Enable.cmd", "README-ja.md"]
+         "README-ja.md"]
 FORBIDDEN = {".pfx", ".p12", ".pvk", ".key", ".pem", ".snk"}
 
 
