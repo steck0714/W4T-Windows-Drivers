@@ -12,6 +12,8 @@
   2. install.esd is converted; install.wim is cut down to the ONE edition you pick (-Index), which keeps it small
   3. install.wim (that edition): dism /Add-Driver for every -Drivers folder, then the public .cer (-Cer) is put into the
      offline Trusted Root and Trusted Publishers stores (same method as add-cert-offline.ps1)
+     The WinRE image inside install.wim (Windows\System32\Recovery\Winre.wim) gets the storage / input drivers
+     (-WinreInfs) and the certificate too, so that the recovery menu works from the first install.
   4. boot.wim index 1 (WinPE) and 2 (Setup): the same drivers and certificate (skip with -SkipBootWim)
   5. oscdimg writes a UEFI-bootable ISO (-OutIso)
 
@@ -31,6 +33,8 @@
 .PARAMETER WorkDir     Scratch folder (needs about 3 times the ISO size free). Default: C:\WinxIso.
 .PARAMETER ForceUnsigned  dism /ForceUnsigned for the drivers (test builds).
 .PARAMETER SkipBootWim    Leave boot.wim alone.
+.PARAMETER SkipWinRE      Leave the recovery image (Winre.wim) alone.
+.PARAMETER WinreInfs      INF file names (without .inf) that go into the recovery image.
 .PARAMETER AdkRoot     Windows Kits ADK folder.
 
 .EXAMPLE
@@ -47,6 +51,8 @@ param(
     [string]$WorkDir = 'C:\WinxIso',
     [switch]$ForceUnsigned,
     [switch]$SkipBootWim,
+    [switch]$SkipWinRE,
+    [string[]]$WinreInfs = @('nvtsdhc', 'tegra210gpio', 'tegra210i2c', 'switchpwrbtn', 'switchtouch', 'switchjoy', 'switchfan', 'switchbattery', 'tegraxusb'),
     [string]$AdkRoot = "${env:ProgramFiles(x86)}\Windows Kits\10\Assessment and Deployment Kit"
 )
 
@@ -108,8 +114,45 @@ function Add-OfflineCert([string]$MountDir, [string]$CerPath) {
     }
 }
 
+# ---- the recovery image inside a mounted install.wim: storage / input drivers + certificate
+function Update-Winre([string]$OsMount) {
+    $re = Join-Path $OsMount 'Windows\System32\Recovery\Winre.wim'
+    if (-not (Test-Path -LiteralPath $re)) { Write-Warning 'This install.wim has no Winre.wim: there is no recovery menu to prepare.'; return }
+    $reMount = Join-Path $WorkDir 'mount-winre'
+    New-Item -ItemType Directory -Force $reMount | Out-Null
+    & attrib.exe -s -h -r $re
+    Write-Host "== recovery image (WinRE)"
+    $mounted = $false
+    try {
+        & dism.exe /Mount-Image /ImageFile:"$re" /Index:1 /MountDir:"$reMount"
+        Assert-Native 'dism /Mount-Image (WinRE)'
+        $mounted = $true
+        $infs = @(foreach ($d in $Drivers) { Get-ChildItem -LiteralPath $d -Recurse -Filter *.inf -File | Where-Object { $WinreInfs -contains $_.BaseName } })
+        foreach ($inf in $infs) {
+            Write-Host "   add driver $($inf.FullName)"
+            $a = @("/Image:$reMount", '/Add-Driver', "/Driver:$($inf.FullName)")
+            if ($ForceUnsigned) { $a += '/ForceUnsigned' }
+            & dism.exe @a
+            Assert-Native "dism /Add-Driver $($inf.Name) (WinRE)"
+        }
+        if ($Drivers.Count -and -not ($infs | Where-Object { $_.BaseName -eq 'nvtsdhc' })) {
+            Write-Warning 'nvtsdhc.inf was not found: the recovery menu may not see Windows on the SD card.'
+        }
+        if ($Cer) { Add-OfflineCert $reMount $Cer }
+        & dism.exe /Unmount-Image /MountDir:"$reMount" /Commit
+        Assert-Native 'dism /Unmount-Image /Commit (WinRE)'
+        $mounted = $false
+    }
+    finally {
+        if ($mounted) {
+            Write-Warning 'discarding the mount of Winre.wim'
+            & dism.exe /Unmount-Image /MountDir:"$reMount" /Discard
+        }
+    }
+}
+
 # ---- service one mounted image: drivers + certificate
-function Update-Image([string]$Wim, [int]$Idx, [string]$Label) {
+function Update-Image([string]$Wim, [int]$Idx, [string]$Label, [switch]$Recovery) {
     Write-Host "== $Label  ($Wim, index $Idx)"
     $mounted = $false
     try {
@@ -128,6 +171,7 @@ function Update-Image([string]$Wim, [int]$Idx, [string]$Label) {
             Write-Host "   third-party drivers in this image now: $n"
         }
         if ($Cer) { Add-OfflineCert $mount $Cer }
+        if ($Recovery) { Update-Winre $mount }
         & dism.exe /Unmount-Image /MountDir:"$mount" /Commit
         Assert-Native 'dism /Unmount-Image /Commit'
         $mounted = $false
@@ -184,7 +228,7 @@ Remove-Item $srcImage -Force
 Move-Item $newWim $wim -Force
 
 # ---- 3. install.wim, 4. boot.wim
-Update-Image $wim 1 'install.wim'
+Update-Image $wim 1 'install.wim' -Recovery:(-not $SkipWinRE)
 if (-not $SkipBootWim) {
     $boot = Join-Path $src 'boot.wim'
     if (-not (Test-Path $boot)) { throw 'sources\boot.wim not found.' }
