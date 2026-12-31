@@ -1,4 +1,4 @@
 All driver binaries and catalogs under build/ are signed with ONE certificate.
 subject:    CN=SwitchWOA Test Driver Signing
-thumbprint: 305A891E359402B10EE453141F8E337008E98D30
+thumbprint: F8243619FCC3DAFC574B4C795D7FE7B013D1227E
 source:     new self-signed certificate of this run (install the .cer again after each build)
