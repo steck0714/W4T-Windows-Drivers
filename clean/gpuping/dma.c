@@ -8,7 +8,11 @@
  * fw_load path without an instance block; nvgpu clears it before PMU boot too).
  * 0.9.13 on the console: same hang, the transfer never went idle. 0.9.14 first enables XBAR / PFB / HUB in
  * PMC_ELPG_ENABLE, as nvgpu gm20b_mc_fb_reset() does before any GPU memory use. Not run on a console yet.
- * 0.9.15 logs a read-only snapshot when a transfer never goes idle. Not run on a console yet. */
+ * 0.9.15 logs a read-only snapshot when a transfer never goes idle.
+ * 0.9.16: PMC_ENABLE on the console is 0xC0012020, so XBAR / L2 / PFB / HUB were all off. Turn them on (the four units
+ * nvgpu and SwitchGpu treat as the memory path) and enumerate the priv ring again. Also: refuse if the MC translates the
+ * GPU through the SMMU, give the FB flush its own page, and block the GPU at the MC before reset if a transfer hangs.
+ * Not run on a console yet. */
 #include "gpuping.h"
 
 #define BAR0        0x57000000u
@@ -21,6 +25,13 @@
 #define WINDOW_NCOH (3u << 24)
 #define PMU         (BAR0 + 0x10a000u)
 #define MC_INT      0x70019000u
+#define PMC_MEM     0x2010000cu               /* PMC_ENABLE: XBAR 2, L2 3, PFB 20, HUB 29 (nvgpu hw_mc_gm20b.h) */
+#define FB_FLUSH    (BAR0 + 0x070000u)
+#define FLUSH_ADDR  (BAR0 + 0x100c10u)        /* sysmem flush page >> 8 (nvgpu gm20b_fb_init_hw) */
+#define MC_HOTCTL   0x70019970u
+#define MC_HOTSTAT  0x70019974u
+#define MC_HOT_GPU  (1u << 2)
+#define MC_GPU_ASID 0x70019aacu               /* bit 31: GPU goes through the SMMU */
 #define SAY(s, v)   io->log(io->ctx, (s), (v))
 #define RD(a)       io->read32(io->ctx, (a))
 #define WR(a, v)    io->write32(io->ctx, (a), (v))
@@ -30,6 +41,7 @@
 #define PD_OFF      0x1000u
 #define SRC_OFF     0x2000u
 #define DST_OFF     0x3000u
+#define FLUSH_OFF   0x4000u
 #define DMEM_IN     0x100u
 #define DMEM_OUT    0x200u
 #define WORDS       64u                       /* 256 bytes */
@@ -115,13 +127,13 @@ static int transfer(const gp_io *io, uint64_t mem, uint32_t dmem_off, uint32_t c
     return (st & 2u) != 0;
 }
 
-static void on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
+static int on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
 {
     uint64_t base = (addr + PD_OFF) | 3u;      /* page directory, non-coherent; never walked for physical DMA */
     uint64_t limit = 0xffffffffffull;
     uint32_t i, match, n;
 
-    for (i = 0; i < 0x4000u / 4; i++) p[i] = 0;
+    for (i = 0; i < 0x5000u / 4; i++) p[i] = 0;
     p[0x200 / 4] = (uint32_t)base;
     p[0x204 / 4] = (uint32_t)(base >> 32);
     p[0x208 / 4] = (uint32_t)limit;
@@ -130,7 +142,7 @@ static void on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
     io->sync(io->ctx, p);
 
     for (n = 0; n < 1000 && (RD(PMU + 0x10c) & 6u); n++) io->delay_us(io->ctx, 10);
-    if (n == 1000) { SAY("dma: memory scrubbing did not finish", RD(PMU + 0x10c)); return; }
+    if (n == 1000) { SAY("dma: memory scrubbing did not finish", RD(PMU + 0x10c)); return 0; }
     dmem_write(io, DMEM_IN, 0);
     dmem_write(io, DMEM_OUT, 0xe5b00000u);
 
@@ -141,10 +153,10 @@ static void on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
     WR(PMU + 0x090, RD(PMU + 0x090) | 0x00010000u);
     SAY("dma: binding instance block", (1u << 30) | (3u << 28) | (uint32_t)(addr >> 12));
     WR(PMU + 0x480, (1u << 30) | (3u << 28) | (uint32_t)(addr >> 12));
-    if (!bind_wait(io, 5)) { SAY("dma: bind not acknowledged, no transfer", RD(PMU + 0x0dc)); return; }
+    if (!bind_wait(io, 5)) { SAY("dma: bind not acknowledged, no transfer", RD(PMU + 0x0dc)); return 0; }
     WR(PMU + 0x004, 0x00000008u);
     WR(PMU + 0x058, RD(PMU + 0x058) | 2u);
-    if (!bind_wait(io, 0)) { SAY("dma: bind did not finish, no transfer", RD(PMU + 0x0dc)); return; }
+    if (!bind_wait(io, 0)) { SAY("dma: bind did not finish, no transfer", RD(PMU + 0x0dc)); return 0; }
     SAY("dma: instance block bound", RD(PMU + 0x480));
 
     SAY("dma: DMACTL before", RD(PMU + 0x10c));
@@ -153,26 +165,42 @@ static void on_page(const gp_io *io, volatile uint32_t *p, uint64_t addr)
     SAY("dma: DMACTL after", RD(PMU + 0x10c));
     SAY("dma: FBIF CTL", RD(PMU + 0xe24));
 
-    if (!transfer(io, addr + SRC_OFF, DMEM_IN, CMD_256 | CMD_NCOH)) { SAY("dma: transfer did not finish", 0); return; }
+    if (!transfer(io, addr + SRC_OFF, DMEM_IN, CMD_256 | CMD_NCOH)) { SAY("dma: transfer did not finish", 0); return 1; }
     match = dmem_match(io, DMEM_IN, 0xd3a10000u);
     SAY("dma: RAM -> DMEM words matching (of 64)", match);
-    if (match != WORDS) return;
+    if (match != WORDS) return 0;
 
     for (i = 0; i < WORDS; i++) p[DST_OFF / 4 + i] = 0;
     io->sync(io->ctx, p);
-    if (!transfer(io, addr + DST_OFF, DMEM_OUT, CMD_256 | CMD_NCOH | CMD_WRITE)) { SAY("dma: transfer did not finish", 0); return; }
+    if (!transfer(io, addr + DST_OFF, DMEM_OUT, CMD_256 | CMD_NCOH | CMD_WRITE)) { SAY("dma: transfer did not finish", 0); return 1; }
+    WR(FB_FLUSH, 1);
+    for (n = 0; n < 100 && (RD(FB_FLUSH) & 3u); n++) io->delay_us(io->ctx, 10);
+    SAY("dma: FB flush", RD(FB_FLUSH));
     io->delay_us(io->ctx, 1000);
     io->sync(io->ctx, p);
     for (i = 0, match = 0; i < WORDS; i++) if (p[DST_OFF / 4 + i] == (0xe5b00000u | i)) match++;
     SAY("dma: DMEM -> RAM words matching (of 64)", match);
+    return 0;
+}
+
+/* A hung request must not reach RAM later: hold the GPU off at the memory controller (nvgpu / SwitchGpu flush). */
+static void mc_block(const gp_io *io, uint32_t ctl0)
+{
+    uint32_t n;
+    WR(MC_HOTCTL, ctl0 | MC_HOT_GPU);
+    for (n = 0; n < 500 && !(RD(MC_HOTSTAT) & MC_HOT_GPU); n++) io->delay_us(io->ctx, 10);
+    SAY("dma: MC flush status", RD(MC_HOTSTAT));
 }
 
 void gp_dma_test(const gp_io *io)
 {
     uint32_t enable0 = RD(PMC_ENABLE), window0 = RD(BAR0_WINDOW), elpg0 = RD(PMC_ELPG);
-    int n;
+    uint32_t asid = RD(MC_GPU_ASID), hot0 = RD(MC_HOTCTL), flush0, on;
+    int n, stuck = 0;
 
     SAY("dma: ELPG_ENABLE before", elpg0);
+    SAY("dma: MC SMMU GPU ASID", asid);
+    if (asid & 0x80000000u) { SAY("dma: GPU is translated by the SMMU, physical DMA refused", asid); return; }
 
     for (n = 0; n < io->npages && io->sync; n++) {
         uint64_t addr = io->pages[n].addr;
@@ -183,12 +211,23 @@ void gp_dma_test(const gp_io *io)
         WR(PMC_ELPG, elpg0 | ELPG_FB);
         SAY("dma: ELPG_ENABLE with XBAR/PFB/HUB", RD(PMC_ELPG));
         io->delay_us(io->ctx, 100);
-        WR(PMC_ENABLE, enable0 | PMC_PMU);
+        SAY("dma: enabling memory units", enable0 | PMC_MEM);
+        WR(PMC_ENABLE, enable0 | PMC_MEM);
+        io->delay_us(io->ctx, 100);
+        on = RD(PMC_ENABLE);
+        SAY("dma: PMC_ENABLE with XBAR/L2/PFB/HUB", on);
+        gp_privring_init(io);                               /* the ring has to see the new units */
+        flush0 = RD(FLUSH_ADDR);
+        SAY("dma: sysmem flush address before", flush0);
+        if ((flush0 >> 16) != 0xbadfu) WR(FLUSH_ADDR, (uint32_t)((addr + FLUSH_OFF) >> 8));
+        WR(PMC_ENABLE, on | PMC_PMU);
         io->delay_us(io->ctx, 100);
         if ((RD(PMU + 0x108) >> 16) == 0xbadfu) SAY("dma: falcon registers not readable", RD(PMU + 0x108));
-        else on_page(io, io->pages[n].p, addr);
-        WR(PMC_ENABLE, enable0 & ~PMC_PMU);                /* reset the engine before the page is freed */
+        else stuck = on_page(io, io->pages[n].p, addr);
+        if (stuck) mc_block(io, hot0);
+        WR(PMC_ENABLE, on & ~PMC_PMU);                      /* reset the engine before the page is freed */
         io->delay_us(io->ctx, 100);
+        if ((flush0 >> 16) != 0xbadfu) WR(FLUSH_ADDR, flush0);
         break;
     }
     if (n >= io->npages || !io->sync) SAY("dma: no page the GPU can read, nothing tried", (uint32_t)io->npages);
@@ -197,5 +236,6 @@ void gp_dma_test(const gp_io *io)
     SAY("dma: PMC_ENABLE restored", RD(PMC_ENABLE));
     WR(PMC_ELPG, elpg0);
     SAY("dma: ELPG_ENABLE restored", RD(PMC_ELPG));
+    if (stuck) WR(MC_HOTCTL, hot0);
     SAY("dma: MC INTSTATUS after", RD(MC_INT));
 }

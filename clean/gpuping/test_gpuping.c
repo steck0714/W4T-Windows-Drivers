@@ -28,7 +28,14 @@ typedef struct {
     uint32_t elpg;                         /* PMC_ELPG_ENABLE */
 } model;
 
-static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x1000], pram_blind[0x410];
+static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x1400], pram_blind[0x410];
+/* Simulator knobs. What GM20B really needs for Falcon DMA is unknown, so each hypothesis is one setting. */
+#define NEED_ELPG  1u     /* ELPG_ENABLE XBAR/PFB/HUB (the 0.9.14 guess) */
+#define NEED_UNITS 2u     /* PMC_ENABLE XBAR/L2/PFB/HUB */
+#define NEED_RING  4u     /* priv ring enumerated after the units came on */
+#define NEED_NEVER 8u     /* something we have not thought of */
+static struct { uint32_t need, asid, flush, hot, no_stick; int ring_ok, blocked_at_reset, hung; } sim = { NEED_ELPG | NEED_UNITS | NEED_RING, 0, 0, 0, 0, 0, 0, 0 };
+static void sim_reset(uint32_t need) { memset(&sim, 0, sizeof(sim)); sim.need = need; }
 static const gp_page pram[] = { { pram_page, 0x92000000u }, { pram_blind, 0x93000000u } };
 static void sync_page(void *c, volatile uint32_t *p) { (void)c; (void)p; }
 static uint64_t arm_ticks;
@@ -54,7 +61,9 @@ static uint32_t rd(void *c, uint32_t a)
     case 0x6000628c: return m->rst_x;
     case 0x6000667c: return m->pllp;
     case 0x7000e6d4: return m->clamp;
-    case 0x70019970: case 0x70019974: return 0;
+    case 0x70019970: return sim.hot;
+    case 0x70019974: return sim.hot & 4u;
+    case 0x70019aac: return sim.asid;
     case 0x7000e438: return m->pg;
     case 0x60006004: return m->rst_l;
     case 0x60006008: return m->rst_h;
@@ -90,6 +99,8 @@ static uint32_t rd(void *c, uint32_t a)
         a -= 0x57000000;
         if (a == 0x200) return m->pmc_en;
         if (a == 0x20c) return m->elpg;
+        if (a == 0x100c10) return (m->pmc_en & (1u << 20)) ? sim.flush : 0xbadf1100u;
+        if (a == 0x70000) return 0;
         if (a == 0x1700) return m->window;
         if (a >= 0x700000 && a < 0x701040 && !m->blind && (m->window == 0x03009200u || m->window == 0x02009200u)) return pram_page[(a - 0x700000) / 4];
         if (a >= 0x700000 && a < 0x701040 && m->window == 0x03009000u) { m->pramin_hits++; return test_page[(a - 0x700000) / 4]; }
@@ -141,6 +152,9 @@ static void wr(void *c, uint32_t a, uint32_t v)
 {
     if (a == 0x70019000) { model *mm = c; mm->writes++; mm->mc_int &= ~v; mm->mc_clears++; return; }
     model *m = c;
+    if (a == 0x70019970) { sim.hot = v; return; }
+    if (a == 0x57100c10) { sim.flush = v; return; }
+    if (a == 0x57070000) return;
     if (a == 0x7000e6d4 && !(v & 1) && !powered(m)) m->forbidden++;   /* unclamp with the rail off */
     if (dropped(m)) return;
     if ((a >= 0x57409000 && a < 0x5740a000) || (a >= 0x5741a000 && a < 0x5741b000)) {
@@ -156,7 +170,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     switch (a) {
     case 0x57137250: case 0x57122354: case 0x57128328: case 0x57124320: return;
     case 0x5712004c: assert(v == 0x4); return;
-    case 0x57122204: assert(v == 0x2); m->ring = 1; return;
+    case 0x57122204: assert(v == 0x2); m->ring = 1; sim.ring_ok = (m->pmc_en & 0x2010000cu) == 0x2010000cu; return;
     }
     switch (a) {
     case 0x60006284: m->clk_x |= v; break;
@@ -165,7 +179,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x60006294: if (!(m->clk_x & v)) m->gated_release = 1; m->rst_x &= ~v; break;
     case 0x6000667c: m->pllp = v; break;
     case 0x7000e6d4: m->clamp = v; break;
-    case 0x57000200: if (!(v & (1u << 13))) { m->bind = 0; m->bound = 0; m->itfen = 0; m->ctx_free = 0; m->phys_ok = 0; m->stuck = 0; } m->pmc_en = v; break;
+    case 0x57000200: v &= ~sim.no_stick; if (!(v & (1u << 13))) { if (sim.hung && (sim.hot & 4u)) sim.blocked_at_reset = 1; m->bind = 0; m->bound = 0; m->itfen = 0; m->ctx_free = 0; m->phys_ok = 0; m->stuck = 0; } m->pmc_en = v; break;
     case 0x5710a048: m->itfen = v; break;
     case 0x5700020c: m->elpg = v; break;
     case 0x5710a004: case 0x5710a090: case 0x5710a200: case 0x5710ae00: case 0x5710ae04: case 0x5710ae08:
@@ -181,7 +195,10 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x5710a118: {
         uint32_t off = (m->trf_base << 8) - 0x92000000u, k;
         assert(m->bound && (v & 0x700u) == 0x600u && (v >> 12) == 4u && off + 256 <= sizeof(pram_page));
-        if (!m->ctx_free || (m->elpg & 0x20100004u) != 0x20100004u) { m->stuck = 1; break; }   /* as seen on the console; FB units assumed needed */
+        if (!m->ctx_free || (sim.need & NEED_NEVER) ||
+            ((sim.need & NEED_ELPG) && (m->elpg & 0x20100004u) != 0x20100004u) ||
+            ((sim.need & NEED_UNITS) && (m->pmc_en & 0x2010000cu) != 0x2010000cu) ||
+            ((sim.need & NEED_RING) && !sim.ring_ok)) { m->stuck = 1; sim.hung = 1; break; }
         for (k = 0; k < 64; k++) {
             if (v & 0x20u) pram_page[off / 4 + k] = m->dmem[m->trf_moff / 4 + k];
             else m->dmem[m->trf_moff / 4 + k] = pram_page[off / 4 + k];
@@ -389,6 +406,29 @@ int main(void)
     assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && !m.itfen && m.window == 0x123u && same_state(&m)); n++;
     m = initial; m.stuck = 1;                            /* transfer never idle: snapshot is read-only, state restored */
     assert(run(&m, GP_DMA, &b) == GP_OK && m.pmc_en == initial.pmc_en && m.elpg == initial.elpg && same_state(&m) && !m.forbidden); n++;
+    /* dma under every hypothesis, plus units that refuse to turn on: whatever happens, everything is put back,
+     * RAM outside our page is untouched and a hung request is blocked at the MC before the engine is reset */
+    {
+        static const uint32_t stick[] = { 0, 1u << 2, 1u << 3, 1u << 20, 1u << 29 };
+        uint32_t need, k;
+        for (need = 0; need < 16; need++) for (k = 0; k < 5; k++) {
+            int ok;
+            m = initial; m.window = 0x123u; sim_reset(need); sim.no_stick = stick[k]; sim.flush = 0x1234u;
+            memset((void *)pram_page, 0, sizeof(pram_page)); memset((void *)pram_blind, 0, sizeof(pram_blind));
+            assert(run(&m, GP_DMA, &b) == GP_OK && !m.forbidden && same_state(&m));
+            assert(m.pmc_en == initial.pmc_en && m.elpg == initial.elpg && m.window == 0x123u && sim.hot == 0);
+            assert(sim.hung ? sim.blocked_at_reset : 1);
+            ok = !(need & NEED_NEVER) && !((need & (NEED_UNITS | NEED_RING)) && stick[k]);
+            assert(m.xfers == (ok ? 2 : 0));
+            for (i = 0; i < 0x1000; i++) assert(pram_blind[i < 0x410 ? i : 0] == 0);
+            if (!stick[k]) assert(sim.flush == 0x1234u);
+            n++;
+        }
+        sim_reset(NEED_ELPG | NEED_UNITS | NEED_RING);
+        m = initial; sim.asid = 0x80000000u;                  /* SMMU on: nothing but the ring init, no transfer */
+        assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && !m.itfen && same_state(&m) && m.pmc_en == initial.pmc_en); n++;
+        sim_reset(NEED_ELPG | NEED_UNITS | NEED_RING);
+    }
     printf("gpuping host test: %d cases PASS (%d hardware writes on the falcon success path)\n", n, total);
     return 0;
 }

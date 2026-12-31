@@ -310,3 +310,11 @@ PMU Falcon は、過去の `falcon` / `dump` の実機ログですでに読め�
 - 0.9.14 の推定には反証もあります。12/26 の `pramin` では XBAR / PFB / HUB を立てずに、CPU の BAR0 窓経由で GPU がシステム RAM を読み書きできました(16/16)。Falcon からの経路にも当てはまるかは分かりません。
 - 0.9.14 の手順はそのままで、転送が idle にならない時だけ `dma: stuck, …` の行(読み取りのみ)を足しました。`dma: ELPG_ENABLE before` の値も確認してください。最初から `0x20100004` が立っていれば、この推定は外れです。
 - 確認はホストテストと CI のみです。
+
+## GpuPing 0.9.16: メモリ経路の 4 ユニットを有効にする(実機は未実行)
+- 実機の `PMC_ENABLE` は `0xC0012020` で、XBAR(bit 2)・L2(bit 3)・PFB(bit 20)・HUB(bit 29)がすべて無効でした。`dma` が有効にしていたのは PMU だけです。転送が終わらず MC にも何も届かない原因の有力候補です(推定)。
+- SwitchGpu(hayato41200)の `switchgpu.c` は、この 4 つをメモリ経路のユニットと記し、priv ring なしでは Falcon DMA が終わらなかったと記録しています。nouveau は初期化時に `PMC_ENABLE` へ全ビットを書きます。
+- `dma` は 4 ユニットを有効化 → priv ring を再初期化 → FB flush 用のページを指定 → 転送、の順にしました。
+- あわせて追加: SMMU が GPU を変換している場合は中止、DMEM→RAM の後に FB flush、転送が固まった場合は MC で GPU を止めてからリセット。
+- 模擬 GPU は「DMA に何が必要か」を 16 通りに切り替え、さらにユニットが有効にならない場合も試します(ホストテスト 147 件 PASS)。AArch64 ビルドと QEMU 起動テストも PASS。**模擬の結果は実機で直ることの証明ではありません。**
+- 実機で見る行: `dma: PMC_ENABLE with XBAR/L2/PFB/HUB`(`0xE011202C` 前後になるか)、`dma: DMATRFCMD after`、`dma: RAM -> DMEM words matching`。
