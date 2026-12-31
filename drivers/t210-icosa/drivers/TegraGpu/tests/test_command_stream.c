@@ -997,7 +997,7 @@ static void test_pipeline_statistics_stream(void)
         IMMD(0, NVB197_SET_MME_SHADOW_SCRATCH(3), 0),
         IMMD(0, NVB197_SET_MME_SHADOW_SCRATCH(4), 0),
         ONEINCR(0, NVB197_CALL_MME_MACRO(NVK_MME_SET_STATISTICS_COUNTERS), 2), 1, 0x4,
-        ONEINCR(0, NVB197_CALL_MME_MACRO(NVK_MME_ADD_CS_INVOCATIONS), 2), 0, 8,
+        ONEINCR(0, NVB197_CALL_MME_MACRO(NVK_MME_ADD_CS_INVOCATIONS), 4), 2, 2, 2, 1,
         INCR(0, NVB197_SET_REPORT_SEMAPHORE_A, 4), 1, 0x40100, 0, stat_report,
         ONEINCR(0, NVB197_CALL_MME_MACRO(NVK_MME_WRITE_CS_INVOCATIONS), 2), 1, 0x40110,
         IMMD(0, NVB197_FLUSH_PENDING_WRITES, 0),
@@ -1009,7 +1009,7 @@ static void test_pipeline_statistics_stream(void)
     assert(info.requires_mme && info.va_end == 0x100040118);
 
     /* Unaligned CS report address must fail. */
-    stream[16] = 0x40112;
+    stream[18] = 0x40112;
     assert(!tg_gpu_inspect_command_stream(stream, sizeof(stream), &va, &info));
 }
 
