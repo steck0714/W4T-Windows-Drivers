@@ -146,6 +146,47 @@ static NTSTATUS terminal_shutdown(TG_GPU_ADAPTER *a)
     }
     return status;
 }
+static NTSTATUS quiesce_native(TG_GPU_ADAPTER *a)
+{
+    KIRQL q_irql,e_irql;
+    if(a->Quiesced)return STATUS_SUCCESS;
+    if(!a->QueueReady || a->Queue.Engine!=&a->Engine)return STATUS_NOT_SUPPORTED;
+    NTSTATUS status=TgGpuDockStop(a);
+    if(status!=STATUS_SUCCESS)return status;
+    status=TgGpuWaitForGate(&a->Queue.DispatchGate,NULL);
+    if(status==STATUS_SUCCESS) {
+        KeAcquireSpinLock(&a->Queue.Lock,&q_irql);
+        KeAcquireSpinLock(&a->Engine.Lock,&e_irql);
+        if(a->Queue.Paused || a->Queue.Servicing || a->Queue.Current.Engine!=NULL ||
+           !IsListEmpty(&a->Queue.Pending) || a->Engine.Active!=NULL ||
+           a->Engine.Notification!=NULL || a->Engine.Channel.referenced ||
+           TgGpuIsFaultLatched(&a->Engine.FaultIsr) || a->Engine.RecoveryPending ||
+           !NT_SUCCESS(a->Queue.Failure)) {
+            status=STATUS_DEVICE_BUSY;
+        } else {
+            a->Queue.Paused=TRUE;a->Quiesced=TRUE;
+        }
+        KeReleaseSpinLock(&a->Engine.Lock,e_irql);
+        KeReleaseSpinLock(&a->Queue.Lock,q_irql);
+        (VOID)KeReleaseMutex(&a->Queue.DispatchGate,FALSE);
+    } else {
+        status=STATUS_DEVICE_BUSY;
+    }
+    if(status!=STATUS_SUCCESS && a->Panel.ChildReported && a->Resources.DockAvailable)
+        (VOID)TgGpuDockStart(a);
+    return status;
+}
+static NTSTATUS resume_native(TG_GPU_ADAPTER *a)
+{
+    KIRQL q_irql;
+    a->Quiesced=FALSE;
+    if(a->State!=TgGpuAdapterReady || !a->QueueReady)return STATUS_SUCCESS;
+    KeAcquireSpinLock(&a->Queue.Lock,&q_irql);
+    if(NT_SUCCESS(a->Queue.Failure))a->Queue.Paused=FALSE;
+    KeReleaseSpinLock(&a->Queue.Lock,q_irql);
+    if(a->Panel.ChildReported && a->Resources.DockAvailable)(VOID)TgGpuDockStart(a);
+    return STATUS_SUCCESS;
+}
 NTSTATUS TgGpuSetAdapterPowerState(TG_GPU_ADAPTER *a,ULONG uid,
     DEVICE_POWER_STATE state,POWER_ACTION action)
 {
@@ -154,6 +195,7 @@ NTSTATUS TgGpuSetAdapterPowerState(TG_GPU_ADAPTER *a,ULONG uid,
     if(uid!=DISPLAY_ADAPTER_HW_ID || !a->EngineReady)return STATUS_SUCCESS;
     if(state==PowerDeviceD0) {
         if(a->ShutdownFinal)return STATUS_INVALID_DEVICE_STATE;
+        if(a->Quiesced)return resume_native(a);
         return a->State==TgGpuAdapterSuspended ? TgGpuRestartAdapterHardware(a) : STATUS_SUCCESS;
     }
     if(state>PowerDeviceD0 && terminal_power_action(action) &&
@@ -163,7 +205,9 @@ NTSTATUS TgGpuSetAdapterPowerState(TG_GPU_ADAPTER *a,ULONG uid,
         return a->Hardware.Isolated?STATUS_SUCCESS:STATUS_INVALID_DEVICE_STATE;
     if(a->State!=TgGpuAdapterReady && a->State!=TgGpuAdapterSuspended)return STATUS_SUCCESS;
     if(a->State==TgGpuAdapterSuspended && a->Hardware.Isolated)return STATUS_SUCCESS;
-    if(!a->Engine.PagingOnly)return STATUS_NOT_SUPPORTED;
+    if(!a->Engine.PagingOnly)
+        return action==PowerActionNone || action==PowerActionSleep ?
+            quiesce_native(a) : STATUS_NOT_SUPPORTED;
     NTSTATUS status=TgNvdecAdapterStop(a);
     if(status!=STATUS_SUCCESS)return status;
 

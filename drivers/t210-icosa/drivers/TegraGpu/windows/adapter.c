@@ -123,7 +123,7 @@ NTSTATUS APIENTRY TgGpuDdiStartDevice(PVOID context,DXGK_START_INFO *start,
     TgGpuCopyDxgkInterface(&a->Engine.Dxgk,dxgk,bytes);
     status=TgGpuAcquireResources(&a->Engine.Dxgk,&a->Resources);
     if(!NT_SUCCESS(status))goto fail;
-    if(!a->Resources.LicMapping) {status=STATUS_DEVICE_CONFIGURATION_ERROR;goto fail;}
+    if(!a->Resources.LicMapping) {a->Resources.FailureLine=1;status=STATUS_DEVICE_CONFIGURATION_ERROR;goto fail;}
     status=TgGpuCreateTableSegment(&a->Engine.Dxgk,TG_GPU_EXPLICIT_TABLE_SEGMENT,
                                    TG_GPU_ADAPTER_TABLE_BYTES,&a->Tables);
     if(!NT_SUCCESS(status))goto fail;

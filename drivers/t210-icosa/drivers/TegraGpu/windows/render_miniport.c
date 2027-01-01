@@ -156,6 +156,7 @@ static NTSTATUS start_device(PVOID context,DXGK_START_INFO *start,
 #endif
     NTSTATUS status=TgGpuDdiStartDevice(context,start,dxgk,sources,children);
     record_status(L"ResourceStatus",status);
+    record_status(L"ResourceFailureLine",(NTSTATUS)a->Resources.FailureLine);
     TgGpuRecordStartup(a,TgGpuStartupResources,status);
     if (!NT_SUCCESS(status)) return status;
 

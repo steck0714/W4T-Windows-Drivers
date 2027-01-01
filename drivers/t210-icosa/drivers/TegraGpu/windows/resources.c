@@ -200,6 +200,8 @@ TgGpuReleaseResources(const DXGKRNL_INTERFACE *Dxgk,
     return result;
 }
 
+#define TG_BAD_RESOURCES (Resources->FailureLine=__LINE__,STATUS_DEVICE_CONFIGURATION_ERROR)
+
 NTSTATUS
 TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                       TG_GPU_RESOURCES *Resources)
@@ -233,7 +235,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
     /* GPU0 supplies render and narrow power resources. The optional POST
      * aperture is validated here. Mapping it requires display ownership. */
     if (!info.TranslatedResourceList || info.TranslatedResourceList->Count != 1)
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+        return TG_BAD_RESOURCES;
     list = &info.TranslatedResourceList->List[0].PartialResourceList;
     for (i = 0; i < list->Count; ++i) {
         const CM_PARTIAL_RESOURCE_DESCRIPTOR *resource = &list->PartialDescriptors[i];
@@ -249,7 +251,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                     (DockRanges[dock].Writable?0:CM_RESOURCE_MEMORY_READ_ONLY));
                 if(!valid){
                     dockInvalid=TRUE;
-                    if(dock<TgDockCarY)return STATUS_DEVICE_CONFIGURATION_ERROR;
+                    if(dock<TgDockCarY)return TG_BAD_RESOURCES;
                 }else{
                     Resources->DockMemory[dock]=*resource;Resources->DockMask|=1u<<dock;
                 }
@@ -261,7 +263,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                 if(odm4 || resource->ShareDisposition!=CmResourceShareDeviceExclusive ||
                    resource->u.Memory.Length!=T210_GPU_ODM4_SIZE ||
                    (resource->Flags&(CM_RESOURCE_MEMORY_READ_ONLY|CM_RESOURCE_MEMORY_WRITE_ONLY))!=
-                        CM_RESOURCE_MEMORY_READ_ONLY)return STATUS_DEVICE_CONFIGURATION_ERROR;
+                        CM_RESOURCE_MEMORY_READ_ONLY)return TG_BAD_RESOURCES;
                 odm4=resource;
                 continue;
             }
@@ -289,7 +291,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                     resource->u.Memory.Length != T210_GPU_SPEEDO_REV_SIZE ||
                     resource->ShareDisposition != CmResourceShareDeviceExclusive ||
                     (resource->Flags & (CM_RESOURCE_MEMORY_READ_ONLY | CM_RESOURCE_MEMORY_WRITE_ONLY)) != CM_RESOURCE_MEMORY_READ_ONLY)
-                    return STATUS_DEVICE_CONFIGURATION_ERROR;
+                    return TG_BAD_RESOURCES;
                 Resources->SpeedoRevision = *resource;
                 continue;
             }
@@ -297,7 +299,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                 if (display || resource->u.Memory.Length != T210_GPU_DC_SIZE ||
                     resource->ShareDisposition != CmResourceShareDeviceExclusive ||
                     (resource->Flags & CM_RESOURCE_MEMORY_WRITE_ONLY))
-                    return STATUS_DEVICE_CONFIGURATION_ERROR;
+                    return TG_BAD_RESOURCES;
                 display = resource;
                 continue;
             }
@@ -307,14 +309,14 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                     resource->ShareDisposition != CmResourceShareDeviceExclusive ||
                     (resource->Flags & (CM_RESOURCE_MEMORY_READ_ONLY |
                                         CM_RESOURCE_MEMORY_WRITE_ONLY)) != 0)
-                    return STATUS_DEVICE_CONFIGURATION_ERROR;
+                    return TG_BAD_RESOURCES;
                 hasPostFramebuffer = TRUE;
                 continue;
             }
             if(resource->u.Memory.Start.QuadPart==T210_GPU_LIC_BASE) {
                 if(resource->u.Memory.Length!=T210_GPU_LIC_SIZE ||
                    resource->ShareDisposition!=CmResourceShareDeviceExclusive || Resources->Lic.Type)
-                    return STATUS_DEVICE_CONFIGURATION_ERROR;
+                    return TG_BAD_RESOURCES;
                 Resources->Lic=*resource;
                 continue;
             }
@@ -326,14 +328,14 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
                 resource->u.Memory.Length != TgGpuSizes[aperture] ||
                 (memoryMask & (1u << aperture)) != 0 ||
                 resource->ShareDisposition != CmResourceShareDeviceExclusive)
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
+                return TG_BAD_RESOURCES;
             Resources->Memory[aperture] = *resource;
             memoryMask |= 1u << aperture;
         } else if (resource->Type == CmResourceTypeConnection) {
             if (resource->u.Connection.Class != CM_RESOURCE_CONNECTION_CLASS_SERIAL ||
                 resource->u.Connection.Type != CM_RESOURCE_CONNECTION_TYPE_SERIAL_I2C ||
                 Resources->ConnectionCount == 2)
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
+                return TG_BAD_RESOURCES;
             Resources->Connection[Resources->ConnectionCount].LowPart = resource->u.Connection.IdLowPart;
             Resources->Connection[Resources->ConnectionCount].HighPart = (LONG)resource->u.Connection.IdHighPart;
             ++Resources->ConnectionCount;
@@ -341,14 +343,14 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
             if (interruptCount == 4 ||
                 (resource->Flags & (CM_RESOURCE_INTERRUPT_LATCHED |
                                     CM_RESOURCE_INTERRUPT_MESSAGE)) != 0)
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
+                return TG_BAD_RESOURCES;
             /* _CRS orders the GPU stall and nonstall lines before Display A.
              * Keep the translated GPU vectors, levels and affinity.
              */
             if (interruptCount < 2)
                 Resources->Interrupt[interruptCount] = *resource;
             else if (resource->ShareDisposition != CmResourceShareDeviceExclusive)
-                return STATUS_DEVICE_CONFIGURATION_ERROR;
+                return TG_BAD_RESOURCES;
             ++interruptCount;
         }
     }
@@ -356,12 +358,12 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
         Resources->ConnectionCount != 2 ||
         (interruptCount >= 3 && (!hasPostFramebuffer || !display ||
                                (display->Flags & CM_RESOURCE_MEMORY_READ_ONLY))))
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+        return TG_BAD_RESOURCES;
     Resources->PanelAvailable = interruptCount >= 3;
     if((hasDock&&(dockInvalid||Resources->DockMask!=DOCK_ALL_RESOURCES||interruptCount!=4||!odm4))||
-       (!hasDock&&interruptCount==4))return STATUS_DEVICE_CONFIGURATION_ERROR;
+       (!hasDock&&interruptCount==4))return TG_BAD_RESOURCES;
     if((odm4&&!hasDock) || (hasDock && !Resources->PanelAvailable))
-        return STATUS_DEVICE_CONFIGURATION_ERROR;
+        return TG_BAD_RESOURCES;
 
     for (i = 0; i < TgGpuApertureCount; ++i) {
         status = Dxgk->DxgkCbMapMemory(Dxgk->DeviceHandle,
@@ -378,7 +380,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
             T210_GPU_SPEEDO_REV_SIZE, FALSE, FALSE, MmNonCached, &mapping);
         if (NT_SUCCESS(status)) {
             if (mapping) Resources->SpeedoRevisionMapping = mapping;
-            else status = STATUS_DEVICE_CONFIGURATION_ERROR;
+            else status = TG_BAD_RESOURCES;
         }
         if (!NT_SUCCESS(status)) {
             NTSTATUS cleanup = TgGpuReleaseResources(Dxgk, Resources);
@@ -399,7 +401,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
         if (NT_SUCCESS(status)) {
             const struct tg_t210_dc_io io = {Resources->DisplayRegisters, read_dc_register, NULL};
             if (!tg_t210_dc_has_boot_mode(&io))
-                status = STATUS_DEVICE_CONFIGURATION_ERROR;
+                status = TG_BAD_RESOURCES;
         }
         if (!NT_SUCCESS(status)) {
             NTSTATUS cleanup = TgGpuReleaseResources(Dxgk, Resources);
@@ -409,12 +411,12 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
     if(odm4){
         status=Dxgk->DxgkCbMapMemory(Dxgk->DeviceHandle,odm4->u.Memory.Start,
             T210_GPU_ODM4_SIZE,FALSE,FALSE,MmNonCached,&Resources->BoardIdentity);
-        if(NT_SUCCESS(status)&&!Resources->BoardIdentity)status=STATUS_DEVICE_CONFIGURATION_ERROR;
+        if(NT_SUCCESS(status)&&!Resources->BoardIdentity)status=TG_BAD_RESOURCES;
         if(NT_SUCCESS(status)){
             ULONG chip=READ_REGISTER_ULONG((PULONG)Resources->Mapping[TgGpuHidrev])&0xfff0;
             ULONG board=READ_REGISTER_ULONG((PULONG)Resources->BoardIdentity)&0xf0104;
             if(chip==0x2110&&board==4)Resources->DockBoard=0; /* TG_DP_ICOSA */
-            else status=STATUS_DEVICE_CONFIGURATION_ERROR;
+            else status=TG_BAD_RESOURCES;
         }
         if(!NT_SUCCESS(status)){
             NTSTATUS cleanup=TgGpuReleaseResources(Dxgk,Resources);
@@ -434,7 +436,7 @@ TgGpuAcquireResources(const DXGKRNL_INTERFACE *Dxgk,
             PVOID mapping=NULL;
             status=Dxgk->DxgkCbMapMemory(Dxgk->DeviceHandle,Resources->DockMemory[i].u.Memory.Start,
                 DockRanges[i].Bytes,FALSE,FALSE,MmNonCached,&mapping);
-            if(NT_SUCCESS(status)&&!mapping)status=STATUS_DEVICE_CONFIGURATION_ERROR;
+            if(NT_SUCCESS(status)&&!mapping)status=TG_BAD_RESOURCES;
             if(mapping){Resources->DockMapping[i]=mapping;Resources->DockOwnedMaps|=1u<<i;}
             if(!NT_SUCCESS(status)){
                 NTSTATUS cleanup=TgGpuReleaseResources(Dxgk,Resources);

@@ -141,11 +141,14 @@ static enum tg_gpu_frontend_result finish(const struct tg_gpu_power_io *io,
  * the bypass divider in gpc2clk_out is cleared here, not by the clock code.
  * A dead bus (all ones) is left alone; finish() reports it as a PRI fault.
  */
+#define GM20B_PMC_MEMORY_UNITS 0x2010000cu
+
 static void start_priv_ring(const struct tg_gpu_power_io *io)
 {
     uint32_t out = get(io, 0x137250), enable = get(io, 0x200);
     if (out != UINT32_MAX) put(io, 0x137250, out & ~0x3fu);
     if (enable != UINT32_MAX) {
+        enable |= GM20B_PMC_MEMORY_UNITS;
         put(io, 0x200, enable & ~0x20u);   /* PMC_ENABLE bit 5: PRIV_RING */
         io->delay_us(io->context, 20);
         put(io, 0x200, enable | 0x20u);
@@ -174,6 +177,8 @@ enum tg_gpu_frontend_result tg_gpu_frontend_start(const struct tg_gpu_power_io *
     put(io, 0x140, 0); put(io, 0x144, 0);
     put(io, 0x1100, 0xe); put(io, 0x1140, 0xe);
     start_priv_ring(io);
+    if ((get(io, 0x200) & GM20B_PMC_MEMORY_UNITS) != GM20B_PMC_MEMORY_UNITS)
+        return finish(io, s, TG_GPU_FE_REGISTER);
     return finish(io, s, TG_GPU_FE_OK);
 }
 

@@ -80,6 +80,7 @@ typedef struct _TG_GPU_RESOURCES {
      */
     LARGE_INTEGER Connection[2];
     ULONG ConnectionCount;
+    ULONG FailureLine;
 } TG_GPU_RESOURCES;
 
 /* Adapter start/stop helpers following the render-only WDDM sample's

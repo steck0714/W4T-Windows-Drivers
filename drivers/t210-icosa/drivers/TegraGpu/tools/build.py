@@ -80,6 +80,9 @@ shallow = subprocess.run(["git", "-C", str(args.mesa), "rev-parse", "--is-shallo
 if mesa_base.returncode != 0 and not (shallow and (args.mesa / "src/nouveau/vulkan/nvk_mme_slots.h").is_file()):
     # A depth-1 CI checkout cannot answer the ancestry question; there the NVK header the core needs must be present.
     parser.error(f"Mesa must contain the tested mesa-switch base {MESA_REVISION}")
+shared_mme = root.parents[1] / "core/nvk_mme_programs.h"
+if shared_mme.is_file() and shared_mme.read_bytes() != (root / "core/nvk_mme_programs.h").read_bytes():
+    parser.error(f"core/nvk_mme_programs.h differs from {shared_mme}; copy the regenerated header")
 args.out.mkdir(parents=True, exist_ok=True)
 mesa_src = args.mesa / "src"
 mesa_includes = [mesa_src, mesa_src / "nouveau",  # "../../src/nouveau/nvdec/..." in windows/ resolves from here
@@ -350,7 +353,7 @@ flags = ["--target=aarch64-pc-windows-msvc", "/nologo", "/c", "/kernel",
          *(["/DTG_ERISTA_NVDEC_COLD_POWER=1"] if args.erista_nvdec_cold_power else []),
          "/DDXGKDDI_INTERFACE_VERSION=DXGKDDI_INTERFACE_VERSION_WDDM2_6",
          *pa_defs,
-         *[f"/I{p}" for p in mesa_includes], *[f"/imsvc{p}" for p in includes]]
+         f"/I{root / 'windows'}", *[f"/I{p}" for p in mesa_includes], *[f"/imsvc{p}" for p in includes]]
 objects = []
 for source in [*core, power, clock, *nvdec_core, root / "platform/t210_nvdec.c",
                root / "windows/nvdec_backend.c", root / "windows/nvdec_adapter.c",
@@ -398,7 +401,7 @@ if args.windows_tests:
                     str(args.out / "table_segment.obj"), str(args.out / "private_memory.obj"),
                     str(args.out / "root_table.obj"), str(args.out / "t210_mmu.obj"),
                     str(args.out / "paging_buffer.obj"), str(args.out / "paging_dma.obj"),
-                    str(args.out / "resources.obj"),
+                    str(args.out / "resources.obj"), str(args.out / "t210_dc.obj"),
                     str(sdk_lib)], check=True)
     nvdec_memory_test = args.out / "test_nvdec_memory_windows.obj"
     subprocess.run([args.clang_cl, *flags, "/clang:-funwind-tables", f"/Fo{nvdec_memory_test}", "--",

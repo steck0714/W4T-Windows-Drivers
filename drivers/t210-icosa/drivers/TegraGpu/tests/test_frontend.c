@@ -90,7 +90,7 @@ int main(void)
     power.owned = power.ready = true;
     regs[0x200 / 4] = 0xc0012020; regs[0x137250 / 4] = 0x8110003f;  /* values read by GpuPing on hardware */
     assert(tg_gpu_frontend_start(&io, &power, &s) == TG_GPU_FE_OK);
-    assert(regs[0x137250 / 4] == 0x81100000 && regs[0x200 / 4] == 0xc0012020);
+    assert(regs[0x137250 / 4] == 0x81100000 && regs[0x200 / 4] == 0xe011202c);
     assert(pmc_writes == 2 && ring_cmds == 1 && regs[0x122204 / 4] == 2);
     assert(regs[0x122354 / 4] == 0x800 && regs[0x128328 / 4] == 0x800 && regs[0x124320 / 4] == 0x800);
     assert(tg_gpu_frontend_fifo(&io, &power, &s) == TG_GPU_FE_OK);
