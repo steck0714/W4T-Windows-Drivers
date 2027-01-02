@@ -9,7 +9,7 @@
  *                                       GpuPing.efi mmio   (ring, then FECS/GPCCS access GPU registers)
  *                                       GpuPing.efi survey (ring, then read-only scan of the GPU register blocks)
  *                                       GpuPing.efi mc     (ring, then GPU reads of RAM with the MC error registers logged)
- *                                       GpuPing.efi dma    (instance block + 256 byte PMU DMA; dma.c)
+ *                                       GpuPing.efi dma    (256 byte PMU DMA, virtual then physical; dma.c)
  *                                       GpuPing.efi pmu    (PMU Falcon DMA state, nothing loaded; pmu.c)
  *                                       GpuPing.efi repeat (go, 10 times in a row)
  *                                       GpuPing.efi soc    (read-only look at display / Host1x / MC / power gates; GPU stays off)
@@ -184,8 +184,8 @@ EFI_STATUS EFIAPI GpuPingMain(EFI_HANDLE Image, EFI_SYSTEM_TABLE *St)
     if (!EFI_ERROR(Root->Open(Root, &mModeLog, Name[Mode], EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mModeLog->Delete(mModeLog);
     if (EFI_ERROR(Root->Open(Root, &mModeLog, Name[Mode], EFI_FILE_MODE_CREATE | EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) mModeLog = NULL;
   }
-  Emit(Mode == GP_DMA ? "GpuPing 0.9.17 (dma)\r\n" : Mode == GP_REPEAT ? "GpuPing 0.9.17 (repeat)\r\n" : Mode == GP_PRAMIN ? "GpuPing 0.9.17 (pramin)\r\n" : Mode == GP_NV ? "GpuPing 0.9.17 (nv)\r\n" : Mode == GP_PMU ? "GpuPing 0.9.17 (pmu)\r\n" : Mode == GP_MC ? "GpuPing 0.9.17 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.17 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.17 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.17 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.17 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.17 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.17 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.17 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.17 (info)\r\n"
-       : Mode == GP_GO ? "GpuPing 0.9.17 (go)\r\n" : "GpuPing 0.9.17 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc', 'mc', 'pmu', 'nv', 'pramin', 'repeat' or 'dma')\r\n");
+  Emit(Mode == GP_DMA ? "GpuPing 0.9.18 (dma)\r\n" : Mode == GP_REPEAT ? "GpuPing 0.9.18 (repeat)\r\n" : Mode == GP_PRAMIN ? "GpuPing 0.9.18 (pramin)\r\n" : Mode == GP_NV ? "GpuPing 0.9.18 (nv)\r\n" : Mode == GP_PMU ? "GpuPing 0.9.18 (pmu)\r\n" : Mode == GP_MC ? "GpuPing 0.9.18 (mc)\r\n" : Mode == GP_SOC ? "GpuPing 0.9.18 (soc)\r\n" : Mode == GP_SURVEY ? "GpuPing 0.9.18 (survey)\r\n" : Mode == GP_MMIO ? "GpuPing 0.9.18 (mmio)\r\n" : Mode == GP_RING ? "GpuPing 0.9.18 (ring)\r\n" : Mode == GP_FECS ? "GpuPing 0.9.18 (fecs)\r\n" : Mode == GP_DUMP ? "GpuPing 0.9.18 (dump)\r\n" : Mode == GP_FALCON ? "GpuPing 0.9.18 (falcon)\r\n" : Mode == GP_INFO ? "GpuPing 0.9.18 (info)\r\n"
+       : Mode == GP_GO ? "GpuPing 0.9.18 (go)\r\n" : "GpuPing 0.9.18 (dry run; add 'go', 'info', 'falcon', 'dump', 'fecs', 'ring', 'mmio', 'survey', 'soc', 'mc', 'pmu', 'nv', 'pramin', 'repeat' or 'dma')\r\n");
   /* survey: a 64 KiB aligned page with a known pattern for the PRAMIN window test (32 pages to find the alignment) */
   if ((Mode == GP_SURVEY || Mode == GP_MC) && !EFI_ERROR(gBS->AllocatePages(AllocateAnyPages, EfiBootServicesData, 32, &Pages))) {
     UINT32 I, *P = (UINT32 *)(UINTN)((Pages + 0xffff) & ~(EFI_PHYSICAL_ADDRESS)0xffff);

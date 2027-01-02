@@ -55,14 +55,16 @@ enum { GP_DRY = 0,       /* checks only */
        GP_NV = 12,
        GP_PRAMIN = 13,
        GP_REPEAT = 14,
-       GP_DMA = 15 };   /* dma.c: ring init, instance block on the PMU Falcon, 256 byte DMA each way */  /* GP_REPEAT_CYCLES times GP_GO in one boot; stops at the first cycle that is not OK */
+       GP_DMA = 15,     /* dma.c: GP_DMA_VIRT, then GP_DMA_PHYS, each with its own power cycle */
+       GP_DMA_VIRT = 16, /* ring init, instance block on the PMU Falcon, 256 byte DMA each way through page tables */
+       GP_DMA_PHYS = 17 };  /* the same with physical addresses */  /* GP_REPEAT_CYCLES times GP_GO in one boot; stops at the first cycle that is not OK */
 #define GP_REPEAT_CYCLES 10    /* pmu.c: PMU Falcon DMA state right after power-on, nothing loaded */    /* nv: ring init, then single reads of registers the Linux nouveau driver uses on GM20B / GK20A */
 
 /* pramin: ring init, then for each of io->pages read it through the PRAMIN window (non-coherent and coherent) and, only
  * if the GPU sees all 16 words, write 16 words the other way and read them with the CPU. */
 void gp_privring_init(const gp_io *io);
 void gp_pmu_state(const gp_io *io);
-void gp_dma_test(const gp_io *io);
+void gp_dma_test(const gp_io *io, int virt);
 gp_result gp_run(const gp_io *io, int mode, uint32_t *boot0);
 const char *gp_result_name(gp_result r);
 #endif

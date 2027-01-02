@@ -1,4 +1,4 @@
-# GpuPing 0.9.15 仕様書（コマンドと出力の読み方）
+# GpuPing 0.9.18 仕様書（コマンドと出力の読み方）
 
 Erista（HAC-001）の GPU（GM20B）に電源を入れ、確認し、全部元に戻す UEFI アプリです。ファームウェアの塊は使いません。
 実装は `gpuping.c`（本体）、`privring.c`（PRI リング初期化）、`GpuPing.c`（UEFI 側: I2C5・ログ・引数）。
@@ -46,7 +46,8 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 書き込みは `PMC_ENABLE` の PMU ビット（戻す）だけで、読むのは `dump` が実機で読んだ範囲です。
 末尾に IMEM / DMEM の大きさと、「インスタンスブロックが必須か」「物理アドレスの DMA が許可されているか」を出します。
 
-### `dma`(0.9.12、実機は未実行)
+### `dma`(0.9.18、実機は未実行)
+1 回の実行で、仮想アドレス → 物理アドレスの順に、それぞれ GPU の電源を入れ直して試します。`dma: route` が 1 なら仮想、0 なら物理です。固まった場合は、最後の行と `GpuPing-dma.txt` を保存してください。
 `GpuPing.efi dma`(ほかのモードの語は付けない)。DRAM の固定アドレスのページを `pramin` と同じ方法で確保し、GPU が 16 語とも読めたページだけを使います。
 ログの見方:
 
@@ -58,6 +59,8 @@ UEFI Shell で、`GpuPing.efi` を置いた FAT ドライブから実行（`fs0:
 | `dma: DMEM -> RAM words matching` | 64 なら書き戻し成功 |
 | `dma: stuck, …` | 転送が idle にならなかった時だけ出る、読み取りのみの状態記録(0.9.15) |
 | `dma: MC INTSTATUS` | 0 以外ならメモリコントローラがエラーを記録した |
+| `dma: MMU fault units` / `dma: fault …` | 0 以外なら GPU の MMU まで要求が届いて、そこで弾かれた(アドレスと理由) |
+| `diff: register` / `before` / `after` | 最初の転送の前後で変わったレジスタ |
 
 手順は Linux nouveau(MIT)を読んで合わせたもので、ファームウェアもプログラムも読み込みません。固まった場合は電源を切ってください。
 
