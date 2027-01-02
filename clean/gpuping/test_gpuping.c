@@ -27,6 +27,7 @@ typedef struct {
     int ctx_free, phys_ok, stuck;          /* DMACTL require-ctx cleared, FBIF CTL bit 7, last transfer never went idle */
     uint32_t elpg;                         /* PMC_ELPG_ENABLE */
     uint32_t mmu_ctrl, inv_pdb; int invalidated, virt_xfers;
+    uint32_t ltc, dbg[3]; int pmu_ungated;   /* dma: memory setup before the Falcon starts */
 } model;
 
 static volatile uint32_t test_page[0x410], low_page[4], pram_page[0x1800], pram_blind[0x410];
@@ -45,7 +46,7 @@ static void ps(void *c) { (void)c; }
 static uint64_t tk(void *c) { (void)c; return arm_ticks += 19200000u; }
 
 static const model initial = { 0x00022117, 1u << 15, 0x23020780, 0x01E42049, 0x00030000, 1, 0x12B000A1,
-                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
+                               0x3f, 0x02, 0x12, 0x1c, 0, 0, 0, 0xcf, 0x02, 0x9d, 0, 0x00000120, {0}, {0}, 0, 0, 0, 0, 0, 0, 0, 1, 0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, {0}, 0 };   /* en_v, rst_v after pramin_hits;  scratch x3, ring, gr_started, iport, dport, stopped=1, started, falcon_ver=5, secure_block, timer, pg, en_l, rst_l, rst_h, lenient, window, pramin_hits */
 static int dropped(model *m) { return ++m->writes == m->fail_at; }
 static int powered(const model *m) { return (m->vout & 0x80) && (m->gpio & 0x0b) == 0x09; }
 
@@ -110,6 +111,12 @@ static uint32_t rd(void *c, uint32_t a)
         if (a >= 0x700000 && a < 0x700010) { m->mc_int |= 0x40; return 0xffffffffu; }   /* decode error */
         if (a == 0x100c80) return 0x00208001u | m->mmu_ctrl | (m->invalidated ? 0x8000u : 0u);
         if (a == 0x259c) return 0;
+        if (a == 0x22454) return 2;
+        if (a == 0x12006c) return 1;
+        if (a == 0x140518) return 5;
+        if (a == 0x17e20c) return 0;
+        if (a == 0x17e27c) return m->ltc;
+        if (a >= 0x100cc4 && a <= 0x100ccc) return m->dbg[(a - 0x100cc4) / 4];
         if (a == 0x21434) return 1;
         if ((a >= 0x100c00 && a < 0x100d00) || (a >= 0x1100 && a < 0x1200)) return 0;
         if (a >= 0x106000 && a < 0x106400 && !(m->pmc_en & (1u << 21))) return 0xbadf1100u;
@@ -166,6 +173,15 @@ static void wr(void *c, uint32_t a, uint32_t v)
     if (a == 0x5700259c || a == 0x57002100) return;
     if (a == 0x7000e6d4 && !(v & 1) && !powered(m)) m->forbidden++;   /* unclamp with the rail off */
     if (dropped(m)) return;
+    if (a >= 0x57100cc4 && a <= 0x57100ccc) { m->dbg[(a - 0x57100cc4) / 4] = v; return; }
+    switch (a) {
+    case 0x5717e27c: m->ltc = v; return;
+    case 0x57100d14: case 0x57100c9c: case 0x57100d10: case 0x57100d30: case 0x57100d3c: case 0x57100d48:
+    case 0x57100c98: case 0x5717e050: case 0x5717e35c: case 0x5717e030: case 0x5717e040: case 0x5717e3e0:
+    case 0x5717e3c8: case 0x5717e000: case 0x5717e318: case 0x5717e20c: case 0x57100800:
+    case 0x5710a17c: case 0x5710aa74: case 0x5710ae74: return;
+    case 0x5710aa70: m->pmu_ungated = 1; return;
+    }
     if ((a >= 0x57409000 && a < 0x5740a000) || (a >= 0x5741a000 && a < 0x5741b000)) {
         assert(m->pmc_en & (1u << 12));
         if ((a & 0xfff) == 0x100) m->gr_started++;
@@ -188,7 +204,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
     case 0x60006294: if (!(m->clk_x & v)) m->gated_release = 1; m->rst_x &= ~v; break;
     case 0x6000667c: m->pllp = v; break;
     case 0x7000e6d4: m->clamp = v; break;
-    case 0x57000200: v &= ~sim.no_stick; if (!(v & (1u << 13))) { if (sim.hung && (sim.hot & 4u)) sim.blocked_at_reset = 1; m->bind = 0; m->bound = 0; m->itfen = 0; m->ctx_free = 0; m->phys_ok = 0; m->stuck = 0; m->invalidated = 0; } m->pmc_en = v; break;
+    case 0x57000200: v &= ~sim.no_stick; if (!(v & (1u << 13))) { if (sim.hung && (sim.hot & 4u)) sim.blocked_at_reset = 1; m->bind = 0; m->bound = 0; m->itfen = 0; m->ctx_free = 0; m->phys_ok = 0; m->stuck = 0; m->invalidated = 0; m->pmu_ungated = 0; } m->pmc_en = v; break;
     case 0x5710a048: m->itfen = v; break;
     case 0x5700020c: m->elpg = v; break;
     case 0x5710a004: case 0x5710a090: case 0x5710a200: case 0x5710ae00: case 0x5710ae04: case 0x5710ae08:
@@ -215,6 +231,7 @@ static void wr(void *c, uint32_t a, uint32_t v)
             off = ((pte >> 4) << 12) + (va & 0xfffu) - 0x92000000u;
         } else assert(m->phys_ok);
         assert(off + 256 <= sizeof(pram_page));
+        assert(m->ltc == 1 && m->pmu_ungated && m->dbg[1] == (0x92006000u >> 8) && m->dbg[2] == (0x92007000u >> 8));
         if (!m->ctx_free || (sim.need & NEED_NEVER) || ((sim.need & NEED_VIRT) && !virt) ||
             ((sim.need & NEED_ELPG) && (m->elpg & 0x20100004u) != 0x20100004u) ||
             ((sim.need & NEED_UNITS) && (m->pmc_en & 0x2010000cu) != 0x2010000cu) ||
@@ -419,7 +436,7 @@ int main(void)
     assert(run(&m, GP_FALCON, &b) == GP_OK); total = m.writes;
     /* dma: bind, both directions, engine reset and PMC_ENABLE restored; no program is started */
     m = initial; m.window = 0x123u;
-    assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 4 && m.virt_xfers == 2 && !m.mmu_ctrl && !m.started && !m.iport && !m.bound && pram_page[0x3000 / 4 + 63] == (0xe5b00000u | 63u) &&
+    assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 4 && m.virt_xfers == 2 && !m.mmu_ctrl && !m.dbg[0] && !m.dbg[1] && !m.dbg[2] && !m.started && !m.iport && !m.bound && pram_page[0x3000 / 4 + 63] == (0xe5b00000u | 63u) &&
            m.pmc_en == initial.pmc_en && m.window == 0x123u && m.elpg == initial.elpg && same_state(&m) && !m.forbidden); n++;
     m = initial; m.no_bind = 1;                          /* bind not acknowledged: no transfer */
     assert(run(&m, GP_DMA, &b) == GP_OK && m.xfers == 0 && m.pmc_en == initial.pmc_en && same_state(&m)); n++;

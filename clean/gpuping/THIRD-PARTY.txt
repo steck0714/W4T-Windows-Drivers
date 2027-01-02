@@ -19,3 +19,7 @@ GpuPing.efi includes code under the following notice (see privring.c).
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
  FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
  DEALINGS IN THE SOFTWARE.
+
+dma.c (memory and PMU clock-gating setup) follows register values and order from ruje0504-2/mesa-switch,
+tegra-x1-wddm (c1634df), SPDX-License-Identifier: MIT, Copyright (c) 2014-2018, NVIDIA CORPORATION.
+The MIT permission notice above applies.

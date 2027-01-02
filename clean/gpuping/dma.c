@@ -21,7 +21,10 @@
  * 0.9.18: one run tries two routes, each after its own GPU power cycle. "virtual" does what SwitchGpu does for its ACR
  * boot: page tables in our RAM, TRANSCFG1 (virtual), 128K big page bit, PDB invalidate, PFIFO on (layout: nvgpu
  * hw_gmmu_gk20a.h). "physical" is the 0.9.17 transfer as a control. Both log a register diff and the GPU MMU fault
- * records around the first transfer. Not run on a console yet. */
+ * records around the first transfer. Not run on a console yet.
+ * 0.9.19: both routes first do what ruje0504-2/mesa-switch (tegra-x1-wddm, MIT, c1634df; platform/t214_frontend.c,
+ * t214_acr.c, core/execute.c; its hardware results are from a Switch Lite) does before it starts the PMU Falcon:
+ * LTC state, FB / LTC clock gating off, FB MMU debug pages, PMU clock gating off. Not run on a console yet. */
 #include "gpuping.h"
 
 #define BAR0        0x57000000u
@@ -49,6 +52,9 @@
 #define FAULT_ID    (BAR0 + 0x00259cu)
 #define FAULT_REC   (BAR0 + 0x002800u)        /* 16 bytes per unit (nouveau gk104_fifo) */
 #define PRIV_SEC    (BAR0 + 0x021434u)        /* nvgpu fuse_opt_priv_sec_en_r() */
+#define MMU_DBG     (BAR0 + 0x100cc4u)        /* bit 16: debug mode */
+#define MMU_DBG_WR  (BAR0 + 0x100cc8u)        /* page >> 8, video memory aperture */
+#define MMU_DBG_RD  (BAR0 + 0x100cccu)
 #define SAY(s, v)   io->log(io->ctx, (s), (v))
 #define RD(a)       io->read32(io->ctx, (a))
 #define WR(a, v)    io->write32(io->ctx, (a), (v))
@@ -61,6 +67,8 @@
 #define FLUSH_OFF   0x4000u
 #define SPT_OFF     0x5000u                   /* small page table */
 #define PAGE_USED   0x6000u
+#define DBGW_OFF    0x6000u                   /* FB MMU debug write / read pages, physical only */
+#define DBGR_OFF    0x7000u
 #define VA_BASE     0x10000u                  /* GPU virtual address of byte 0 of our page */
 #define DMEM_IN     0x100u
 #define DMEM_OUT    0x200u
@@ -282,10 +290,36 @@ static void mc_block(const gp_io *io, uint32_t ctl0)
     SAY("dma: MC flush status", RD(MC_HOTSTAT));
 }
 
+/* FB and LTC setup, mesa-switch tg_gpu_frontend_memory(). All of it is lost with the power cycle that follows. */
+static void mem_setup(const gp_io *io)
+{
+    static const uint32_t gating[][2] = {
+        { 0x100d14, 0xfffffffeu }, { 0x100c9c, 0x1fe }, { 0x100d10, 0 }, { 0x100d30, 0 }, { 0x100d3c, 0 },
+        { 0x100d48, 0 }, { 0x100c98, 0 }, { 0x17e050, 0xfffffffeu }, { 0x17e35c, 0xfffffffeu }, { 0x17e030, 0 },
+        { 0x17e040, 0 }, { 0x17e3e0, 0 }, { 0x17e3c8, 0 },
+    };
+    uint32_t max = RD(BAR0 + 0x022454u), count = RD(BAR0 + 0x12006cu) & 0x1fu;
+    uint32_t cfg = RD(BAR0 + 0x140518u), intr = RD(BAR0 + 0x17e20cu), i;
+
+    SAY("dma: LTC max count", max);
+    SAY("dma: LTC active count", count);
+    if (!count || count > max || (max >> 16) == 0xbadfu || (cfg >> 16) == 0xbadfu || (intr >> 16) == 0xbadfu) {
+        SAY("dma: LTC not readable, memory setup skipped", cfg);
+        return;
+    }
+    WR(BAR0 + 0x17e27cu, count);
+    WR(BAR0 + 0x17e000u, count);
+    WR(BAR0 + 0x17e318u, cfg | 0x8000u);
+    WR(BAR0 + 0x17e20cu, intr & ~0x40300000u);
+    for (i = 0; i < sizeof(gating) / sizeof(gating[0]); i++) WR(BAR0 + gating[i][0], gating[i][1]);
+    WR(BAR0 + 0x100800u, count);
+    SAY("dma: memory setup done, 0x17e27c", RD(BAR0 + 0x17e27cu));
+}
+
 void gp_dma_test(const gp_io *io, int virt)
 {
     uint32_t enable0 = RD(PMC_ENABLE), window0 = RD(BAR0_WINDOW), elpg0 = RD(PMC_ELPG);
-    uint32_t asid = RD(MC_GPU_ASID), hot0 = RD(MC_HOTCTL), flush0, mmu0, on;
+    uint32_t asid = RD(MC_GPU_ASID), hot0 = RD(MC_HOTCTL), flush0, mmu0, dbg0, dbgw0, dbgr0, on;
     int n, i, stuck = 0;
 
     SAY("dma: route (1 virtual, 0 physical)", (uint32_t)virt);
@@ -324,14 +358,23 @@ void gp_dma_test(const gp_io *io, int virt)
         mmu0 = RD(MMU_CTRL);
         if (virt) WR(MMU_CTRL, mmu0 | 0x800u);
         SAY("dma: PFB MMU_CTRL", RD(MMU_CTRL));
+        mem_setup(io);
+        dbg0 = RD(MMU_DBG); dbgw0 = RD(MMU_DBG_WR); dbgr0 = RD(MMU_DBG_RD);
+        SAY("dma: FB MMU debug control before", dbg0);
+        WR(MMU_DBG_WR, (uint32_t)((addr + DBGW_OFF) >> 8));
+        WR(MMU_DBG_RD, (uint32_t)((addr + DBGR_OFF) >> 8));
+        WR(MMU_DBG, dbg0 & ~0x10000u);
         WR(PMC_ENABLE, on | PMC_PMU);
         io->delay_us(io->ctx, 100);
+        WR(PMU + 0x17c, 0x3fffeu); WR(PMU + 0xa74, 0x7ffeu); /* PMU clock gating off */
+        WR(PMU + 0xe74, 0xfu); WR(PMU + 0xa70, 0);
         if ((RD(PMU + 0x108) >> 16) == 0xbadfu) SAY("dma: falcon registers not readable", RD(PMU + 0x108));
         else stuck = on_page(io, io->pages[n].p, addr, virt);
         if (stuck) mc_block(io, hot0);
         WR(PMC_ENABLE, on & ~PMC_PMU);                      /* reset the engine before the page is freed */
         io->delay_us(io->ctx, 100);
         if ((flush0 >> 16) != 0xbadfu) WR(FLUSH_ADDR, flush0);
+        WR(MMU_DBG_WR, dbgw0); WR(MMU_DBG_RD, dbgr0); WR(MMU_DBG, dbg0);
         if (virt) WR(MMU_CTRL, mmu0);
         break;
     }

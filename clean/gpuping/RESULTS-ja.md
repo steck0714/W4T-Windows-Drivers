@@ -339,3 +339,13 @@ PMU Falcon は、過去の `falcon` / `dump` の実機ログですでに読め�
 - 最初の転送の前後でレジスタの差分を出す(`diff:` 行。自分で動く値は除く)。GPU MMU のフォルト記録も出す(`dma: fault …`)。
 - `0x021434`(priv security の fuse)を記録する。このレジスタの読みは、この機体では初めて。
 - ホストテスト 227 件 PASS、AArch64 ビルドと QEMU 起動テスト PASS。模擬 GPU はページテーブルを辿るが、**実機で直ることの証明ではない**。
+
+### 0.9.19(ruje0504-2/mesa-switch を参照、実機は未実行)
+
+参照したのは `tegra-x1-wddm`(c1634df、`mesa-switch` と `mesa-switch-woa` は同じコミット)の `platform/t214_frontend.c`、`t214_acr.c`、`t214_power.c`、`core/execute.c` です。
+
+- 同じだったもの: PMU のインスタンスブロックの値、ITFEN、FBIF TRANSCFG の並び、PLLP_OUT5 204 MHz、SMMU の扱い(bit 34)。
+- GpuPing に無く、0.9.19 で両経路に足したもの: LTC の状態設定(0x17e27c / 0x17e000 / 0x17e318 / 0x17e20c、0x100800)、FB / LTC のクロックゲーティング停止、FB MMU デバッグ(0x100cc4 bit 16 を消し、0x100cc8 / 0x100ccc に専用ページ)、PMU のクロックゲーティング停止。
+- どれが効くかは分かっていません。動いた場合は、あとで 1 つずつ外して切り分けます。
+- 向こうの実機記録は Switch Lite(Mariko)です。Erista で同じ手順が通った記録は確認していません。
+- 0.9.18 は実機で実行していないため、0.9.19 を先に実行してください。
